@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.14"/>
+  <requires lib="libadwaita" version="1.5"/>
+  
+  <template class="GSubtitlerPreferences" parent="AdwPreferencesWindow">
+    <property name="default-width">600</property>
+    <property name="default-height">500</property>
+    <property name="modal">true</property>
+    <property name="destroy-with-parent">true</property>
+    <property name="search-enabled">true</property>
+    
+    <!-- General Page -->
+    <child>
+      <object class="AdwPreferencesPage">
+        <property name="name">general</property>
+        <property name="title" translatable="yes">General</property>
+        <property name="icon-name">applications-system-symbolic</property>
+        
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="title" translatable="yes">Appearance</property>
+            
+            <child>
+              <object class="AdwComboRow" id="theme_row">
+                <property name="title" translatable="yes">Theme</property>
+                <property name="subtitle" translatable="yes">Select the application theme</property>
+                <property name="model">
+                  <object class="GtkStringList">
+                    <items>
+                      <item translatable="yes">System</item>
+                      <item translatable="yes">Light</item>
+                      <item translatable="yes">Dark</item>
+                    </items>
+                  </object>
+                </property>
+              </object>
+            </child>
+          </object>
+        </child>
+        
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="title" translatable="yes">Default Directories</property>
+            
+            <child>
+              <object class="AdwActionRow" id="default_folder_row">
+                <property name="title" translatable="yes">Default Folder</property>
+                <property name="subtitle" translatable="yes">Folder to open by default</property>
+                <property name="activatable">true</property>
+                <child type="suffix">
+                  <object class="GtkImage">
+                    <property name="icon-name">folder-open-symbolic</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+    
+    <!-- Video Page -->
+    <child>
+      <object class="AdwPreferencesPage">
+        <property name="name">video</property>
+        <property name="title" translatable="yes">Video</property>
+        <property name="icon-name">video-display-symbolic</property>
+        
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="title" translatable="yes">Playback</property>
+            
+            <child>
+              <object class="AdwSwitchRow" id="hw_acceleration_row">
+                <property name="title" translatable="yes">Hardware Acceleration</property>
+                <property name="subtitle" translatable="yes">Use GPU for video decoding (requires restart)</property>
+                <property name="active">true</property>
+              </object>
+            </child>
+            
+            <child>
+              <object class="AdwSpinRow" id="default_volume_row">
+                <property name="title" translatable="yes">Default Volume</property>
+                <property name="subtitle" translatable="yes">Volume level when opening videos</property>
+                <property name="adjustment">
+                  <object class="GtkAdjustment">
+                    <property name="lower">0</property>
+                    <property name="upper">100</property>
+                    <property name="value">100</property>
+                    <property name="step-increment">5</property>
+                    <property name="page-increment">10</property>
+                  </object>
+                </property>
+                <property name="digits">0</property>
+                <property name="suffix">%</property>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+    
+    <!-- Subtitle Page -->
+    <child>
+      <object class="AdwPreferencesPage">
+        <property name="name">subtitle</property>
+        <property name="title" translatable="yes">Subtitle</property>
+        <property name="icon-name">text-x-generic-symbolic</property>
+        
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="title" translatable="yes">Display</property>
+            
+            <child>
+              <object class="AdwEntryRow" id="default_font_row">
+                <property name="title" translatable="yes">Default Font</property>
+                <property name="text">Sans</property>
+              </object>
+            </child>
+            
+            <child>
+              <object class="AdwSpinRow" id="font_size_row">
+                <property name="title" translatable="yes">Font Size</property>
+                <property name="adjustment">
+                  <object class="GtkAdjustment">
+                    <property name="lower">8</property>
+                    <property name="upper">72</property>
+                    <property name="value">16</property>
+                    <property name="step-increment">1</property>
+                    <property name="page-increment">4</property>
+                  </object>
+                </property>
+                <property name="digits">0</property>
+                <property name="suffix">px</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="title" translatable="yes">Encoding</property>
+            
+            <child>
+              <object class="AdwComboRow" id="encoding_row">
+                <property name="title" translatable="yes">Default Encoding</property>
+                <property name="subtitle" translatable="yes">Character encoding for subtitle files</property>
+                <property name="model">
+                  <object class="GtkStringList">
+                    <items>
+                      <item>UTF-8</item>
+                      <item>Windows-1250 (Central European)</item>
+                      <item>Windows-1251 (Cyrillic)</item>
+                      <item>ISO-8859-1</item>
+                      <item>ISO-8859-2</item>
+                    </items>
+                  </object>
+                </property>
+              </object>
+            </child>
+            
+            <child>
+              <object class="AdwSwitchRow" id="auto_detect_encoding_row">
+                <property name="title" translatable="yes">Auto-detect Encoding</property>
+                <property name="subtitle" translatable="yes">Try to detect encoding automatically</property>
+                <property name="active">true</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        
+        <child>
+          <object class="AdwPreferencesGroup">
+            <property name="title" translatable="yes">Download</property>
+            
+            <child>
+              <object class="AdwSwitchRow" id="auto_load_subtitles_row">
+                <property name="title" translatable="yes">Auto-load Subtitles</property>
+                <property name="subtitle" translatable="yes">Automatically search and load subtitles when opening video</property>
+                <property name="active">false</property>
+              </object>
+            </child>
+            
+            <child>
+              <object class="AdwComboRow" id="preferred_language_row">
+                <property name="title" translatable="yes">Preferred Language</property>
+                <property name="subtitle" translatable="yes">Preferred language for downloaded subtitles</property>
+                <property name="model">
+                  <object class="GtkStringList">
+                    <items>
+                      <item>Serbian</item>
+                      <item>English</item>
+                      <item>Croatian</item>
+                      <item>Bosnian</item>
+                    </items>
+                  </object>
+                </property>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </template>
+</interface>
