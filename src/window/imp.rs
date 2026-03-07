@@ -9,7 +9,6 @@ pub struct GSubtitlerWindow {
     // Layout
     pub overlay_split_view: RefCell<Option<adw::OverlaySplitView>>,
     pub inner_split_view: RefCell<Option<adw::NavigationSplitView>>,
-    pub content_stack: RefCell<Option<gtk::Stack>>,
     pub toast_overlay: RefCell<Option<adw::ToastOverlay>>,
 
     // Header bars
@@ -25,27 +24,12 @@ pub struct GSubtitlerWindow {
     // Content header widgets
     pub content_title: RefCell<Option<adw::WindowTitle>>,
 
-    // Video placeholder
-    pub gl_area: RefCell<Option<gtk::GLArea>>,
+    // Video
+    pub mpv_container: RefCell<Option<gtk::Box>>,
 
     // Video status bar
     pub video_status_label: RefCell<Option<gtk::Label>>,
     pub video_codec_label: RefCell<Option<gtk::Label>>,
-
-    // Playback controls
-    pub play_pause_button: RefCell<Option<gtk::Button>>,
-    pub seek_backward_button: RefCell<Option<gtk::Button>>,
-    pub seek_forward_button: RefCell<Option<gtk::Button>>,
-    pub position_scale: RefCell<Option<gtk::Scale>>,
-    pub current_time_label: RefCell<Option<gtk::Label>>,
-    pub duration_label: RefCell<Option<gtk::Label>>,
-    pub volume_button: RefCell<Option<gtk::VolumeButton>>,
-
-    // Sync controls
-    pub set_start_button: RefCell<Option<gtk::Button>>,
-    pub set_end_button: RefCell<Option<gtk::Button>>,
-    pub shift_backward_button: RefCell<Option<gtk::Button>>,
-    pub shift_forward_button: RefCell<Option<gtk::Button>>,
 
     // Subtitle panel
     pub subtitle_toolbar: RefCell<Option<adw::ToolbarView>>,
@@ -90,11 +74,6 @@ impl ObjectImpl for GSubtitlerWindow {
 
         if let Some(split) = builder.object::<adw::NavigationSplitView>("inner_split_view") {
             self.inner_split_view.replace(Some(split));
-        }
-
-        if let Some(stack) = builder.object::<gtk::Stack>("content_stack") {
-            stack.set_visible_child_name("empty");
-            self.content_stack.replace(Some(stack));
         }
 
         if let Some(toast) = builder.object::<adw::ToastOverlay>("toast_overlay") {
@@ -162,9 +141,11 @@ impl ObjectImpl for GSubtitlerWindow {
                 bar_clone.remove_css_class("drop-active");
                 if let Ok(file) = value.get::<gio::File>() {
                     if let Some(path) = file.path() {
-                        if let Some(window) = window_weak.upgrade() {
-                            window.load_subtitle(&path.to_path_buf());
-                            return true;
+                        if crate::utils::is_subtitle_file(&path) {
+                            if let Some(window) = window_weak.upgrade() {
+                                window.load_subtitle(&path.to_path_buf());
+                                return true;
+                            }
                         }
                     }
                 }
@@ -201,9 +182,11 @@ impl ObjectImpl for GSubtitlerWindow {
                 box_clone.remove_css_class("drop-active");
                 if let Ok(file) = value.get::<gio::File>() {
                     if let Some(path) = file.path() {
-                        if let Some(window) = window_weak.upgrade() {
-                            window.load_subtitle(&path.to_path_buf());
-                            return true;
+                        if crate::utils::is_subtitle_file(&path) {
+                            if let Some(window) = window_weak.upgrade() {
+                                window.load_subtitle(&path.to_path_buf());
+                                return true;
+                            }
                         }
                     }
                 }
@@ -251,74 +234,42 @@ impl ObjectImpl for GSubtitlerWindow {
             self.toggle_sidebar_button.replace(Some(btn));
         }
 
-        // --- Video placeholder ---
+        // --- Video (mpv container with DnD) ---
 
-        if let Some(gl) = builder.object::<gtk::GLArea>("gl_area") {
-            gl.connect_render(|_area, _context| {
-                unsafe {
-                    gl::ClearColor(0.0, 0.0, 0.0, 1.0);
-                    gl::Clear(gl::COLOR_BUFFER_BIT);
+        if let Some(container) = builder.object::<gtk::Box>("mpv_container") {
+            let drop_target =
+                gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
+
+            let container_clone = container.clone();
+            drop_target.connect_enter(move |_, _, _| {
+                container_clone.add_css_class("drop-active");
+                gtk::gdk::DragAction::COPY
+            });
+
+            let container_clone = container.clone();
+            drop_target.connect_leave(move |_| {
+                container_clone.remove_css_class("drop-active");
+            });
+
+            let window_weak = obj.downgrade();
+            let container_clone = container.clone();
+            drop_target.connect_drop(move |_, value, _, _| {
+                container_clone.remove_css_class("drop-active");
+                if let Ok(file) = value.get::<gio::File>() {
+                    if let Some(path) = file.path() {
+                        if crate::utils::is_video_file(&path) {
+                            if let Some(window) = window_weak.upgrade() {
+                                window.load_video(&path.to_path_buf());
+                                return true;
+                            }
+                        }
+                    }
                 }
-                glib::Propagation::Stop
+                false
             });
 
-            gl.connect_realize(|area| {
-                area.make_current();
-                gl::load_with(|s| {
-                    let _name = std::ffi::CString::new(s).unwrap();
-                    std::ptr::null()
-                });
-            });
-
-            self.gl_area.replace(Some(gl));
-        }
-
-        // --- Playback controls ---
-
-        if let Some(btn) = builder.object::<gtk::Button>("play_pause_button") {
-            self.play_pause_button.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("seek_backward_button") {
-            self.seek_backward_button.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("seek_forward_button") {
-            self.seek_forward_button.replace(Some(btn));
-        }
-
-        if let Some(scale) = builder.object::<gtk::Scale>("position_scale") {
-            self.position_scale.replace(Some(scale));
-        }
-
-        if let Some(label) = builder.object::<gtk::Label>("current_time_label") {
-            self.current_time_label.replace(Some(label));
-        }
-
-        if let Some(label) = builder.object::<gtk::Label>("duration_label") {
-            self.duration_label.replace(Some(label));
-        }
-
-        if let Some(btn) = builder.object::<gtk::VolumeButton>("volume_button") {
-            self.volume_button.replace(Some(btn));
-        }
-
-        // --- Sync controls ---
-
-        if let Some(btn) = builder.object::<gtk::Button>("set_start_button") {
-            self.set_start_button.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("set_end_button") {
-            self.set_end_button.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("shift_backward_button") {
-            self.shift_backward_button.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("shift_forward_button") {
-            self.shift_forward_button.replace(Some(btn));
+            container.add_controller(drop_target);
+            self.mpv_container.replace(Some(container));
         }
 
         // Debug: log dimensions on resize

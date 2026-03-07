@@ -195,3 +195,13 @@ pub fn video_extensions() -> Vec<&'static str> {
         "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "ts", "m2ts",
     ]
 }
+
+/// Check if a file is a video file based on extension
+pub fn is_video_file(path: &Path) -> bool {
+    if let Some(ext) = path.extension() {
+        if let Some(ext_str) = ext.to_str() {
+            return video_extensions().contains(&ext_str.to_lowercase().as_str());
+        }
+    }
+    false
+}

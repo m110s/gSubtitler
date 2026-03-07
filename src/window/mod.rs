@@ -132,13 +132,8 @@ impl GSubtitlerWindow {
         );
     }
 
-    fn load_video(&self, path: &PathBuf) {
+    pub fn load_video(&self, path: &PathBuf) {
         let imp = self.imp();
-
-        // Switch to player view
-        if let Some(ref stack) = *imp.content_stack.borrow() {
-            stack.set_visible_child_name("player");
-        }
 
         // Update content title
         if let Some(filename) = path.file_name() {
@@ -809,23 +804,8 @@ impl GSubtitlerWindow {
         // Stub — mpv integration will be added later
     }
 
-    pub fn update_time_display(&self, position: u64, duration: u64) {
-        let imp = self.imp();
-
-        if let Some(ref label) = *imp.current_time_label.borrow() {
-            label.set_text(&format_duration(position));
-        }
-
-        if let Some(ref label) = *imp.duration_label.borrow() {
-            label.set_text(&format_duration(duration));
-        }
-
-        if duration > 0 {
-            if let Some(ref scale) = *imp.position_scale.borrow() {
-                let fraction = (position as f64 / duration as f64) * 100.0;
-                scale.set_value(fraction);
-            }
-        }
+    pub fn update_time_display(&self, _position: u64, _duration: u64) {
+        // Stub — will be wired when mpv controls are added
     }
 }
 

@@ -186,251 +186,30 @@
                   </object>
                 </child>
 
-                <!-- Content: Stack with empty state and player -->
+                <!-- Content: Video area with mpv embed box -->
                 <property name="content">
-                  <object class="GtkStack" id="content_stack">
-                    <property name="transition-type">crossfade</property>
-                    <property name="transition-duration">200</property>
-
-                    <!-- Empty State -->
+                  <object class="GtkAspectFrame" id="video_frame">
+                    <property name="ratio">1.6</property>
+                    <property name="obey-child">false</property>
+                    <property name="xalign">0.5</property>
+                    <property name="yalign">0</property>
+                    <property name="hexpand">true</property>
+                    <property name="vexpand">true</property>
+                    <property name="margin-start">5</property>
+                    <property name="margin-end">5</property>
+                    <property name="margin-top">5</property>
+                    <property name="margin-bottom">5</property>
                     <child>
-                      <object class="GtkStackPage">
-                        <property name="name">empty</property>
-                        <property name="child">
-                          <object class="AdwStatusPage" id="empty_status">
-                            <property
-                                                                    name="icon-name"
-                                                                >video-display-symbolic</property>
-                            <property name="title">Open a Video</property>
-                            <property
-                                                                    name="description"
-                                                                >Drag a video file here or click Open in the sidebar</property>
-                          </object>
-                        </property>
-                      </object>
-                    </child>
-
-                    <!-- Player (GLArea placeholder for mpv) -->
-                    <child>
-                      <object class="GtkStackPage">
-                        <property name="name">player</property>
-                        <property name="child">
-                          <object class="GtkGLArea" id="gl_area">
-                            <property name="vexpand">true</property>
-                            <property name="hexpand">true</property>
-                            <property name="auto-render">false</property>
-                            <style>
-                              <class name="video-area" />
-                            </style>
-                          </object>
-                        </property>
+                      <object class="GtkBox" id="mpv_container">
+                        <property name="vexpand">true</property>
+                        <property name="hexpand">true</property>
+                        <style>
+                          <class name="subtitle-drop-area" />
+                        </style>
                       </object>
                     </child>
                   </object>
                 </property>
-
-                <!-- Bottom Toolbar: Playback Controls -->
-                <child type="bottom">
-                  <object class="GtkBox" id="playback_toolbar">
-                    <property name="orientation">vertical</property>
-                    <property name="spacing">2</property>
-                    <style>
-                      <class name="toolbar" />
-                    </style>
-
-                    <!-- Position Slider -->
-                    <child>
-                      <object class="GtkScale" id="position_scale">
-                        <property name="orientation">horizontal</property>
-                        <property name="draw-value">false</property>
-                        <property name="margin-start">12</property>
-                        <property name="margin-end">12</property>
-                        <property name="margin-top">4</property>
-                        <property name="adjustment">
-                          <object
-                                                                class="GtkAdjustment"
-                                                                id="position_adjustment"
-                                                            >
-                            <property name="lower">0</property>
-                            <property name="upper">100</property>
-                            <property name="value">0</property>
-                            <property name="step-increment">1</property>
-                            <property name="page-increment">10</property>
-                          </object>
-                        </property>
-                      </object>
-                    </child>
-
-                    <!-- Controls Row -->
-                    <child>
-                      <object class="GtkCenterBox" id="controls_center_box">
-                        <property name="margin-start">12</property>
-                        <property name="margin-end">12</property>
-                        <property name="margin-bottom">6</property>
-
-                        <!-- Left: Time Display -->
-                        <property name="start-widget">
-                          <object class="GtkBox">
-                            <property name="orientation">horizontal</property>
-                            <property name="spacing">4</property>
-                            <property name="valign">center</property>
-                            <child>
-                              <object class="GtkLabel" id="current_time_label">
-                                <property name="label">00:00:00</property>
-                                <property name="width-chars">9</property>
-                                <style>
-                                  <class name="monospace" />
-                                  <class name="caption" />
-                                </style>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkLabel">
-                                <property name="label">/</property>
-                                <style>
-                                  <class name="dim-label" />
-                                  <class name="caption" />
-                                </style>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkLabel" id="duration_label">
-                                <property name="label">00:00:00</property>
-                                <property name="width-chars">9</property>
-                                <style>
-                                  <class name="monospace" />
-                                  <class name="caption" />
-                                </style>
-                              </object>
-                            </child>
-                          </object>
-                        </property>
-
-                        <!-- Center: Playback Buttons -->
-                        <property name="center-widget">
-                          <object class="GtkBox">
-                            <property name="orientation">horizontal</property>
-                            <property name="spacing">6</property>
-                            <property name="valign">center</property>
-                            <child>
-                              <object
-                                                                        class="GtkButton"
-                                                                        id="seek_backward_button"
-                                                                    >
-                                <property
-                                                                            name="icon-name"
-                                                                        >media-seek-backward-symbolic</property>
-                                <property
-                                                                            name="tooltip-text"
-                                                                        >Seek Backward</property>
-                                <style>
-                                  <class name="flat" />
-                                </style>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkButton" id="play_pause_button">
-                                <property
-                                                                            name="icon-name"
-                                                                        >media-playback-start-symbolic</property>
-                                <property
-                                                                            name="tooltip-text"
-                                                                        >Play / Pause</property>
-                                <style>
-                                  <class name="circular" />
-                                </style>
-                              </object>
-                            </child>
-                            <child>
-                              <object
-                                                                        class="GtkButton"
-                                                                        id="seek_forward_button"
-                                                                    >
-                                <property
-                                                                            name="icon-name"
-                                                                        >media-seek-forward-symbolic</property>
-                                <property
-                                                                            name="tooltip-text"
-                                                                        >Seek Forward</property>
-                                <style>
-                                  <class name="flat" />
-                                </style>
-                              </object>
-                            </child>
-
-                            <child>
-                              <object class="GtkSeparator">
-                                <property name="orientation">vertical</property>
-                                <property name="margin-start">6</property>
-                                <property name="margin-end">6</property>
-                              </object>
-                            </child>
-
-                            <!-- Sync Controls -->
-                            <child>
-                              <object class="GtkButton" id="set_start_button">
-                                <property name="label">Set Start</property>
-                                <property
-                                                                            name="tooltip-text"
-                                                                        >Set subtitle start time to current position</property>
-                                <style>
-                                  <class name="flat" />
-                                </style>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkButton" id="set_end_button">
-                                <property name="label">Set End</property>
-                                <property
-                                                                            name="tooltip-text"
-                                                                        >Set subtitle end time to current position</property>
-                                <style>
-                                  <class name="flat" />
-                                </style>
-                              </object>
-                            </child>
-                            <child>
-                              <object
-                                                                        class="GtkButton"
-                                                                        id="shift_backward_button"
-                                                                    >
-                                <property name="label">-100ms</property>
-                                <property
-                                                                            name="tooltip-text"
-                                                                        >Shift timing backward 100ms</property>
-                                <style>
-                                  <class name="flat" />
-                                </style>
-                              </object>
-                            </child>
-                            <child>
-                              <object
-                                                                        class="GtkButton"
-                                                                        id="shift_forward_button"
-                                                                    >
-                                <property name="label">+100ms</property>
-                                <property
-                                                                            name="tooltip-text"
-                                                                        >Shift timing forward 100ms</property>
-                                <style>
-                                  <class name="flat" />
-                                </style>
-                              </object>
-                            </child>
-                          </object>
-                        </property>
-
-                        <!-- Right: Volume -->
-                        <property name="end-widget">
-                          <object class="GtkVolumeButton" id="volume_button">
-                            <property name="valign">center</property>
-                          </object>
-                        </property>
-
-                      </object>
-                    </child>
-                  </object>
-                </child>
 
                 <!-- Footer: Video status bar -->
                 <child type="bottom">
