@@ -1,17 +1,15 @@
 mod application;
 mod preferences;
 mod utils;
-mod video_player;
 mod window;
 
 use application::GSubtitlerApplication;
-use gtk4::prelude::*;
+use gtk::prelude::*;
 
 fn main() {
-    // Initialize GStreamer
-    gstreamer::init().expect("Failed to initialize GStreamer");
+    gio::resources_register_include!("gsubtitler.gresource")
+        .expect("Failed to register resources.");
 
-    // Create and run the application
     let app = GSubtitlerApplication::new();
     app.run();
 }

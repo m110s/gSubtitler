@@ -1,328 +1,656 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8" ?>
 <interface>
-  <requires lib="gtk" version="4.12"/>
-  <requires lib="libadwaita" version="1.5"/>
-  
-  <template class="GSubtitlerWindow" parent="AdwApplicationWindow">
-    <property name="default-width">1400</property>
-    <property name="default-height">900</property>
-    <property name="width-request">1200</property>
-    <property name="height-request">700</property>
-    
-    <child>
-      <object class="AdwNavigationSplitView" id="split_view">
-        <property name="sidebar-width-unit">350</property>
-        <property name="max-sidebar-width">400</property>
-        <property name="min-sidebar-width">300</property>
-        
-        <!-- Sidebar -->
-        <property name="sidebar">
-          <object class="AdwNavigationPage">
-            <property name="title" translatable="yes">gSubtitler</property>
+  <requires lib="gtk" version="4.18" />
+  <requires lib="libadwaita" version="1.8" />
+
+  <!-- Root: AdwOverlaySplitView for hideable left sidebar -->
+  <object class="AdwOverlaySplitView" id="overlay_split_view">
+    <property name="sidebar-position">start</property>
+    <property name="show-sidebar">true</property>
+    <property name="min-sidebar-width">280</property>
+    <property name="max-sidebar-width">280</property>
+
+    <!-- ========== LEFT SIDEBAR ========== -->
+    <property name="sidebar">
+      <object class="AdwToolbarView" id="sidebar_toolbar">
+
+        <!-- Sidebar Header Bar (no window buttons) -->
+        <child type="top">
+          <object class="AdwHeaderBar" id="sidebar_header">
+            <property name="show-start-title-buttons">false</property>
+            <property name="show-end-title-buttons">false</property>
+            <property name="title-widget">
+              <object class="AdwWindowTitle">
+                <property name="title">gSubtitler</property>
+              </object>
+            </property>
+            <child type="start">
+              <object class="GtkMenuButton" id="add_button">
+                <property name="icon-name">list-add-symbolic</property>
+                <property name="tooltip-text">Open</property>
+                <property name="menu-model">add_menu</property>
+              </object>
+            </child>
+            <child type="end">
+              <object class="GtkMenuButton" id="menu_button">
+                <property name="icon-name">open-menu-symbolic</property>
+                <property name="tooltip-text">Menu</property>
+              </object>
+            </child>
+          </object>
+        </child>
+
+        <!-- Sidebar Content -->
+        <property name="content">
+          <object class="GtkScrolledWindow">
+            <property name="hscrollbar-policy">never</property>
+            <property name="vexpand">true</property>
             <child>
-              <object class="AdwToolbarView">
-                <child type="top">
-                  <object class="AdwHeaderBar">
-                    <child type="start">
-                      <object class="GtkButton" id="open_button">
-                        <property name="icon-name">document-open-symbolic</property>
-                        <property name="tooltip-text" translatable="yes">Open Video</property>
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
+                <property name="spacing">12</property>
+                <property name="margin-top">12</property>
+                <property name="margin-bottom">12</property>
+                <property name="margin-start">12</property>
+                <property name="margin-end">12</property>
+
+                <!-- Recent Files Section -->
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Recent Files</property>
+                    <property name="xalign">0</property>
+                    <style>
+                      <class name="heading" />
+                    </style>
+                  </object>
+                </child>
+
+                <child>
+                  <object class="GtkListBox" id="recent_files_list">
+                    <property name="selection-mode">none</property>
+                    <style>
+                      <class name="boxed-list" />
+                    </style>
+                  </object>
+                </child>
+
+                <!-- Subtitle Sources Section -->
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Subtitle Sources</property>
+                    <property name="xalign">0</property>
+                    <property name="margin-top">12</property>
+                    <style>
+                      <class name="heading" />
+                    </style>
+                  </object>
+                </child>
+
+                <child>
+                  <object class="GtkListBox" id="subtitle_sources_list">
+                    <property name="selection-mode">none</property>
+                    <style>
+                      <class name="boxed-list" />
+                    </style>
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title">OpenSubtitles</property>
+                        <property
+                                                    name="subtitle"
+                                                >Search online subtitles</property>
+                        <child type="prefix">
+                          <object class="GtkImage">
+                            <property
+                                                            name="icon-name"
+                                                        >network-server-symbolic</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
-                    <property name="title-widget">
-                      <object class="AdwWindowTitle">
-                        <property name="title">gSubtitler</property>
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title">Titlovi.com</property>
+                        <property
+                                                    name="subtitle"
+                                                >Serbian subtitle database</property>
+                        <child type="prefix">
+                          <object class="GtkImage">
+                            <property
+                                                            name="icon-name"
+                                                        >network-server-symbolic</property>
+                          </object>
+                        </child>
                       </object>
-                    </property>
-                    <child type="end">
-                      <object class="GtkMenuButton" id="menu_button">
-                        <property name="icon-name">open-menu-symbolic</property>
-                        <property name="tooltip-text" translatable="yes">Menu</property>
+                    </child>
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title">Podnapisi.net</property>
+                        <property
+                                                    name="subtitle"
+                                                >Slovenian subtitle database</property>
+                        <child type="prefix">
+                          <object class="GtkImage">
+                            <property
+                                                            name="icon-name"
+                                                        >network-server-symbolic</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>
                 </child>
-                
-                <!-- Sidebar Content -->
+
+              </object>
+            </child>
+          </object>
+        </property>
+      </object>
+    </property>
+
+    <!-- ========== CONTENT: Toast overlay wrapping the main paned ========== -->
+    <property name="content">
+      <object class="AdwToastOverlay" id="toast_overlay">
+        <child>
+          <object class="AdwNavigationSplitView" id="inner_split_view">
+            <property name="sidebar-width-fraction">0.35</property>
+            <property name="min-sidebar-width">392</property>
+            <property name="max-sidebar-width">999999</property>
+            <property name="collapsed">false</property>
+            <property name="sidebar-position">end</property>
+
+            <!-- ========== VIDEO AREA (content, expands) ========== -->
+            <property name="content">
+              <object class="AdwNavigationPage">
+                <property name="title">Video</property>
+                <property name="child">
+              <object class="AdwToolbarView" id="video_toolbar">
+
+                <!-- Video Header Bar (no window buttons — they go on the rightmost panel) -->
+                <child type="top">
+                  <object class="AdwHeaderBar" id="content_header">
+                    <property name="show-start-title-buttons">false</property>
+                    <property name="show-end-title-buttons">false</property>
+                    <property name="title-widget">
+                      <object class="AdwWindowTitle" id="content_title">
+                        <property name="title">gSubtitler</property>
+                      </object>
+                    </property>
+                    <child type="start">
+                      <object class="GtkButton" id="toggle_sidebar_button">
+                        <property
+                                                            name="icon-name"
+                                                        >sidebar-show-left-symbolic</property>
+                        <property name="tooltip-text">Toggle Sidebar</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <!-- Content: Stack with empty state and player -->
                 <property name="content">
-                  <object class="GtkBox">
+                  <object class="GtkStack" id="content_stack">
+                    <property name="transition-type">crossfade</property>
+                    <property name="transition-duration">200</property>
+
+                    <!-- Empty State -->
+                    <child>
+                      <object class="GtkStackPage">
+                        <property name="name">empty</property>
+                        <property name="child">
+                          <object class="AdwStatusPage" id="empty_status">
+                            <property
+                                                                    name="icon-name"
+                                                                >video-display-symbolic</property>
+                            <property name="title">Open a Video</property>
+                            <property
+                                                                    name="description"
+                                                                >Drag a video file here or click Open in the sidebar</property>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+
+                    <!-- Player (GLArea placeholder for mpv) -->
+                    <child>
+                      <object class="GtkStackPage">
+                        <property name="name">player</property>
+                        <property name="child">
+                          <object class="GtkGLArea" id="gl_area">
+                            <property name="vexpand">true</property>
+                            <property name="hexpand">true</property>
+                            <property name="auto-render">false</property>
+                            <style>
+                              <class name="video-area" />
+                            </style>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+
+                <!-- Bottom Toolbar: Playback Controls -->
+                <child type="bottom">
+                  <object class="GtkBox" id="playback_toolbar">
                     <property name="orientation">vertical</property>
+                    <property name="spacing">2</property>
+                    <style>
+                      <class name="toolbar" />
+                    </style>
+
+                    <!-- Position Slider -->
+                    <child>
+                      <object class="GtkScale" id="position_scale">
+                        <property name="orientation">horizontal</property>
+                        <property name="draw-value">false</property>
+                        <property name="margin-start">12</property>
+                        <property name="margin-end">12</property>
+                        <property name="margin-top">4</property>
+                        <property name="adjustment">
+                          <object
+                                                                class="GtkAdjustment"
+                                                                id="position_adjustment"
+                                                            >
+                            <property name="lower">0</property>
+                            <property name="upper">100</property>
+                            <property name="value">0</property>
+                            <property name="step-increment">1</property>
+                            <property name="page-increment">10</property>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+
+                    <!-- Controls Row -->
+                    <child>
+                      <object class="GtkCenterBox" id="controls_center_box">
+                        <property name="margin-start">12</property>
+                        <property name="margin-end">12</property>
+                        <property name="margin-bottom">6</property>
+
+                        <!-- Left: Time Display -->
+                        <property name="start-widget">
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">4</property>
+                            <property name="valign">center</property>
+                            <child>
+                              <object class="GtkLabel" id="current_time_label">
+                                <property name="label">00:00:00</property>
+                                <property name="width-chars">9</property>
+                                <style>
+                                  <class name="monospace" />
+                                  <class name="caption" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">/</property>
+                                <style>
+                                  <class name="dim-label" />
+                                  <class name="caption" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel" id="duration_label">
+                                <property name="label">00:00:00</property>
+                                <property name="width-chars">9</property>
+                                <style>
+                                  <class name="monospace" />
+                                  <class name="caption" />
+                                </style>
+                              </object>
+                            </child>
+                          </object>
+                        </property>
+
+                        <!-- Center: Playback Buttons -->
+                        <property name="center-widget">
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">6</property>
+                            <property name="valign">center</property>
+                            <child>
+                              <object
+                                                                        class="GtkButton"
+                                                                        id="seek_backward_button"
+                                                                    >
+                                <property
+                                                                            name="icon-name"
+                                                                        >media-seek-backward-symbolic</property>
+                                <property
+                                                                            name="tooltip-text"
+                                                                        >Seek Backward</property>
+                                <style>
+                                  <class name="flat" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="play_pause_button">
+                                <property
+                                                                            name="icon-name"
+                                                                        >media-playback-start-symbolic</property>
+                                <property
+                                                                            name="tooltip-text"
+                                                                        >Play / Pause</property>
+                                <style>
+                                  <class name="circular" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object
+                                                                        class="GtkButton"
+                                                                        id="seek_forward_button"
+                                                                    >
+                                <property
+                                                                            name="icon-name"
+                                                                        >media-seek-forward-symbolic</property>
+                                <property
+                                                                            name="tooltip-text"
+                                                                        >Seek Forward</property>
+                                <style>
+                                  <class name="flat" />
+                                </style>
+                              </object>
+                            </child>
+
+                            <child>
+                              <object class="GtkSeparator">
+                                <property name="orientation">vertical</property>
+                                <property name="margin-start">6</property>
+                                <property name="margin-end">6</property>
+                              </object>
+                            </child>
+
+                            <!-- Sync Controls -->
+                            <child>
+                              <object class="GtkButton" id="set_start_button">
+                                <property name="label">Set Start</property>
+                                <property
+                                                                            name="tooltip-text"
+                                                                        >Set subtitle start time to current position</property>
+                                <style>
+                                  <class name="flat" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="set_end_button">
+                                <property name="label">Set End</property>
+                                <property
+                                                                            name="tooltip-text"
+                                                                        >Set subtitle end time to current position</property>
+                                <style>
+                                  <class name="flat" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object
+                                                                        class="GtkButton"
+                                                                        id="shift_backward_button"
+                                                                    >
+                                <property name="label">-100ms</property>
+                                <property
+                                                                            name="tooltip-text"
+                                                                        >Shift timing backward 100ms</property>
+                                <style>
+                                  <class name="flat" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object
+                                                                        class="GtkButton"
+                                                                        id="shift_forward_button"
+                                                                    >
+                                <property name="label">+100ms</property>
+                                <property
+                                                                            name="tooltip-text"
+                                                                        >Shift timing forward 100ms</property>
+                                <style>
+                                  <class name="flat" />
+                                </style>
+                              </object>
+                            </child>
+                          </object>
+                        </property>
+
+                        <!-- Right: Volume -->
+                        <property name="end-widget">
+                          <object class="GtkVolumeButton" id="volume_button">
+                            <property name="valign">center</property>
+                          </object>
+                        </property>
+
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <!-- Footer: Video status bar -->
+                <child type="bottom">
+                  <object class="GtkBox" id="video_status_bar">
+                    <property name="orientation">horizontal</property>
                     <property name="spacing">12</property>
-                    <property name="margin-top">12</property>
-                    <property name="margin-bottom">12</property>
                     <property name="margin-start">12</property>
                     <property name="margin-end">12</property>
-                    
+                    <property name="margin-top">6</property>
+                    <property name="margin-bottom">6</property>
+                    <style>
+                      <class name="toolbar" />
+                    </style>
                     <child>
-                      <object class="GtkLabel">
-                        <property name="label" translatable="yes">Recent Files</property>
+                      <object class="GtkLabel" id="video_status_label">
+                        <property name="label">No video</property>
+                        <property name="hexpand">true</property>
                         <property name="xalign">0</property>
                         <style>
-                          <class name="heading"/>
+                          <class name="dim-label" />
+                          <class name="caption" />
                         </style>
                       </object>
                     </child>
-                    
                     <child>
-                      <object class="GtkListBox" id="recent_files_list">
-                        <property name="selection-mode">none</property>
+                      <object class="GtkLabel" id="video_codec_label">
+                        <property name="label" />
                         <style>
-                          <class name="boxed-list"/>
+                          <class name="dim-label" />
+                          <class name="caption" />
+                          <class name="monospace" />
                         </style>
                       </object>
                     </child>
-                    
-                    <child>
-                      <object class="GtkLabel">
-                        <property name="label" translatable="yes">Subtitle Sources</property>
-                        <property name="xalign">0</property>
-                        <property name="margin-top">12</property>
+                  </object>
+                </child>
+
+              </object>
+                </property>
+              </object>
+            </property>
+
+            <!-- ========== SUBTITLE PANEL (sidebar, 35% width) ========== -->
+            <property name="sidebar">
+              <object class="AdwNavigationPage">
+                <property name="title">Subtitles</property>
+                <property name="child">
+              <object class="AdwToolbarView" id="subtitle_toolbar">
+
+                <!-- Subtitle Header Bar (window close/min/max buttons live here) -->
+                <child type="top">
+                  <object class="AdwHeaderBar" id="subtitle_header">
+                    <property name="show-start-title-buttons">false</property>
+                    <property name="show-end-title-buttons">true</property>
+                    <property name="title-widget">
+                      <object class="GtkLabel" id="subtitle_title_label">
+                        <property name="label">Subtitles</property>
+                        <property name="ellipsize">middle</property>
+                        <property name="single-line-mode">true</property>
+                        <property name="max-width-chars">30</property>
                         <style>
-                          <class name="heading"/>
+                          <class name="title" />
                         </style>
                       </object>
-                    </child>
-                    
+                    </property>
+                  </object>
+                </child>
+
+                <!-- Subtitle Content: DnD area that becomes subtitle list -->
+                <property name="content">
+                  <object class="GtkScrolledWindow" id="subtitle_scrolled">
+                    <property name="hscrollbar-policy">never</property>
+                    <property name="vexpand">true</property>
+                    <property name="hexpand">true</property>
                     <child>
-                      <object class="GtkListBox" id="subtitle_sources_list">
-                        <property name="selection-mode">none</property>
+                      <object class="GtkBox" id="subtitle_content_box">
+                        <property name="orientation">vertical</property>
+                        <property name="vexpand">true</property>
+                        <property name="hexpand">true</property>
+                        <property name="valign">fill</property>
+                        <property name="halign">fill</property>
+                        <property name="margin-start">5</property>
+                        <property name="margin-end">5</property>
                         <style>
-                          <class name="boxed-list"/>
+                          <class name="subtitle-drop-area" />
                         </style>
+
+                        <!-- DnD empty state content -->
                         <child>
-                          <object class="AdwActionRow">
-                            <property name="title">OpenSubtitles</property>
-                            <property name="icon-name">network-server-symbolic</property>
+                          <object class="GtkBox" id="subtitle_empty_state">
+                            <property name="orientation">vertical</property>
+                            <property name="spacing">12</property>
+                            <property name="halign">center</property>
+                            <property name="valign">center</property>
+                            <property name="vexpand">true</property>
+                            <child>
+                              <object class="GtkImage">
+                                <property
+                                                                            name="icon-name"
+                                                                        >document-open-symbolic</property>
+                                <property name="pixel-size">48</property>
+                                <style>
+                                  <class name="dim-label" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property
+                                                                            name="label"
+                                                                        >Drop Subtitle File Here</property>
+                                <style>
+                                  <class name="dim-label" />
+                                  <class name="title-3" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property
+                                                                            name="label"
+                                                                        >SRT, SUB, ASS, SSA, VTT</property>
+                                <style>
+                                  <class name="dim-label" />
+                                  <class name="caption" />
+                                </style>
+                              </object>
+                            </child>
                           </object>
                         </child>
                       </object>
                     </child>
                   </object>
                 </property>
-              </object>
-            </child>
-          </object>
-        </property>
-        
-        <!-- Main Content -->
-        <property name="content">
-          <object class="AdwNavigationPage">
-            <property name="title" translatable="yes">Editor</property>
-            <child>
-              <object class="GtkPaned">
-                <property name="orientation">horizontal</property>
-                <property name="position">900</property>
-                <property name="resize-start-child">true</property>
-                <property name="resize-end-child">true</property>
-                
-                <!-- Center Panel (Video + Sync Controls) -->
-                <child>
-                  <object class="GtkPaned">
-                    <property name="orientation">vertical</property>
-                    <property name="position">550</property>
-                    <property name="resize-start-child">true</property>
-                    <property name="resize-end-child">true</property>
-                    
-                    <!-- Video Player -->
+
+                <!-- Footer: Subtitle status bar -->
+                <child type="bottom">
+                  <object class="GtkBox" id="subtitle_status_bar">
+                    <property name="orientation">horizontal</property>
+                    <property name="spacing">12</property>
+                    <property name="margin-start">12</property>
+                    <property name="margin-end">12</property>
+                    <property name="margin-top">6</property>
+                    <property name="margin-bottom">6</property>
+                    <style>
+                      <class name="toolbar" />
+                    </style>
                     <child>
-                      <object class="GtkAspectFrame" id="video_frame">
-                        <property name="ratio">1.777777778</property>
-                        <property name="obey-child">false</property>
-                        <child>
-                          <object class="GtkPicture" id="video_picture">
-                            <property name="can-shrink">true</property>
-                            <property name="content-fit">contain</property>
-                            <style>
-                              <class name="video-placeholder"/>
-                            </style>
-                          </object>
-                        </child>
+                      <object class="GtkLabel" id="subtitle_count_label">
+                        <property name="label">No subtitles</property>
+                        <property name="hexpand">true</property>
+                        <property name="xalign">0</property>
+                        <style>
+                          <class name="dim-label" />
+                          <class name="caption" />
+                        </style>
                       </object>
                     </child>
-                    
-                    <!-- Sync Controls -->
                     <child>
-                      <object class="AdwPreferencesPage">
-                        <property name="vexpand">false</property>
-                        <child>
-                          <object class="AdwPreferencesGroup">
-                            <property name="title" translatable="yes">Synchronization</property>
-                            <child>
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <property name="spacing">12</property>
-                                <property name="halign">center</property>
-                                <property name="margin-top">12</property>
-                                <property name="margin-bottom">12</property>
-                                
-                                <child>
-                                  <object class="GtkButton" id="set_start_button">
-                                    <property name="label" translatable="yes">Set Start</property>
-                                    <property name="tooltip-text" translatable="yes">Set subtitle start time to current video position</property>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkButton" id="set_end_button">
-                                    <property name="label" translatable="yes">Set End</property>
-                                    <property name="tooltip-text" translatable="yes">Set subtitle end time to current video position</property>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkSeparator">
-                                    <property name="orientation">vertical</property>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkButton" id="shift_backward_button">
-                                    <property name="label">-100ms</property>
-                                    <property name="tooltip-text" translatable="yes">Shift subtitle timing backward by 100ms</property>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkButton" id="shift_forward_button">
-                                    <property name="label">+100ms</property>
-                                    <property name="tooltip-text" translatable="yes">Shift subtitle timing forward by 100ms</property>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                            
-                            <child>
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <property name="spacing">12</property>
-                                <property name="halign">center</property>
-                                <property name="margin-bottom">12</property>
-                                
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label" translatable="yes">Current Time:</property>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkLabel" id="current_time_label">
-                                    <property name="label">00:00:00.000</property>
-                                    <property name="width-chars">12</property>
-                                    <style>
-                                      <class name="monospace"/>
-                                    </style>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label">/</property>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkLabel" id="duration_label">
-                                    <property name="label">00:00:00.000</property>
-                                    <property name="width-chars">12</property>
-                                    <style>
-                                      <class name="monospace"/>
-                                    </style>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                          </object>
-                        </child>
-                        
-                        <child>
-                          <object class="AdwPreferencesGroup">
-                            <property name="title" translatable="yes">Playback Controls</property>
-                            <child>
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <property name="spacing">12</property>
-                                <property name="halign">center</property>
-                                <property name="margin-top">12</property>
-                                <property name="margin-bottom">12</property>
-                                
-                                <child>
-                                  <object class="GtkButton" id="play_pause_button">
-                                    <property name="icon-name">media-playback-start-symbolic</property>
-                                    <property name="tooltip-text" translatable="yes">Play/Pause</property>
-                                  </object>
-                                </child>
-                                
-                                <child>
-                                  <object class="GtkScale" id="position_scale">
-                                    <property name="orientation">horizontal</property>
-                                    <property name="width-request">300</property>
-                                    <property name="draw-value">false</property>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                          </object>
-                        </child>
+                      <object class="GtkLabel" id="subtitle_encoding_label">
+                        <property name="label" />
+                        <style>
+                          <class name="dim-label" />
+                          <class name="caption" />
+                          <class name="monospace" />
+                        </style>
                       </object>
                     </child>
                   </object>
                 </child>
-                
-                <!-- Right Panel (Subtitle Editor) -->
-                <child>
-                  <object class="AdwToolbarView">
-                    <child type="top">
-                      <object class="AdwHeaderBar">
-                        <property name="show-end-title-buttons">true</property>
-                      </object>
-                    </child>
-                    
-                    <property name="content">
-                      <object class="GtkScrolledWindow">
-                        <property name="hscrollbar-policy">never</property>
-                        <property name="vexpand">true</property>
-                        
-                        <child>
-                          <object class="GtkListBox" id="subtitle_list">
-                            <property name="selection-mode">single</property>
-                            <property name="margin-top">6</property>
-                            <property name="margin-bottom">6</property>
-                            <property name="margin-start">6</property>
-                            <property name="margin-end">6</property>
-                            <style>
-                              <class name="boxed-list"/>
-                            </style>
-                          </object>
-                        </child>
-                      </object>
-                    </property>
-                  </object>
-                </child>
-              </object>
-            </child>
+
+              </object> <!-- /AdwToolbarView subtitle_toolbar -->
+                </property>
+              </object> <!-- /AdwNavigationPage -->
+            </property>
+
           </object>
-        </property>
+        </child>
       </object>
-    </child>
-  </template>
-  
+    </property>
+
+  </object>
+
   <!-- Menu Model -->
+  <menu id="add_menu">
+    <section>
+      <item>
+        <attribute name="label">Open _Video</attribute>
+        <attribute name="action">win.open-video</attribute>
+      </item>
+      <item>
+        <attribute name="label">Open _Subtitle</attribute>
+        <attribute name="action">win.open-subtitle</attribute>
+      </item>
+    </section>
+  </menu>
+
   <menu id="primary_menu">
     <section>
       <item>
-        <attribute name="label" translatable="yes">_Preferences</attribute>
+        <attribute name="label">_Open Video</attribute>
+        <attribute name="action">win.open-video</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
+        <attribute name="label">_Preferences</attribute>
         <attribute name="action">app.preferences</attribute>
       </item>
     </section>
     <section>
       <item>
-        <attribute name="label" translatable="yes">_Keyboard Shortcuts</attribute>
+        <attribute name="label">_Keyboard Shortcuts</attribute>
         <attribute name="action">win.show-help-overlay</attribute>
       </item>
       <item>
-        <attribute name="label" translatable="yes">_About gSubtitler</attribute>
+        <attribute name="label">_About gSubtitler</attribute>
         <attribute name="action">app.about</attribute>
       </item>
     </section>
   </menu>
+
 </interface>

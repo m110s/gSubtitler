@@ -1,14 +1,36 @@
 /* gSubtitler Custom Styles */
 
-/* Video placeholder style */
-.video-placeholder {
-    background-color: #1e1e1e;
+/* ========== Video Area ========== */
+.video-area {
+    background-color: #000000;
     min-height: 300px;
 }
 
-/* Subtitle list styling */
+/* ========== Playback Toolbar ========== */
+#playback_toolbar {
+    border-top: 1px solid @borders;
+}
+
+#position_scale {
+    margin: 0;
+}
+
+#position_scale trough {
+    min-height: 4px;
+}
+
+#position_scale trough highlight {
+    min-height: 4px;
+}
+
+/* ========== Monospace labels ========== */
+.monospace {
+    font-family: monospace;
+}
+
+/* ========== Subtitle Panel ========== */
 #subtitle_list row {
-    padding: 8px 12px;
+    padding: 6px 8px;
 }
 
 #subtitle_list row:selected {
@@ -16,70 +38,65 @@
     color: @accent_fg_color;
 }
 
-/* Time label styling */
-.monospace {
+.subtitle-time {
     font-family: monospace;
-    font-size: 0.95em;
+    font-size: 0.85em;
 }
 
-/* Sync controls area */
-.sync-controls {
-    padding: 12px;
-    background-color: @card_bg_color;
-    border-top: 1px solid @borders;
+.subtitle-text {
+    margin-top: 2px;
 }
 
-/* Button spacing in sync controls */
-.sync-controls button {
-    margin: 0 4px;
+#edit_text {
+    min-height: 80px;
+    border-radius: 8px;
 }
 
-/* Sidebar styling */
-sidebar {
-    background-color: @sidebar_bg_color;
+/* ========== Empty State ========== */
+#empty_status {
+    opacity: 0.8;
 }
 
-/* Header bar compact style */
-headerbar {
-    min-height: 42px;
+/* ========== Subtitle DnD Area ========== */
+.subtitle-drop-area {
+    border: 2px dashed alpha(@borders, 0.4);
+    border-radius: 12px;
+    background-color: alpha(@card_bg_color, 0.5);
+    margin: 8px;
+    box-shadow: inset 0 1px 2px alpha(black, 0.06),
+                0 1px 3px alpha(black, 0.08);
+    transition: all 200ms ease;
 }
 
-/* Scale styling for position */
-#position_scale {
-    margin: 0 12px;
+.subtitle-drop-area:hover {
+    border-color: @accent_bg_color;
+    background-color: alpha(@accent_bg_color, 0.08);
+    box-shadow: inset 0 1px 2px alpha(black, 0.06),
+                0 2px 6px alpha(@accent_bg_color, 0.15);
 }
 
-/* Preferences window styling */
-preferencespage {
-    margin: 12px;
+.subtitle-drop-area.drop-active {
+    border-color: @accent_bg_color;
+    background-color: alpha(@accent_bg_color, 0.15);
+    box-shadow: inset 0 1px 3px alpha(@accent_bg_color, 0.1),
+                0 3px 8px alpha(@accent_bg_color, 0.2);
+    animation: drop-pulse 1.5s ease-in-out infinite;
 }
 
-preferencesgroup {
-    margin-bottom: 18px;
-}
-
-/* List box styling for recent files */
-#recent_files_list {
-    background: transparent;
-}
-
-#recent_files_list row {
-    padding: 8px;
-}
-
-/* Subtitle editor list */
-#subtitle_list .subtitle-entry {
-    padding: 8px;
-    border-bottom: 1px solid @borders;
-}
-
-#subtitle_list .subtitle-entry:last-child {
-    border-bottom: none;
-}
-
-/* Dark theme adjustments */
-@media (prefers-color-scheme: dark) {
-    .video-placeholder {
-        background-color: #000000;
+@keyframes drop-pulse {
+    0%, 100% {
+        background-color: alpha(@accent_bg_color, 0.15);
     }
+    50% {
+        background-color: alpha(@accent_bg_color, 0.25);
+    }
+}
+
+/* When subtitles are loaded, keep the box styling */
+.subtitle-drop-area.has-content {
+    border: 1px solid alpha(@borders, 0.3);
+    border-radius: 12px;
+    background-color: alpha(@card_bg_color, 0.5);
+    box-shadow: inset 0 1px 2px alpha(black, 0.04),
+                0 1px 3px alpha(black, 0.08);
 }

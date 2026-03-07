@@ -1,8 +1,7 @@
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use glib::subclass::prelude::{ObjectImpl, ObjectSubclass};
-use gtk4::prelude::*;
-use gtk4::subclass::prelude::{ApplicationImpl, GtkApplicationImpl};
+use gtk::subclass::prelude::{ApplicationImpl, GtkApplicationImpl};
 use std::cell::RefCell;
 
 use crate::preferences::GSubtitlerPreferences;
@@ -37,16 +36,18 @@ mod imp {
         fn activate(&self) {
             let application = self.obj();
 
-            // Get or create window
-            let window = if let Some(ref window) = *self.window.borrow() {
-                window.clone()
-            } else {
-                let window = GSubtitlerWindow::new(&*application);
-                self.window.replace(Some(window.clone()));
-                window
-            };
+            // Try to get existing window first
+            if let Some(window) = self.window.borrow().as_ref() {
+                let window = window.clone();
+                window.present();
+                return;
+            }
 
+            // Create new window
+            let app = application.upcast_ref::<adw::Application>();
+            let window = GSubtitlerWindow::new(app);
             window.present();
+            *self.window.borrow_mut() = Some(window);
         }
 
         fn startup(&self) {
@@ -63,7 +64,7 @@ mod imp {
 
 glib::wrapper! {
     pub struct GSubtitlerApplication(ObjectSubclass<imp::GSubtitlerApplication>)
-        @extends adw::Application, gtk4::Application, gio::Application,
+        @extends adw::Application, gtk::Application, gio::Application,
         @implements gio::ActionGroup, gio::ActionMap;
 }
 
@@ -107,14 +108,14 @@ impl GSubtitlerApplication {
     }
 
     fn load_css(&self) {
-        let provider = gtk4::CssProvider::new();
+        let provider = gtk::CssProvider::new();
         provider.load_from_resource("/com/gsubtitler/GSubtitler/style.css");
 
-        if let Some(display) = gdk4::Display::default() {
-            gtk4::style_context_add_provider_for_display(
+        if let Some(display) = gtk::gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
                 &display,
                 &provider,
-                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
         }
     }
@@ -128,20 +129,17 @@ impl GSubtitlerApplication {
 
     fn show_about(&self) {
         if let Some(ref window) = *self.imp().window.borrow() {
-            let about = adw::AboutWindow::builder()
-                .transient_for(window)
-                .application_name("gSubtitler")
-                .application_icon("com.gsubtitler.GSubtitler")
-                .developer_name("gSubtitler Team")
-                .version("0.1.0")
-                .developers(["Developer"])
-                .copyright("© 2025 gSubtitler")
-                .license_type(gtk4::License::Gpl30)
-                .website("https://github.com/gsubtitler")
-                .issue_url("https://github.com/gsubtitler/issues")
-                .build();
-
-            about.present();
+            let about = adw::AboutDialog::new();
+            about.set_application_name("gSubtitler");
+            about.set_application_icon("com.gsubtitler.GSubtitler");
+            about.set_developer_name("gSubtitler Team");
+            about.set_version("0.1.0");
+            about.set_developers(&["Developer"]);
+            about.set_copyright("© 2025 gSubtitler");
+            about.set_license_type(gtk::License::Gpl30);
+            about.set_website("https://github.com/gsubtitler");
+            about.set_issue_url("https://github.com/gsubtitler/issues");
+            about.present(Some(window));
         }
     }
 }

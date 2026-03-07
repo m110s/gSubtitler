@@ -3,7 +3,7 @@
   <requires lib="gtk" version="4.14"/>
   <requires lib="libadwaita" version="1.5"/>
   
-  <template class="GSubtitlerPreferences" parent="AdwPreferencesWindow">
+  <object class="AdwPreferencesWindow" id="preferences_window">
     <property name="default-width">600</property>
     <property name="default-height">500</property>
     <property name="modal">true</property>
@@ -93,7 +93,6 @@
                   </object>
                 </property>
                 <property name="digits">0</property>
-                <property name="suffix">%</property>
               </object>
             </child>
           </object>
@@ -132,7 +131,6 @@
                   </object>
                 </property>
                 <property name="digits">0</property>
-                <property name="suffix">px</property>
               </object>
             </child>
           </object>
@@ -202,5 +200,5 @@
         </child>
       </object>
     </child>
-  </template>
+  </object>
 </interface>
