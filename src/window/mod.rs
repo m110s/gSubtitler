@@ -214,6 +214,17 @@ impl GSubtitlerWindow {
             content_box.add_css_class("has-content");
             content_box.set_valign(gtk::Align::Fill);
 
+            // Show subtitle file bar with filename
+            if let Some(ref bar) = *imp.subtitle_file_bar.borrow() {
+                bar.set_visible(true);
+            }
+            if let Some(ref label) = *imp.subtitle_file_name_label.borrow() {
+                let filename = path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Unknown".to_string());
+                label.set_label(&filename);
+            }
+
             let list_box = gtk::ListBox::new();
             list_box.set_selection_mode(gtk::SelectionMode::Single);
             list_box.add_css_class("boxed-list");
@@ -388,13 +399,9 @@ impl GSubtitlerWindow {
         // Store entries for editing
         imp.subtitle_entries.replace(entries.clone());
 
-        // Update subtitle header title with filename
+        // Clear subtitle header title when subtitle is loaded
         if let Some(ref label) = *imp.subtitle_title_label.borrow() {
-            if let Some(filename) = path.file_name() {
-                if let Some(name) = filename.to_str() {
-                    label.set_text(name);
-                }
-            }
+            label.set_text("");
         }
 
         // Update footer status bar

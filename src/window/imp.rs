@@ -55,6 +55,10 @@ pub struct GSubtitlerWindow {
     pub subtitle_count_label: RefCell<Option<gtk::Label>>,
     pub subtitle_encoding_label: RefCell<Option<gtk::Label>>,
 
+    // Subtitle file bar
+    pub subtitle_file_bar: RefCell<Option<gtk::Box>>,
+    pub subtitle_file_name_label: RefCell<Option<gtk::Label>>,
+
     // Subtitle data
     pub subtitle_entries: RefCell<Vec<crate::utils::SubtitleEntry>>,
     pub subtitle_list_box: RefCell<Option<gtk::ListBox>>,
@@ -133,6 +137,46 @@ impl ObjectImpl for GSubtitlerWindow {
 
         if let Some(scrolled) = builder.object::<gtk::ScrolledWindow>("subtitle_scrolled") {
             self.subtitle_scrolled.replace(Some(scrolled));
+        }
+
+        // --- Subtitle file bar (shown after subtitle loaded, also DnD target) ---
+
+        if let Some(bar) = builder.object::<gtk::Box>("subtitle_file_bar") {
+            let drop_target =
+                gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
+
+            let bar_clone = bar.clone();
+            drop_target.connect_enter(move |_, _, _| {
+                bar_clone.add_css_class("drop-active");
+                gtk::gdk::DragAction::COPY
+            });
+
+            let bar_clone = bar.clone();
+            drop_target.connect_leave(move |_| {
+                bar_clone.remove_css_class("drop-active");
+            });
+
+            let window_weak = obj.downgrade();
+            let bar_clone = bar.clone();
+            drop_target.connect_drop(move |_, value, _, _| {
+                bar_clone.remove_css_class("drop-active");
+                if let Ok(file) = value.get::<gio::File>() {
+                    if let Some(path) = file.path() {
+                        if let Some(window) = window_weak.upgrade() {
+                            window.load_subtitle(&path.to_path_buf());
+                            return true;
+                        }
+                    }
+                }
+                false
+            });
+
+            bar.add_controller(drop_target);
+            self.subtitle_file_bar.replace(Some(bar));
+        }
+
+        if let Some(label) = builder.object::<gtk::Label>("subtitle_file_name_label") {
+            self.subtitle_file_name_label.replace(Some(label));
         }
 
         if let Some(content_box) = builder.object::<gtk::Box>("subtitle_content_box") {

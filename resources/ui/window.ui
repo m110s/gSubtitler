@@ -488,14 +488,44 @@
                     <property name="title-widget">
                       <object class="GtkLabel" id="subtitle_title_label">
                         <property name="label">Subtitles</property>
-                        <property name="ellipsize">middle</property>
-                        <property name="single-line-mode">true</property>
-                        <property name="max-width-chars">30</property>
                         <style>
                           <class name="title" />
                         </style>
                       </object>
                     </property>
+                  </object>
+                </child>
+
+                <!-- Subtitle file name bar (also a DnD target for loading another subtitle) -->
+                <child type="top">
+                  <object class="GtkBox" id="subtitle_file_bar">
+                    <property name="orientation">vertical</property>
+                    <property name="hexpand">true</property>
+                    <property name="halign">fill</property>
+                    <property name="height-request">80</property>
+                    <property name="margin-start">13</property>
+                    <property name="margin-end">13</property>
+                    <property name="margin-top">5</property>
+                    <property name="margin-bottom">13</property>
+                    <property name="visible">false</property>
+                    <style>
+                      <class name="subtitle-file-drop" />
+                    </style>
+                    <child>
+                      <object class="GtkLabel" id="subtitle_file_name_label">
+                        <property name="label">filename.srt</property>
+                        <property name="ellipsize">middle</property>
+                        <property name="single-line-mode">true</property>
+                        <property name="hexpand">true</property>
+                        <property name="halign">center</property>
+                        <property name="valign">center</property>
+                        <property name="vexpand">true</property>
+                        <style>
+                          <class name="title-5" />
+                          <class name="heading" />
+                        </style>
+                      </object>
+                    </child>
                   </object>
                 </child>
 
@@ -522,7 +552,7 @@
                         <child>
                           <object class="GtkBox" id="subtitle_empty_state">
                             <property name="orientation">vertical</property>
-                            <property name="spacing">12</property>
+                            <property name="spacing">8</property>
                             <property name="halign">center</property>
                             <property name="valign">center</property>
                             <property name="vexpand">true</property>
@@ -530,7 +560,7 @@
                               <object class="GtkImage">
                                 <property
                                                                             name="icon-name"
-                                                                        >document-open-symbolic</property>
+                                                                        >media-view-subtitles-symbolic</property>
                                 <property name="pixel-size">48</property>
                                 <style>
                                   <class name="dim-label" />
@@ -541,10 +571,34 @@
                               <object class="GtkLabel">
                                 <property
                                                                             name="label"
-                                                                        >Drop Subtitle File Here</property>
+                                                                        >Drag subtitle file here</property>
+                                <style>
+                                  <class name="title-4" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">or</property>
                                 <style>
                                   <class name="dim-label" />
-                                  <class name="title-3" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object
+                                                                        class="GtkButton"
+                                                                        id="choose_subtitle_button"
+                                                                    >
+                                <property name="label">Choose file</property>
+                                <property name="halign">center</property>
+                                <property name="width-request">166</property>
+                                <property name="height-request">38</property>
+                                <property
+                                                                            name="action-name"
+                                                                        >win.open-subtitle</property>
+                                <style>
+                                  <class name="suggested-action" />
                                 </style>
                               </object>
                             </child>
@@ -552,7 +606,7 @@
                               <object class="GtkLabel">
                                 <property
                                                                             name="label"
-                                                                        >SRT, SUB, ASS, SSA, VTT</property>
+                                                                        >Supported formats: SRT, SUB, ASS, SSA, VTT</property>
                                 <style>
                                   <class name="dim-label" />
                                   <class name="caption" />
