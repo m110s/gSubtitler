@@ -352,9 +352,10 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
 
-            // Poll for new frames every 4ms
+            // Poll for new frames every 4ms (only when video is loaded)
+            let has_video_poll = self.has_video.clone();
             glib::timeout_add_local(std::time::Duration::from_millis(4), move || {
-                if needs_render_poll.swap(false, Ordering::Relaxed) {
+                if has_video_poll.get() && needs_render_poll.swap(false, Ordering::Relaxed) {
                     if let Some(gl_area) = gl_area_weak.upgrade() {
                         gl_area.queue_render();
                     }

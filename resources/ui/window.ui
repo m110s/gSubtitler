@@ -207,7 +207,7 @@
                         <property name="has-depth-buffer">false</property>
                         <property name="has-stencil-buffer">false</property>
                         <style>
-                          <class name="subtitle-drop-area" />
+                          <class name="video-drop-area" />
                         </style>
                       </object>
                     </child>

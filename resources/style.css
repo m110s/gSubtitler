@@ -84,6 +84,19 @@
                 0 1px 3px alpha(black, 0.08);
 }
 
+/* ========== Video DnD Area (no hover — prevents GLArea flicker) ========== */
+.video-drop-area {
+    border: 3px dashed alpha(currentColor, 0.3);
+    border-radius: 12px;
+    margin: 8px;
+    background-color: alpha(currentColor, 0.02);
+}
+
+.video-drop-area.drop-active {
+    border-color: @accent_color;
+    background-color: alpha(@accent_color, 0.12);
+}
+
 /* ========== Subtitle File Name Drop Area ========== */
 .subtitle-file-drop {
     border: 3px dashed alpha(currentColor, 0.3);
