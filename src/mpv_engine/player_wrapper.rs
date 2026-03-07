@@ -1,0 +1,189 @@
+// PlayerWrapper - Adapter that wraps MpvWrapper to provide a player API
+// Adapted from mpvg project
+use super::mpv_wrapper::MpvWrapper;
+use libmpv_sys::*;
+use std::ffi::{CString, c_void};
+use std::ptr;
+
+#[derive(Debug)]
+pub struct PlayerWrapper {
+    mpv_wrapper: MpvWrapper,
+    initialized: bool,
+    has_render_context: bool,
+    force_render: bool,
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
+pub struct MpvEngineError(pub String);
+
+impl PlayerWrapper {
+    pub fn new() -> Self {
+        Self {
+            mpv_wrapper: MpvWrapper::new().unwrap(),
+            initialized: false,
+            has_render_context: false,
+            force_render: false,
+        }
+    }
+
+    pub fn initialize(&mut self) -> Result<(), MpvEngineError> {
+        if self.initialized {
+            return Ok(());
+        }
+        self.mpv_wrapper.initialize()
+            .map_err(|e| MpvEngineError(e))?;
+        self.initialized = true;
+        Ok(())
+    }
+
+    pub fn create_render_context(&mut self) -> Result<(), MpvEngineError> {
+        if self.has_render_context {
+            return Ok(());
+        }
+        self.mpv_wrapper.init_gl()
+            .map_err(|e| MpvEngineError(e))?;
+        self.has_render_context = true;
+        Ok(())
+    }
+
+    pub fn get_mpv_wrapper_mut(&mut self) -> &mut MpvWrapper {
+        &mut self.mpv_wrapper
+    }
+
+    pub fn has_render_context(&self) -> bool {
+        self.has_render_context
+    }
+
+    pub fn request_render(&mut self) {
+        self.force_render = true;
+    }
+
+    pub fn render_opengl(&mut self, _widget: &gtk::GLArea, width: i32, height: i32) -> Result<(), MpvEngineError> {
+        let has_new_frame = self.mpv_wrapper.check_update();
+        if has_new_frame || self.force_render {
+            self.force_render = false;
+            self.mpv_wrapper.render_frame(width, height);
+        }
+        Ok(())
+    }
+
+    pub fn load_file(&mut self, path: &str) -> Result<(), MpvEngineError> {
+        self.mpv_wrapper.load_file(path)
+            .map_err(|e| MpvEngineError(e))?;
+        Ok(())
+    }
+
+    pub fn play(&mut self) -> Result<(), MpvEngineError> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return Err(MpvEngineError("MPV not initialized".into()));
+            }
+            let zero = 0i32;
+            let rc = mpv_set_property(
+                handle,
+                CString::new("pause").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_FLAG,
+                &zero as *const _ as *mut c_void,
+            );
+            if rc < 0 {
+                return Err(MpvEngineError(format!("play failed: {}", rc)));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn pause(&mut self) -> Result<(), MpvEngineError> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return Err(MpvEngineError("MPV not initialized".into()));
+            }
+            let one = 1i32;
+            let rc = mpv_set_property(
+                handle,
+                CString::new("pause").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_FLAG,
+                &one as *const _ as *mut c_void,
+            );
+            if rc < 0 {
+                return Err(MpvEngineError(format!("pause failed: {}", rc)));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn seek_absolute(&mut self, seconds: f64) -> Result<(), MpvEngineError> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return Err(MpvEngineError("MPV not initialized".into()));
+            }
+            let cmd = CString::new("seek").unwrap();
+            let offset = CString::new(format!("{}", seconds)).unwrap();
+            let absolute = CString::new("absolute").unwrap();
+            let args = [cmd.as_ptr(), offset.as_ptr(), absolute.as_ptr(), ptr::null()];
+            let rc = mpv_command_async(handle, 0, args.as_ptr() as *mut _);
+            if rc < 0 {
+                return Err(MpvEngineError(format!("seek_absolute failed: {}", rc)));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn get_time_pos(&self) -> f64 {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return 0.0;
+            }
+            let mut time_pos: f64 = 0.0;
+            let rc = mpv_get_property(
+                handle,
+                CString::new("time-pos").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_DOUBLE,
+                &mut time_pos as *mut _ as *mut c_void,
+            );
+            if rc == 0 { time_pos } else { 0.0 }
+        }
+    }
+
+    pub fn get_duration(&self) -> f64 {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return 0.0;
+            }
+            let mut duration: f64 = 0.0;
+            let rc = mpv_get_property(
+                handle,
+                CString::new("duration").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_DOUBLE,
+                &mut duration as *mut _ as *mut c_void,
+            );
+            if rc == 0 { duration } else { 0.0 }
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return true;
+            }
+            let mut paused: i32 = 1;
+            let rc = mpv_get_property(
+                handle,
+                CString::new("pause").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_FLAG,
+                &mut paused as *mut _ as *mut c_void,
+            );
+            if rc == 0 { paused != 0 } else { true }
+        }
+    }
+
+    pub fn drain_events(&self) -> bool {
+        self.mpv_wrapper.drain_events()
+    }
+}

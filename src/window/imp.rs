@@ -2,9 +2,14 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use glib::subclass::prelude::{ObjectImpl, ObjectSubclass};
 use gtk::subclass::prelude::{ApplicationWindowImpl, WidgetImpl, WindowImpl};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-#[derive(Debug, Default)]
+use crate::mpv_engine::player_wrapper::PlayerWrapper;
+
+#[derive(Debug)]
 pub struct GSubtitlerWindow {
     // Layout
     pub overlay_split_view: RefCell<Option<adw::OverlaySplitView>>,
@@ -25,7 +30,9 @@ pub struct GSubtitlerWindow {
     pub content_title: RefCell<Option<adw::WindowTitle>>,
 
     // Video
-    pub mpv_container: RefCell<Option<gtk::Box>>,
+    pub gl_area: RefCell<Option<gtk::GLArea>>,
+    pub player: Rc<RefCell<PlayerWrapper>>,
+    pub has_video: Rc<Cell<bool>>,
 
     // Video status bar
     pub video_status_label: RefCell<Option<gtk::Label>>,
@@ -46,6 +53,38 @@ pub struct GSubtitlerWindow {
     // Subtitle data
     pub subtitle_entries: RefCell<Vec<crate::utils::SubtitleEntry>>,
     pub subtitle_list_box: RefCell<Option<gtk::ListBox>>,
+}
+
+impl Default for GSubtitlerWindow {
+    fn default() -> Self {
+        Self {
+            overlay_split_view: RefCell::new(None),
+            inner_split_view: RefCell::new(None),
+            toast_overlay: RefCell::new(None),
+            content_header: RefCell::new(None),
+            subtitle_header: RefCell::new(None),
+            add_button: RefCell::new(None),
+            menu_button: RefCell::new(None),
+            recent_files_list: RefCell::new(None),
+            toggle_sidebar_button: RefCell::new(None),
+            content_title: RefCell::new(None),
+            gl_area: RefCell::new(None),
+            player: Rc::new(RefCell::new(PlayerWrapper::new())),
+            has_video: Rc::new(Cell::new(false)),
+            video_status_label: RefCell::new(None),
+            video_codec_label: RefCell::new(None),
+            subtitle_toolbar: RefCell::new(None),
+            subtitle_title_label: RefCell::new(None),
+            subtitle_scrolled: RefCell::new(None),
+            subtitle_content_box: RefCell::new(None),
+            subtitle_count_label: RefCell::new(None),
+            subtitle_encoding_label: RefCell::new(None),
+            subtitle_file_bar: RefCell::new(None),
+            subtitle_file_name_label: RefCell::new(None),
+            subtitle_entries: RefCell::new(Vec::new()),
+            subtitle_list_box: RefCell::new(None),
+        }
+    }
 }
 
 #[glib::object_subclass]
@@ -234,27 +273,28 @@ impl ObjectImpl for GSubtitlerWindow {
             self.toggle_sidebar_button.replace(Some(btn));
         }
 
-        // --- Video (mpv container with DnD) ---
+        // --- GLArea (mpv video rendering) ---
 
-        if let Some(container) = builder.object::<gtk::Box>("mpv_container") {
+        if let Some(gl_area) = builder.object::<gtk::GLArea>("gl_area") {
+            // Setup DnD for video files
             let drop_target =
                 gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
 
-            let container_clone = container.clone();
+            let gl_clone = gl_area.clone();
             drop_target.connect_enter(move |_, _, _| {
-                container_clone.add_css_class("drop-active");
+                gl_clone.add_css_class("drop-active");
                 gtk::gdk::DragAction::COPY
             });
 
-            let container_clone = container.clone();
+            let gl_clone = gl_area.clone();
             drop_target.connect_leave(move |_| {
-                container_clone.remove_css_class("drop-active");
+                gl_clone.remove_css_class("drop-active");
             });
 
             let window_weak = obj.downgrade();
-            let container_clone = container.clone();
+            let gl_clone = gl_area.clone();
             drop_target.connect_drop(move |_, value, _, _| {
-                container_clone.remove_css_class("drop-active");
+                gl_clone.remove_css_class("drop-active");
                 if let Ok(file) = value.get::<gio::File>() {
                     if let Some(path) = file.path() {
                         if crate::utils::is_video_file(&path) {
@@ -267,32 +307,108 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
                 false
             });
+            gl_area.add_controller(drop_target);
 
-            container.add_controller(drop_target);
-            self.mpv_container.replace(Some(container));
-        }
+            // --- GLArea realize: initialize mpv + GL render context ---
+            let player = self.player.clone();
+            let realize_called = Rc::new(Cell::new(false));
+            let needs_render = Arc::new(AtomicBool::new(false));
+            let gl_area_weak = gl_area.downgrade();
+            let needs_render_poll = needs_render.clone();
 
-        // Debug: log dimensions on resize
-        {
-            let overlay = self.overlay_split_view.borrow().clone();
-            let inner = self.inner_split_view.borrow().clone();
-            let video = builder.object::<adw::ToolbarView>("video_toolbar");
-            let subtitle = builder.object::<adw::ToolbarView>("subtitle_toolbar");
+            gl_area.connect_realize({
+                let player = player.clone();
+                let realize_called = realize_called.clone();
+                let needs_render = needs_render.clone();
+                move |widget| {
+                    if realize_called.get() {
+                        return;
+                    }
+                    realize_called.set(true);
 
-            obj.connect_default_width_notify(move |win| {
-                let win_w = win.width();
-                let sidebar_w = overlay.as_ref().map(|s| s.width()).unwrap_or(0);
-                let video_w = video.as_ref().map(|v| v.width()).unwrap_or(0);
-                let sub_w = subtitle.as_ref().map(|s| s.width()).unwrap_or(0);
-                let inner_w = inner.as_ref().map(|s| s.width()).unwrap_or(0);
-                let content_area = video_w + sub_w;
-                let video_pct = if content_area > 0 { video_w as f64 / content_area as f64 * 100.0 } else { 0.0 };
-                let sub_pct = if content_area > 0 { sub_w as f64 / content_area as f64 * 100.0 } else { 0.0 };
-                println!(
-                    "[DEBUG] window={} sidebar={} inner={} video={} ({:.0}%) subtitle={} ({:.0}%)",
-                    win_w, sidebar_w, inner_w, video_w, video_pct, sub_w, sub_pct
-                );
+                    println!("GLArea realize - initializing MPV");
+                    widget.make_current();
+
+                    // Initialize MPV
+                    let mut p = player.borrow_mut();
+                    if let Err(e) = p.initialize() {
+                        eprintln!("MPV init failed: {:?}", e);
+                        return;
+                    }
+
+                    // Setup atomic flag for frame updates
+                    let needs_render_cb = needs_render.clone();
+                    p.get_mpv_wrapper_mut().set_update_callback(move || {
+                        needs_render_cb.store(true, Ordering::Relaxed);
+                    });
+
+                    // Create GL render context
+                    if let Err(e) = p.create_render_context() {
+                        eprintln!("GL render context failed: {:?}", e);
+                        return;
+                    }
+
+                    println!("MPV + GL initialized successfully");
+                }
             });
+
+            // Poll for new frames every 4ms
+            glib::timeout_add_local(std::time::Duration::from_millis(4), move || {
+                if needs_render_poll.swap(false, Ordering::Relaxed) {
+                    if let Some(gl_area) = gl_area_weak.upgrade() {
+                        gl_area.queue_render();
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+
+            // --- GLArea render: draw frame ---
+            let player_render = self.player.clone();
+            let has_video_render = self.has_video.clone();
+            gl_area.connect_render(move |widget, _context| {
+                let width = widget.width();
+                let height = widget.height();
+
+                if width <= 0 || height <= 0 {
+                    return glib::Propagation::Stop;
+                }
+
+                // Clear to black when no video
+                if !has_video_render.get() {
+                    unsafe {
+                        gl::ClearColor(0.0, 0.0, 0.0, 1.0);
+                        gl::Clear(gl::COLOR_BUFFER_BIT);
+                    }
+                    return glib::Propagation::Stop;
+                }
+
+                let scale = widget.scale_factor();
+                let fb_width = width * scale;
+                let fb_height = height * scale;
+
+                match player_render.try_borrow_mut() {
+                    Ok(mut p) => {
+                        if p.has_render_context() {
+                            let _ = p.render_opengl(widget, fb_width, fb_height);
+                        }
+                    }
+                    Err(_) => {}
+                }
+
+                glib::Propagation::Stop
+            });
+
+            // --- GLArea resize: force render on resize ---
+            let player_resize = self.player.clone();
+            let gl_area_resize = gl_area.clone();
+            gl_area.connect_resize(move |_, _, _| {
+                if let Ok(mut p) = player_resize.try_borrow_mut() {
+                    p.request_render();
+                }
+                gl_area_resize.queue_render();
+            });
+
+            self.gl_area.replace(Some(gl_area));
         }
 
         // Setup actions

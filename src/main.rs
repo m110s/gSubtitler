@@ -1,4 +1,5 @@
 mod application;
+mod mpv_engine;
 mod preferences;
 mod utils;
 mod window;
@@ -7,6 +8,9 @@ use application::GSubtitlerApplication;
 use gtk::prelude::*;
 
 fn main() {
+    // Force GL renderer (not Vulkan) — required for mpv OpenGL rendering
+    std::env::set_var("GSK_RENDERER", "gl");
+
     gio::resources_register_include!("gsubtitler.gresource")
         .expect("Failed to register resources.");
 

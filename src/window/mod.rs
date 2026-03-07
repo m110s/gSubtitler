@@ -161,16 +161,41 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Show a toast notification
-        if let Some(ref toast_overlay) = *imp.toast_overlay.borrow() {
-            if let Some(filename) = path.file_name() {
-                if let Some(name) = filename.to_str() {
-                    let toast = adw::Toast::new(&format!("Loaded: {}", name));
-                    toast.set_timeout(3);
-                    toast_overlay.add_toast(toast);
+        // Load video into mpv with 500ms delay for VAAPI stability
+        let path_str = path.to_string_lossy().to_string();
+        let player = imp.player.clone();
+        let has_video = imp.has_video.clone();
+        let toast_overlay = imp.toast_overlay.borrow().clone();
+        let filename = path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+            match player.try_borrow_mut() {
+                Ok(mut p) => {
+                    if let Err(e) = p.load_file(&path_str) {
+                        eprintln!("Failed to load video: {:?}", e);
+                        if let Some(ref overlay) = toast_overlay {
+                            let toast = adw::Toast::new(&format!("Failed to load video: {:?}", e));
+                            toast.set_timeout(3);
+                            overlay.add_toast(toast);
+                        }
+                        return;
+                    }
+                    has_video.set(true);
+                    println!("Video loaded: {}", filename);
+
+                    if let Some(ref overlay) = toast_overlay {
+                        let toast = adw::Toast::new(&format!("Loaded: {}", filename));
+                        toast.set_timeout(3);
+                        overlay.add_toast(toast);
+                    }
+                }
+                Err(_) => {
+                    eprintln!("Could not borrow player for video load");
                 }
             }
-        }
+        });
     }
 
     fn load_subtitle(&self, path: &PathBuf) {
