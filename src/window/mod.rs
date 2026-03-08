@@ -307,7 +307,6 @@ impl GSubtitlerWindow {
             let gesture_double = gtk::GestureClick::builder()
                 .button(1)
                 .build();
-            gesture_double.set_propagation_phase(gtk::PropagationPhase::Bubble);
             let window_weak = self.downgrade();
             let list_box_weak = list_box.downgrade();
             gesture_double.connect_released(move |gesture, n_press, _, y| {
@@ -331,9 +330,15 @@ impl GSubtitlerWindow {
                             }
                         }
                     }
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    // Select the row so ListBox blue highlight follows double-click
+                    if let Some(lb) = list_box_weak.upgrade() {
+                        if let Some(row) = lb.row_at_y(y as i32) {
+                            lb.select_row(Some(&row));
+                        }
+                    }
                 }
             });
+            gesture_double.set_propagation_phase(gtk::PropagationPhase::Capture);
             list_box.add_controller(gesture_double);
 
             // Right-click context menu
