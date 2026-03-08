@@ -186,11 +186,6 @@ impl GSubtitlerWindow {
                     has_video.set(true);
                     println!("Video loaded: {}", filename);
 
-                    if let Some(ref overlay) = toast_overlay {
-                        let toast = adw::Toast::new(&format!("Loaded: {}", filename));
-                        toast.set_timeout(3);
-                        overlay.add_toast(toast);
-                    }
                 }
                 Err(_) => {
                     eprintln!("Could not borrow player for video load");
@@ -488,20 +483,6 @@ impl GSubtitlerWindow {
             label.set_text(encoding);
         }
 
-        // Show toast
-        if let Some(ref toast_overlay) = *imp.toast_overlay.borrow() {
-            if let Some(filename) = path.file_name() {
-                if let Some(name) = filename.to_str() {
-                    let toast = adw::Toast::new(&format!(
-                        "Loaded {} subtitles from {}",
-                        entries.len(),
-                        name
-                    ));
-                    toast.set_timeout(3);
-                    toast_overlay.add_toast(toast);
-                }
-            }
-        }
 
         // Load subtitle into mpv for on-screen display
         if imp.has_video.get() {
