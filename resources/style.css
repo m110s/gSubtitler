@@ -99,6 +99,19 @@
 }
 
 /* ========== Subtitle File Name Drop Area ========== */
+/* ========== Sync Point Row ========== */
+.sync-point-row {
+    border: 2px solid @accent_color;
+    border-radius: 8px;
+    background-color: alpha(@accent_color, 0.08);
+}
+
+.sync-target-time {
+    font-weight: bold;
+    color: @accent_color;
+}
+
+/* ========== Subtitle File Name Drop Area ========== */
 .subtitle-file-drop {
     border: 3px dashed alpha(currentColor, 0.3);
     border-radius: 12px;

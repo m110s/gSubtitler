@@ -74,12 +74,12 @@ pub struct GSubtitlerWindow {
     pub subtitle_track_box: RefCell<Option<gtk::Box>>,
     pub subtitle_tracks: Rc<RefCell<Vec<crate::mpv_engine::mpv_wrapper::SubtitleTrack>>>,
 
-    // Sync controls
-    pub sync_list_box: RefCell<Option<gtk::ListBox>>,
+    // Sync controls (inline in subtitle rows)
     pub sync_points: RefCell<Vec<crate::utils::SyncPoint>>,
-    pub add_sync_btn: RefCell<Option<gtk::Button>>,
-    pub remove_sync_btn: RefCell<Option<gtk::Button>>,
+    pub double_clicked_row: Cell<Option<usize>>,
+    pub remove_all_sync_btn: RefCell<Option<gtk::Button>>,
     pub apply_sync_btn: RefCell<Option<gtk::Button>>,
+    pub sync_count_label: RefCell<Option<gtk::Label>>,
     pub save_subtitle_btn: RefCell<Option<gtk::Button>>,
 }
 
@@ -125,11 +125,11 @@ impl Default for GSubtitlerWindow {
             subtitle_track_button: RefCell::new(None),
             subtitle_track_box: RefCell::new(None),
             subtitle_tracks: Rc::new(RefCell::new(Vec::new())),
-            sync_list_box: RefCell::new(None),
             sync_points: RefCell::new(Vec::new()),
-            add_sync_btn: RefCell::new(None),
-            remove_sync_btn: RefCell::new(None),
+            double_clicked_row: Cell::new(None),
+            remove_all_sync_btn: RefCell::new(None),
             apply_sync_btn: RefCell::new(None),
+            sync_count_label: RefCell::new(None),
             save_subtitle_btn: RefCell::new(None),
         }
     }
@@ -659,30 +659,16 @@ impl ObjectImpl for GSubtitlerWindow {
             });
         }
 
-        // --- Sync controls ---
+        // --- Sync controls (in subtitle header) ---
 
-        if let Some(lb) = builder.object::<gtk::ListBox>("sync_list_box") {
-            self.sync_list_box.replace(Some(lb));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("add_sync_btn") {
+        if let Some(btn) = builder.object::<gtk::Button>("remove_all_sync_btn") {
             let window_weak = obj.downgrade();
             btn.connect_clicked(move |_| {
                 if let Some(window) = window_weak.upgrade() {
-                    window.add_sync_point();
+                    window.remove_all_sync_points();
                 }
             });
-            self.add_sync_btn.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("remove_sync_btn") {
-            let window_weak = obj.downgrade();
-            btn.connect_clicked(move |_| {
-                if let Some(window) = window_weak.upgrade() {
-                    window.remove_sync_point();
-                }
-            });
-            self.remove_sync_btn.replace(Some(btn));
+            self.remove_all_sync_btn.replace(Some(btn));
         }
 
         if let Some(btn) = builder.object::<gtk::Button>("apply_sync_btn") {
@@ -693,6 +679,10 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.apply_sync_btn.replace(Some(btn));
+        }
+
+        if let Some(label) = builder.object::<gtk::Label>("sync_count_label") {
+            self.sync_count_label.replace(Some(label));
         }
 
         if let Some(btn) = builder.object::<gtk::Button>("save_subtitle_btn") {

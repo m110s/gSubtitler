@@ -394,84 +394,8 @@
                           </object>
                         </child>
 
-                    <!-- Sync controls: fixed-size list box + buttons beside it -->
-                    <child>
-                      <object class="GtkBox" id="algorithm_controls_box">
-                        <property name="orientation">horizontal</property>
-                        <property name="spacing">4</property>
-                        <property name="margin-start">8</property>
-                        <property name="margin-end">8</property>
-                        <property name="margin-top">4</property>
-                        <property name="margin-bottom">4</property>
-
-                        <child>
-                          <object class="GtkFrame">
-                            <property name="width-request">420</property>
-                            <property name="height-request">64</property>
-                            <child>
-                              <object class="GtkScrolledWindow">
-                                <property name="hscrollbar-policy">never</property>
-                                <property name="vscrollbar-policy">automatic</property>
-                                <child>
-                                  <object class="GtkListBox" id="sync_list_box">
-                                    <property name="selection-mode">single</property>
-                                    <style><class name="boxed-list" /></style>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                          </object>
-                        </child>
-
-                        <child>
-                          <object class="GtkBox">
-                            <property name="orientation">vertical</property>
-                            <property name="spacing">2</property>
-                            <property name="valign">start</property>
-                            <child>
-                              <object class="GtkButton" id="add_sync_btn">
-                                <property name="icon-name">list-add-symbolic</property>
-                                <property name="tooltip-text">Add sync point</property>
-                                <style><class name="flat" /></style>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkButton" id="remove_sync_btn">
-                                <property name="icon-name">list-remove-symbolic</property>
-                                <property name="tooltip-text">Remove sync point</property>
-                                <style><class name="flat" /></style>
-                              </object>
-                            </child>
-                          </object>
-                        </child>
-
-                      </object>
-                    </child>
-
                   </object>
                 </property>
-
-                <!-- Apply Sync button — ABOVE the footer, right-aligned -->
-                <child type="bottom">
-                  <object class="GtkBox" id="apply_sync_bar">
-                    <property name="orientation">horizontal</property>
-                    <property name="margin-start">12</property>
-                    <property name="margin-end">12</property>
-                    <property name="margin-top">6</property>
-                    <property name="margin-bottom">6</property>
-                    <child>
-                      <object class="GtkBox">
-                        <property name="hexpand">true</property>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="GtkButton" id="apply_sync_btn">
-                        <property name="label">Apply Sync</property>
-                        <style><class name="suggested-action" /></style>
-                      </object>
-                    </child>
-                  </object>
-                </child>
 
                 <!-- Footer: Video status bar -->
                 <child type="bottom">
@@ -528,12 +452,27 @@
                     <property name="show-end-title-buttons">true</property>
                     <property name="title-widget">
                       <object class="GtkLabel" id="subtitle_title_label">
-                        <property name="label">Subtitles</property>
+                        <property name="label"></property>
                         <style>
                           <class name="title" />
                         </style>
                       </object>
                     </property>
+                    <child type="start">
+                      <object class="GtkButton" id="remove_all_sync_btn">
+                        <property name="label">Clear</property>
+                        <property name="tooltip-text">Remove all sync points</property>
+                        <property name="sensitive">false</property>
+                        <style><class name="flat" /></style>
+                      </object>
+                    </child>
+                    <child type="end">
+                      <object class="GtkButton" id="apply_sync_btn">
+                        <property name="label">Apply</property>
+                        <property name="sensitive">false</property>
+                        <style><class name="suggested-action" /></style>
+                      </object>
+                    </child>
                   </object>
                 </child>
 
@@ -678,6 +617,15 @@
                         <property name="label">No subtitles</property>
                         <property name="hexpand">true</property>
                         <property name="xalign">0</property>
+                        <style>
+                          <class name="dim-label" />
+                          <class name="caption" />
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkLabel" id="sync_count_label">
+                        <property name="label" />
                         <style>
                           <class name="dim-label" />
                           <class name="caption" />

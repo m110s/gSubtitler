@@ -317,7 +317,17 @@ impl GSubtitlerWindow {
                             // Find the row under the cursor
                             if let Some(row) = lb.row_at_y(y as i32) {
                                 let idx = row.index() as usize;
+                                // Clear previous double-clicked row's + button
+                                let prev = window.imp().double_clicked_row.get();
+                                window.imp().double_clicked_row.set(Some(idx));
+                                if let Some(old_idx) = prev {
+                                    if old_idx != idx {
+                                        window.refresh_subtitle_row(old_idx);
+                                    }
+                                }
                                 window.seek_to_subtitle(idx);
+                                // Refresh this row to show + button
+                                window.refresh_subtitle_row(idx);
                             }
                         }
                     }
@@ -732,9 +742,10 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
         let entry = match entries.get(idx) {
-            Some(e) => e,
+            Some(e) => e.clone(),
             None => return,
         };
+        drop(entries);
 
         let list_box = imp.subtitle_list_box.borrow();
         let list_box = match list_box.as_ref() {
@@ -746,6 +757,13 @@ impl GSubtitlerWindow {
             Some(r) => r,
             None => return,
         };
+
+        // Check if this row has a sync point
+        let sync_point = imp.sync_points.borrow().iter()
+            .find(|p| p.subtitle_index == idx)
+            .cloned();
+        let is_double_clicked = imp.double_clicked_row.get() == Some(idx);
+        let has_sync = sync_point.is_some();
 
         // Rebuild the row content
         let clean_text = utils::strip_html_tags(&entry.text);
@@ -794,7 +812,56 @@ impl GSubtitlerWindow {
             .build();
         content_box.append(&time_label);
 
+        // Show sync target time if this row has a sync point (bold)
+        if let Some(ref sp) = sync_point {
+            let sync_label = gtk::Label::builder()
+                .label(&format!("{} → {}", utils::format_srt_time(sp.original_ms), utils::format_srt_time(sp.target_ms)))
+                .xalign(0.0)
+                .css_classes(["sync-target-time", "body"])
+                .build();
+            content_box.append(&sync_label);
+        }
+
         row_box.append(&content_box);
+
+        // Show [+] button on double-clicked row (if no sync point yet)
+        // Show [−] button on rows that have a sync point
+        if has_sync {
+            let remove_btn = gtk::Button::builder()
+                .icon_name("list-remove-symbolic")
+                .tooltip_text("Remove sync point")
+                .valign(gtk::Align::Center)
+                .css_classes(["flat", "circular"])
+                .build();
+            let window_weak = self.downgrade();
+            remove_btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.remove_sync_point_at(idx);
+                }
+            });
+            row_box.append(&remove_btn);
+        } else if is_double_clicked {
+            let add_btn = gtk::Button::builder()
+                .icon_name("list-add-symbolic")
+                .tooltip_text("Add sync point")
+                .valign(gtk::Align::Center)
+                .css_classes(["flat", "circular"])
+                .build();
+            let window_weak = self.downgrade();
+            add_btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.add_sync_point_at(idx);
+                }
+            });
+            row_box.append(&add_btn);
+        }
+
+        // Apply sync point styling to the row
+        if has_sync {
+            row.add_css_class("sync-point-row");
+        } else {
+            row.remove_css_class("sync-point-row");
+        }
 
         // Replace row child
         row.set_child(Some(&row_box));
@@ -923,34 +990,18 @@ impl GSubtitlerWindow {
 
     // --- Sync controls ---
 
-    fn add_sync_point(&self) {
+    fn add_sync_point_at(&self, idx: usize) {
         let imp = self.imp();
 
-        // Need both video and subtitle loaded
         if !imp.has_video.get() {
             self.show_toast("Load a video first");
             return;
         }
-        if imp.subtitle_entries.borrow().is_empty() {
-            self.show_toast("Load a subtitle first");
-            return;
-        }
-
-        // Get selected subtitle index
-        let list_box = imp.subtitle_list_box.borrow();
-        let list_box = match list_box.as_ref() {
-            Some(lb) => lb,
-            None => { self.show_toast("No subtitle selected"); return; }
-        };
-        let selected = match list_box.selected_row() {
-            Some(row) => row.index() as usize,
-            None => { self.show_toast("Select a subtitle line first"); return; }
-        };
 
         // Get original time from subtitle entry
         let original_ms = {
             let entries = imp.subtitle_entries.borrow();
-            match entries.get(selected) {
+            match entries.get(idx) {
                 Some(entry) => entry.start_ms,
                 None => { self.show_toast("Invalid subtitle index"); return; }
             }
@@ -962,33 +1013,63 @@ impl GSubtitlerWindow {
             Err(_) => { self.show_toast("Cannot read video position"); return; }
         };
 
+        // Remove existing sync point for this index if any
+        imp.sync_points.borrow_mut().retain(|p| p.subtitle_index != idx);
+
         let point = utils::SyncPoint {
-            subtitle_index: selected,
+            subtitle_index: idx,
             original_ms,
             target_ms,
         };
 
-        // Add to sync points and refresh UI
         imp.sync_points.borrow_mut().push(point);
-        self.refresh_sync_list();
+
+        // Clear double-clicked state (now has sync point, shows − instead of +)
+        imp.double_clicked_row.set(None);
+
+        self.refresh_subtitle_row(idx);
+        self.update_sync_ui();
     }
 
-    fn remove_sync_point(&self) {
+    fn remove_sync_point_at(&self, idx: usize) {
         let imp = self.imp();
-        let sync_lb = imp.sync_list_box.borrow();
-        let sync_lb = match sync_lb.as_ref() {
-            Some(lb) => lb,
-            None => return,
-        };
+        imp.sync_points.borrow_mut().retain(|p| p.subtitle_index != idx);
+        self.refresh_subtitle_row(idx);
+        self.update_sync_ui();
+    }
 
-        if let Some(row) = sync_lb.selected_row() {
-            let idx = row.index() as usize;
-            let mut points = imp.sync_points.borrow_mut();
-            if idx < points.len() {
-                points.remove(idx);
+    fn remove_all_sync_points(&self) {
+        let imp = self.imp();
+        let indices: Vec<usize> = imp.sync_points.borrow().iter()
+            .map(|p| p.subtitle_index)
+            .collect();
+        imp.sync_points.borrow_mut().clear();
+        imp.double_clicked_row.set(None);
+        for idx in indices {
+            self.refresh_subtitle_row(idx);
+        }
+        self.update_sync_ui();
+    }
+
+    fn update_sync_ui(&self) {
+        let imp = self.imp();
+        let count = imp.sync_points.borrow().len();
+
+        // Update header buttons
+        if let Some(ref btn) = *imp.remove_all_sync_btn.borrow() {
+            btn.set_sensitive(count > 0);
+        }
+        if let Some(ref btn) = *imp.apply_sync_btn.borrow() {
+            btn.set_sensitive(count >= 2);
+        }
+
+        // Update footer sync count label
+        if let Some(ref label) = *imp.sync_count_label.borrow() {
+            if count > 0 {
+                label.set_text(&format!("{} sync pt{}", count, if count == 1 { "" } else { "s" }));
+            } else {
+                label.set_text("");
             }
-            drop(points);
-            self.refresh_sync_list();
         }
     }
 
@@ -1029,9 +1110,10 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Clear sync points
+        // Clear sync points and refresh all rows
         imp.sync_points.borrow_mut().clear();
-        self.refresh_sync_list();
+        imp.double_clicked_row.set(None);
+        self.update_sync_ui();
 
         self.show_toast(&format!(
             "Sync applied: {} points → {} subtitles",
@@ -1095,41 +1177,6 @@ impl GSubtitlerWindow {
                 println!("[SAVE] Write FAILED: {}", e);
                 self.show_toast(&format!("Save failed: {}", e));
             }
-        }
-    }
-
-    fn refresh_sync_list(&self) {
-        let imp = self.imp();
-        let sync_lb = imp.sync_list_box.borrow();
-        let sync_lb = match sync_lb.as_ref() {
-            Some(lb) => lb,
-            None => return,
-        };
-
-        // Clear existing rows
-        while let Some(row) = sync_lb.row_at_index(0) {
-            sync_lb.remove(&row);
-        }
-
-        // Add rows for each sync point
-        let points = imp.sync_points.borrow();
-        for point in points.iter() {
-            let label = gtk::Label::builder()
-                .label(&format!(
-                    "#{:<4} {} → {}",
-                    point.subtitle_index + 1,
-                    utils::format_srt_time(point.original_ms),
-                    utils::format_srt_time(point.target_ms),
-                ))
-                .xalign(0.0)
-                .margin_start(8)
-                .margin_end(8)
-                .margin_top(4)
-                .margin_bottom(4)
-                .build();
-            label.add_css_class("monospace");
-            label.add_css_class("caption");
-            sync_lb.append(&label);
         }
     }
 
