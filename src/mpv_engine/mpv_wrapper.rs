@@ -8,6 +8,34 @@ use gtk::gdk;
 use gtk::prelude::*;
 use gtk::glib;
 
+#[derive(Debug, Clone)]
+pub struct SubtitleTrack {
+    pub id: i64,
+    pub title: Option<String>,
+    pub lang: Option<String>,
+    pub external: bool,
+}
+
+impl SubtitleTrack {
+    pub fn display_name(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(ref title) = self.title {
+            parts.push(title.clone());
+        }
+        if let Some(ref lang) = self.lang {
+            parts.push(lang.clone());
+        }
+        if self.external {
+            parts.push("External".to_string());
+        }
+        if parts.is_empty() {
+            format!("Track {}", self.id)
+        } else {
+            format!("#{} {}", self.id, parts.join(" · "))
+        }
+    }
+}
+
 impl std::fmt::Debug for MpvWrapper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MpvWrapper").finish()
@@ -297,6 +325,8 @@ impl MpvWrapper {
             if self.mpv_ctx.is_null() {
                 return Err("MPV not initialized".into());
             }
+
+            // Add the external subtitle and select it
             let cmd = CString::new("sub-add").unwrap();
             let path_c = CString::new(path).unwrap();
             let select = CString::new("select").unwrap();
@@ -305,7 +335,114 @@ impl MpvWrapper {
             if rc < 0 {
                 return Err(format!("sub-add failed: {}", rc));
             }
+
+            // Ensure subtitle visibility is on
+            let vis_prop = CString::new("sub-visibility").unwrap();
+            let vis_val = CString::new("yes").unwrap();
+            mpv_set_property_string(self.mpv_ctx, vis_prop.as_ptr(), vis_val.as_ptr());
+
             Ok(())
+        }
+    }
+
+    /// Get list of subtitle tracks (id, title, lang, external flag)
+    pub fn get_subtitle_tracks(&self) -> Vec<SubtitleTrack> {
+        let mut tracks = Vec::new();
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return tracks;
+            }
+
+            let count_prop = CString::new("track-list/count").unwrap();
+            let mut count: i64 = 0;
+            let rc = mpv_get_property(
+                self.mpv_ctx,
+                count_prop.as_ptr(),
+                mpv_format_MPV_FORMAT_INT64,
+                &mut count as *mut _ as *mut c_void,
+            );
+            if rc < 0 {
+                return tracks;
+            }
+
+            for i in 0..count {
+                let type_prop = CString::new(format!("track-list/{}/type", i)).unwrap();
+                let type_str = mpv_get_property_string(self.mpv_ctx, type_prop.as_ptr());
+                if type_str.is_null() {
+                    continue;
+                }
+                let type_name = std::ffi::CStr::from_ptr(type_str).to_string_lossy().to_string();
+                mpv_free(type_str as *mut c_void);
+
+                if type_name != "sub" {
+                    continue;
+                }
+
+                let id_prop = CString::new(format!("track-list/{}/id", i)).unwrap();
+                let mut id: i64 = 0;
+                mpv_get_property(
+                    self.mpv_ctx,
+                    id_prop.as_ptr(),
+                    mpv_format_MPV_FORMAT_INT64,
+                    &mut id as *mut _ as *mut c_void,
+                );
+
+                let lang = Self::get_track_string_prop(self.mpv_ctx, i, "lang");
+                let title = Self::get_track_string_prop(self.mpv_ctx, i, "title");
+
+                let ext_prop = CString::new(format!("track-list/{}/external", i)).unwrap();
+                let mut external: i32 = 0;
+                mpv_get_property(
+                    self.mpv_ctx,
+                    ext_prop.as_ptr(),
+                    mpv_format_MPV_FORMAT_FLAG,
+                    &mut external as *mut _ as *mut c_void,
+                );
+
+                tracks.push(SubtitleTrack {
+                    id,
+                    title,
+                    lang,
+                    external: external != 0,
+                });
+            }
+        }
+        tracks
+    }
+
+    unsafe fn get_track_string_prop(ctx: *mut mpv_handle, track_idx: i64, prop: &str) -> Option<String> {
+        let prop_name = CString::new(format!("track-list/{}/{}", track_idx, prop)).unwrap();
+        let val = mpv_get_property_string(ctx, prop_name.as_ptr());
+        if val.is_null() {
+            None
+        } else {
+            let s = std::ffi::CStr::from_ptr(val).to_string_lossy().to_string();
+            mpv_free(val as *mut c_void);
+            if s.is_empty() { None } else { Some(s) }
+        }
+    }
+
+    /// Set active subtitle track by ID (0 = disable subtitles)
+    pub fn set_subtitle_track(&self, id: i64) {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return;
+            }
+            let prop = CString::new("sid").unwrap();
+            let val_str = if id == 0 {
+                "no".to_string()
+            } else {
+                id.to_string()
+            };
+            let val = CString::new(val_str.clone()).unwrap();
+            let rc = mpv_set_property_string(self.mpv_ctx, prop.as_ptr(), val.as_ptr());
+            println!("[MPV] set sid={}, rc={}", val_str, rc);
+
+            if id != 0 {
+                let vis_prop = CString::new("sub-visibility").unwrap();
+                let vis_val = CString::new("yes").unwrap();
+                mpv_set_property_string(self.mpv_ctx, vis_prop.as_ptr(), vis_val.as_ptr());
+            }
         }
     }
 

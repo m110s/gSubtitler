@@ -80,8 +80,9 @@
     border: 1px solid alpha(@borders, 0.3);
     border-radius: 12px;
     background-color: alpha(@card_bg_color, 0.5);
-    box-shadow: inset 0 1px 2px alpha(black, 0.04),
-                0 1px 3px alpha(black, 0.08);
+    box-shadow:
+        inset 0 1px 2px alpha(black, 0.04),
+        0 1px 3px alpha(black, 0.08);
 }
 
 /* ========== Video DnD Area (no hover — prevents GLArea flicker) ========== */
@@ -115,4 +116,3 @@
     border-color: @accent_color;
     background-color: alpha(@accent_color, 0.12);
 }
-

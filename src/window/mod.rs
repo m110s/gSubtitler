@@ -169,7 +169,7 @@ impl GSubtitlerWindow {
         let filename = path.file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let sub_path = imp.subtitle_path.borrow().clone();
+        let window_weak = self.downgrade();
 
         glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
             match player.try_borrow_mut() {
@@ -186,13 +186,6 @@ impl GSubtitlerWindow {
                     has_video.set(true);
                     println!("Video loaded: {}", filename);
 
-                    // Load subtitle into mpv if already loaded
-                    if let Some(ref sp) = sub_path {
-                        if let Some(sp_str) = sp.to_str() {
-                            let _ = p.load_subtitle(sp_str);
-                        }
-                    }
-
                     if let Some(ref overlay) = toast_overlay {
                         let toast = adw::Toast::new(&format!("Loaded: {}", filename));
                         toast.set_timeout(3);
@@ -201,6 +194,18 @@ impl GSubtitlerWindow {
                 }
                 Err(_) => {
                     eprintln!("Could not borrow player for video load");
+                }
+            }
+
+            // Queue subtitle load — mpv needs time to finish loading the video
+            // before sub-add will work. The 250ms timer will pick this up once duration > 0.
+            if let Some(window) = window_weak.upgrade() {
+                let sub_path = window.imp().subtitle_path.borrow().clone();
+                if let Some(sp) = sub_path {
+                    if let Some(sp_str) = sp.to_str() {
+                        window.imp().pending_subtitle_load.replace(Some(sp_str.to_string()));
+                        println!("Queued subtitle for mpv: {}", sp_str);
+                    }
                 }
             }
         });
@@ -240,6 +245,13 @@ impl GSubtitlerWindow {
                 return;
             }
         };
+
+        // Detect line endings
+        let line_ending = if content.contains("\r\n") { "CRLF" } else { "LF" };
+
+        // Store encoding and line ending for save
+        imp.subtitle_encoding.replace(encoding.to_string());
+        imp.subtitle_line_ending.replace(line_ending.to_string());
 
         // Parse SRT
         let entries = utils::parse_srt(&content);
@@ -906,6 +918,321 @@ impl GSubtitlerWindow {
             } else {
                 let _ = p.pause();
             }
+        }
+    }
+
+    // --- Sync controls ---
+
+    fn add_sync_point(&self) {
+        let imp = self.imp();
+
+        // Need both video and subtitle loaded
+        if !imp.has_video.get() {
+            self.show_toast("Load a video first");
+            return;
+        }
+        if imp.subtitle_entries.borrow().is_empty() {
+            self.show_toast("Load a subtitle first");
+            return;
+        }
+
+        // Get selected subtitle index
+        let list_box = imp.subtitle_list_box.borrow();
+        let list_box = match list_box.as_ref() {
+            Some(lb) => lb,
+            None => { self.show_toast("No subtitle selected"); return; }
+        };
+        let selected = match list_box.selected_row() {
+            Some(row) => row.index() as usize,
+            None => { self.show_toast("Select a subtitle line first"); return; }
+        };
+
+        // Get original time from subtitle entry
+        let original_ms = {
+            let entries = imp.subtitle_entries.borrow();
+            match entries.get(selected) {
+                Some(entry) => entry.start_ms,
+                None => { self.show_toast("Invalid subtitle index"); return; }
+            }
+        };
+
+        // Get current video position
+        let target_ms = match imp.player.try_borrow() {
+            Ok(p) => (p.get_time_pos() * 1000.0) as u64,
+            Err(_) => { self.show_toast("Cannot read video position"); return; }
+        };
+
+        let point = utils::SyncPoint {
+            subtitle_index: selected,
+            original_ms,
+            target_ms,
+        };
+
+        // Add to sync points and refresh UI
+        imp.sync_points.borrow_mut().push(point);
+        self.refresh_sync_list();
+    }
+
+    fn remove_sync_point(&self) {
+        let imp = self.imp();
+        let sync_lb = imp.sync_list_box.borrow();
+        let sync_lb = match sync_lb.as_ref() {
+            Some(lb) => lb,
+            None => return,
+        };
+
+        if let Some(row) = sync_lb.selected_row() {
+            let idx = row.index() as usize;
+            let mut points = imp.sync_points.borrow_mut();
+            if idx < points.len() {
+                points.remove(idx);
+            }
+            drop(points);
+            self.refresh_sync_list();
+        }
+    }
+
+    fn apply_sync(&self) {
+        let imp = self.imp();
+        let points = imp.sync_points.borrow().clone();
+
+        if points.len() < 2 {
+            self.show_toast("Need at least 2 sync points");
+            return;
+        }
+
+        // Apply piecewise sync to entries
+        {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            utils::apply_piecewise_sync(&mut entries, &points);
+        }
+
+        // Refresh subtitle list UI
+        let entries_len = imp.subtitle_entries.borrow().len();
+        for i in 0..entries_len {
+            self.refresh_subtitle_row(i);
+        }
+
+        // Reload subtitle in mpv using a temp UTF-8 file (mpv expects UTF-8)
+        if imp.has_video.get() {
+            if let Some(ref path) = *imp.subtitle_path.borrow() {
+                let content = utils::serialize_srt(&imp.subtitle_entries.borrow());
+                if let Err(e) = std::fs::write(path, content.as_bytes()) {
+                    self.show_toast(&format!("Failed to write temp subtitle: {}", e));
+                    return;
+                }
+                if let Some(path_str) = path.to_str() {
+                    if let Ok(mut p) = imp.player.try_borrow_mut() {
+                        let _ = p.load_subtitle(path_str);
+                    }
+                }
+            }
+        }
+
+        // Clear sync points
+        imp.sync_points.borrow_mut().clear();
+        self.refresh_sync_list();
+
+        self.show_toast(&format!(
+            "Sync applied: {} points → {} subtitles",
+            points.len(),
+            entries_len
+        ));
+    }
+
+    fn save_subtitle(&self) {
+        let imp = self.imp();
+        println!("[SAVE] save_subtitle called");
+
+        let path = imp.subtitle_path.borrow().clone();
+        let path = match path {
+            Some(p) => p,
+            None => {
+                println!("[SAVE] No subtitle path set!");
+                self.show_toast("No subtitle file loaded");
+                return;
+            }
+        };
+
+        let entries = imp.subtitle_entries.borrow();
+        let count = entries.len();
+        println!("[SAVE] path={}, entries={}", path.display(), count);
+
+        let encoding = imp.subtitle_encoding.borrow().clone();
+        let line_ending = imp.subtitle_line_ending.borrow().clone();
+        println!("[SAVE] encoding={}, line_ending={}", encoding, line_ending);
+
+        let mut content = utils::serialize_srt(&entries);
+        drop(entries);
+
+        println!("[SAVE] serialized {} bytes", content.len());
+
+        // Apply original line endings
+        if line_ending == "CRLF" {
+            content = content.replace('\n', "\r\n");
+        }
+
+        // Encode to original encoding
+        let bytes = utils::encode_string(&content, &encoding);
+        println!("[SAVE] encoded {} bytes, writing to {}", bytes.len(), path.display());
+
+        match std::fs::write(&path, &bytes) {
+            Ok(_) => {
+                let name = path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "file".to_string());
+                let ext = path.extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("srt")
+                    .to_uppercase();
+                println!("[SAVE] Write successful!");
+                self.show_toast(&format!(
+                    "Saved: {} ({}, {}, {})",
+                    name, ext, encoding, line_ending
+                ));
+            }
+            Err(e) => {
+                println!("[SAVE] Write FAILED: {}", e);
+                self.show_toast(&format!("Save failed: {}", e));
+            }
+        }
+    }
+
+    fn refresh_sync_list(&self) {
+        let imp = self.imp();
+        let sync_lb = imp.sync_list_box.borrow();
+        let sync_lb = match sync_lb.as_ref() {
+            Some(lb) => lb,
+            None => return,
+        };
+
+        // Clear existing rows
+        while let Some(row) = sync_lb.row_at_index(0) {
+            sync_lb.remove(&row);
+        }
+
+        // Add rows for each sync point
+        let points = imp.sync_points.borrow();
+        for point in points.iter() {
+            let label = gtk::Label::builder()
+                .label(&format!(
+                    "#{:<4} {} → {}",
+                    point.subtitle_index + 1,
+                    utils::format_srt_time(point.original_ms),
+                    utils::format_srt_time(point.target_ms),
+                ))
+                .xalign(0.0)
+                .margin_start(8)
+                .margin_end(8)
+                .margin_top(4)
+                .margin_bottom(4)
+                .build();
+            label.add_css_class("monospace");
+            label.add_css_class("caption");
+            sync_lb.append(&label);
+        }
+    }
+
+    fn refresh_subtitle_tracks(&self) {
+        let imp = self.imp();
+        let track_box = imp.subtitle_track_box.borrow();
+        let track_box = match track_box.as_ref() {
+            Some(b) => b,
+            None => return,
+        };
+
+        let tracks = match imp.player.try_borrow() {
+            Ok(p) => p.get_subtitle_tracks(),
+            Err(_) => return,
+        };
+
+        // Only update if track list changed
+        let old_tracks = imp.subtitle_tracks.borrow();
+        if tracks.len() == old_tracks.len()
+            && tracks.iter().zip(old_tracks.iter()).all(|(a, b)| a.id == b.id)
+        {
+            return;
+        }
+        drop(old_tracks);
+
+        // Clear existing children
+        while let Some(child) = track_box.first_child() {
+            track_box.remove(&child);
+        }
+
+        // Find external track to auto-select
+        let external_id = tracks.iter().find(|t| t.external).map(|t| t.id);
+
+        // "Disabled" option
+        let none_btn = gtk::CheckButton::new();
+        let none_label = gtk::Label::new(Some("Disabled"));
+        let none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        none_box.append(&none_btn);
+        none_box.append(&none_label);
+        track_box.append(&none_box);
+        // Only active if no external track to auto-select
+        none_btn.set_active(external_id.is_none());
+
+        let player_none = imp.player.clone();
+        none_btn.connect_toggled(move |btn| {
+            if btn.is_active() {
+                if let Ok(p) = player_none.try_borrow() {
+                    p.set_subtitle_track(0);
+                }
+            }
+        });
+
+        if tracks.is_empty() {
+            let label = gtk::Label::new(Some("No subtitle tracks"));
+            track_box.append(&label);
+        } else {
+            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+            track_box.append(&sep);
+
+            for track in &tracks {
+                let track_btn = gtk::CheckButton::new();
+                track_btn.set_group(Some(&none_btn));
+
+                let label = gtk::Label::new(Some(&track.display_name()));
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label.set_max_width_chars(25);
+                label.set_xalign(0.0);
+
+                let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                hbox.append(&track_btn);
+                hbox.append(&label);
+                track_box.append(&hbox);
+
+                let player_clone = imp.player.clone();
+                let track_id = track.id;
+                track_btn.connect_toggled(move |btn| {
+                    if btn.is_active() {
+                        if let Ok(p) = player_clone.try_borrow() {
+                            p.set_subtitle_track(track_id);
+                        }
+                    }
+                });
+
+                // Auto-select external track
+                if external_id == Some(track.id) {
+                    track_btn.set_active(true);
+                }
+            }
+        }
+
+        if let Some(ref btn) = *imp.subtitle_track_button.borrow() {
+            btn.set_sensitive(!tracks.is_empty());
+        }
+
+        imp.subtitle_tracks.replace(tracks);
+    }
+
+    fn show_toast(&self, message: &str) {
+        let imp = self.imp();
+        if let Some(ref overlay) = *imp.toast_overlay.borrow() {
+            let toast = adw::Toast::new(message);
+            toast.set_timeout(3);
+            overlay.add_toast(toast);
         }
     }
 }

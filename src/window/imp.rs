@@ -63,6 +63,24 @@ pub struct GSubtitlerWindow {
     pub subtitle_entries: RefCell<Vec<crate::utils::SubtitleEntry>>,
     pub subtitle_list_box: RefCell<Option<gtk::ListBox>>,
     pub subtitle_path: RefCell<Option<std::path::PathBuf>>,
+    pub subtitle_encoding: RefCell<String>,
+    pub subtitle_line_ending: RefCell<String>,
+
+    // Pending subtitle to load into mpv after video is ready
+    pub pending_subtitle_load: RefCell<Option<String>>,
+
+    // Subtitle track selector
+    pub subtitle_track_button: RefCell<Option<gtk::MenuButton>>,
+    pub subtitle_track_box: RefCell<Option<gtk::Box>>,
+    pub subtitle_tracks: Rc<RefCell<Vec<crate::mpv_engine::mpv_wrapper::SubtitleTrack>>>,
+
+    // Sync controls
+    pub sync_list_box: RefCell<Option<gtk::ListBox>>,
+    pub sync_points: RefCell<Vec<crate::utils::SyncPoint>>,
+    pub add_sync_btn: RefCell<Option<gtk::Button>>,
+    pub remove_sync_btn: RefCell<Option<gtk::Button>>,
+    pub apply_sync_btn: RefCell<Option<gtk::Button>>,
+    pub save_subtitle_btn: RefCell<Option<gtk::Button>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -101,6 +119,18 @@ impl Default for GSubtitlerWindow {
             subtitle_entries: RefCell::new(Vec::new()),
             subtitle_list_box: RefCell::new(None),
             subtitle_path: RefCell::new(None),
+            subtitle_encoding: RefCell::new("UTF-8".to_string()),
+            subtitle_line_ending: RefCell::new("LF".to_string()),
+            pending_subtitle_load: RefCell::new(None),
+            subtitle_track_button: RefCell::new(None),
+            subtitle_track_box: RefCell::new(None),
+            subtitle_tracks: Rc::new(RefCell::new(Vec::new())),
+            sync_list_box: RefCell::new(None),
+            sync_points: RefCell::new(Vec::new()),
+            add_sync_btn: RefCell::new(None),
+            remove_sync_btn: RefCell::new(None),
+            apply_sync_btn: RefCell::new(None),
+            save_subtitle_btn: RefCell::new(None),
         }
     }
 }
@@ -223,6 +253,28 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             }
             self.seek_buttons.replace(buttons);
+        }
+
+        // --- Subtitle track selector (programmatic popover, like mpvg) ---
+
+        if let Some(btn) = builder.object::<gtk::MenuButton>("subtitle_track_button") {
+            let popover = gtk::Popover::new();
+            let track_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            track_box.set_margin_top(6);
+            track_box.set_margin_bottom(6);
+            track_box.set_margin_start(12);
+            track_box.set_margin_end(12);
+
+            let placeholder = gtk::Label::new(Some("No subtitle tracks"));
+            track_box.append(&placeholder);
+
+            popover.set_child(Some(&track_box));
+            btn.set_popover(Some(&popover));
+            popover.set_position(gtk::PositionType::Top);
+            popover.set_has_arrow(true);
+
+            self.subtitle_track_box.replace(Some(track_box));
+            self.subtitle_track_button.replace(Some(btn));
         }
 
         // --- Subtitle panel ---
@@ -516,7 +568,7 @@ impl ObjectImpl for GSubtitlerWindow {
             });
         }
 
-        // --- 250ms UI update timer (position, time labels, play/pause icon) ---
+        // --- 250ms UI update timer (position, time labels, play/pause icon, track list) ---
         {
             let player = self.player.clone();
             let has_video = self.has_video.clone();
@@ -526,6 +578,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let play_pause_btn = self.play_pause_btn.borrow().clone();
             let seek_buttons = self.seek_buttons.borrow().clone();
             let controls_enabled = Rc::new(Cell::new(false));
+            let window_weak = obj.downgrade();
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
@@ -546,43 +599,110 @@ impl ObjectImpl for GSubtitlerWindow {
                     }
                 }
 
-                if let Ok(p) = player.try_borrow() {
-                    let current_time = p.get_time_pos();
-                    let duration = p.get_duration();
+                // Refresh subtitle track dropdown
+                if let Some(window) = window_weak.upgrade() {
+                    window.refresh_subtitle_tracks();
+                }
 
-                    if duration > 0.0 {
-                        // Update seekbar range and position
-                        if let Some(ref scale) = position_scale {
-                            let adj = scale.adjustment();
-                            if (adj.upper() - duration).abs() > 0.5 {
-                                adj.set_upper(duration);
+                // Read playback state (scoped borrow)
+                let (current_time, duration, is_paused) = {
+                    if let Ok(p) = player.try_borrow() {
+                        (p.get_time_pos(), p.get_duration(), p.is_paused())
+                    } else {
+                        return glib::ControlFlow::Continue;
+                    }
+                };
+
+                if duration > 0.0 {
+                    // Update seekbar range and position
+                    if let Some(ref scale) = position_scale {
+                        let adj = scale.adjustment();
+                        if (adj.upper() - duration).abs() > 0.5 {
+                            adj.set_upper(duration);
+                        }
+                        adj.set_value(current_time);
+                    }
+
+                    // Update time labels
+                    let show_hours = duration >= 3600.0;
+                    if let Some(ref label) = current_time_label {
+                        label.set_text(&format_time(current_time, show_hours));
+                    }
+                    if let Some(ref label) = duration_label {
+                        label.set_text(&format_time(duration, show_hours));
+                    }
+
+                    // Load pending subtitle once video is ready (duration > 0 means demuxed)
+                    if let Some(window) = window_weak.upgrade() {
+                        let pending = window.imp().pending_subtitle_load.borrow().clone();
+                        if let Some(sub_path) = pending {
+                            window.imp().pending_subtitle_load.replace(None);
+                            if let Ok(mut p) = player.try_borrow_mut() {
+                                let _ = p.load_subtitle(&sub_path);
+                                println!("Pending subtitle loaded into mpv: {}", sub_path);
                             }
-                            adj.set_value(current_time);
-                        }
-
-                        // Update time labels
-                        let show_hours = duration >= 3600.0;
-                        if let Some(ref label) = current_time_label {
-                            label.set_text(&format_time(current_time, show_hours));
-                        }
-                        if let Some(ref label) = duration_label {
-                            label.set_text(&format_time(duration, show_hours));
                         }
                     }
+                }
 
-                    // Sync play/pause icon
-                    if let Some(ref btn) = play_pause_btn {
-                        let icon = if p.is_paused() {
-                            "media-playback-start-symbolic"
-                        } else {
-                            "media-playback-pause-symbolic"
-                        };
-                        btn.set_icon_name(icon);
-                    }
+                // Sync play/pause icon
+                if let Some(ref btn) = play_pause_btn {
+                    let icon = if is_paused {
+                        "media-playback-start-symbolic"
+                    } else {
+                        "media-playback-pause-symbolic"
+                    };
+                    btn.set_icon_name(icon);
                 }
 
                 glib::ControlFlow::Continue
             });
+        }
+
+        // --- Sync controls ---
+
+        if let Some(lb) = builder.object::<gtk::ListBox>("sync_list_box") {
+            self.sync_list_box.replace(Some(lb));
+        }
+
+        if let Some(btn) = builder.object::<gtk::Button>("add_sync_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.add_sync_point();
+                }
+            });
+            self.add_sync_btn.replace(Some(btn));
+        }
+
+        if let Some(btn) = builder.object::<gtk::Button>("remove_sync_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.remove_sync_point();
+                }
+            });
+            self.remove_sync_btn.replace(Some(btn));
+        }
+
+        if let Some(btn) = builder.object::<gtk::Button>("apply_sync_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.apply_sync();
+                }
+            });
+            self.apply_sync_btn.replace(Some(btn));
+        }
+
+        if let Some(btn) = builder.object::<gtk::Button>("save_subtitle_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.save_subtitle();
+                }
+            });
+            self.save_subtitle_btn.replace(Some(btn));
         }
 
         // Setup actions

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#c64600;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#a51d2d;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <!-- Pen/pencil -->
+  <line x1="34" y1="80" x2="72" y2="30" stroke="white" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="72,30 78,26 76,36" fill="white"/>
+  <line x1="32" y1="82" x2="28" y2="90" stroke="white" stroke-width="2" stroke-linecap="round"/>
+  <!-- Subtitle lines -->
+  <rect x="38" y="86" width="66" height="5" rx="2.5" fill="white"/>
+  <rect x="48" y="96" width="46" height="5" rx="2.5" fill="white" fill-opacity="0.5"/>
+</svg>
