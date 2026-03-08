@@ -140,7 +140,7 @@ impl GSubtitlerWindow {
             if let Some(name) = filename.to_str() {
                 if let Some(ref title) = *imp.content_title.borrow() {
                     title.set_title(name);
-                    title.set_subtitle("gSubtitler");
+                    title.set_subtitle("");
                 }
             }
         }
@@ -169,6 +169,7 @@ impl GSubtitlerWindow {
         let filename = path.file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
+        let sub_path = imp.subtitle_path.borrow().clone();
 
         glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
             match player.try_borrow_mut() {
@@ -185,6 +186,13 @@ impl GSubtitlerWindow {
                     has_video.set(true);
                     println!("Video loaded: {}", filename);
 
+                    // Load subtitle into mpv if already loaded
+                    if let Some(ref sp) = sub_path {
+                        if let Some(sp_str) = sp.to_str() {
+                            let _ = p.load_subtitle(sp_str);
+                        }
+                    }
+
                     if let Some(ref overlay) = toast_overlay {
                         let toast = adw::Toast::new(&format!("Loaded: {}", filename));
                         toast.set_timeout(3);
@@ -196,10 +204,23 @@ impl GSubtitlerWindow {
                 }
             }
         });
+
+        // Auto-load matching subtitle if exists (guard against recursion)
+        if !imp.auto_loading.get() {
+            if let Some(sub_path) = Self::find_matching_subtitle(path) {
+                println!("Auto-loading matching subtitle: {}", sub_path.display());
+                imp.auto_loading.set(true);
+                self.load_subtitle(&sub_path);
+                imp.auto_loading.set(false);
+            }
+        }
     }
 
     fn load_subtitle(&self, path: &PathBuf) {
         let imp = self.imp();
+
+        // Save subtitle path for later (e.g. after video loads)
+        imp.subtitle_path.replace(Some(path.clone()));
 
         // Read file bytes
         let data = match std::fs::read(path) {
@@ -270,16 +291,23 @@ impl GSubtitlerWindow {
             });
             list_box.add_controller(key_controller);
 
-            // Double-click = set to video position
+            // Double-click = seek video to subtitle start time
             let gesture_double = gtk::GestureClick::builder()
                 .button(1)
                 .build();
-            gesture_double.set_propagation_phase(gtk::PropagationPhase::Capture);
+            gesture_double.set_propagation_phase(gtk::PropagationPhase::Bubble);
             let window_weak = self.downgrade();
-            gesture_double.connect_released(move |gesture, n_press, _, _| {
+            let list_box_weak = list_box.downgrade();
+            gesture_double.connect_released(move |gesture, n_press, _, y| {
                 if n_press == 2 {
                     if let Some(window) = window_weak.upgrade() {
-                        window.set_subtitle_to_video();
+                        if let Some(lb) = list_box_weak.upgrade() {
+                            // Find the row under the cursor
+                            if let Some(row) = lb.row_at_y(y as i32) {
+                                let idx = row.index() as usize;
+                                window.seek_to_subtitle(idx);
+                            }
+                        }
                     }
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                 }
@@ -326,7 +354,7 @@ impl GSubtitlerWindow {
             let window_weak = self.downgrade();
             set_video_action.connect_activate(move |_, _| {
                 if let Some(window) = window_weak.upgrade() {
-                    window.set_subtitle_to_video();
+                    window.seek_selected_subtitle_to_video();
                 }
             });
             action_group.add_action(&set_video_action);
@@ -445,6 +473,25 @@ impl GSubtitlerWindow {
                     toast.set_timeout(3);
                     toast_overlay.add_toast(toast);
                 }
+            }
+        }
+
+        // Load subtitle into mpv for on-screen display
+        if imp.has_video.get() {
+            if let Some(path_str) = path.to_str() {
+                if let Ok(mut p) = imp.player.try_borrow_mut() {
+                    let _ = p.load_subtitle(path_str);
+                }
+            }
+        }
+
+        // Auto-load matching video (guard against recursion)
+        if !imp.auto_loading.get() {
+            if let Some(video_path) = Self::find_matching_video(path) {
+                println!("Auto-loading matching video: {}", video_path.display());
+                imp.auto_loading.set(true);
+                self.load_video(&video_path);
+                imp.auto_loading.set(false);
             }
         }
     }
@@ -648,25 +695,24 @@ impl GSubtitlerWindow {
         }
     }
 
-    fn set_subtitle_to_video(&self) {
-        // Stub — will seek video to selected subtitle's start time when mpv is integrated
+    fn seek_selected_subtitle_to_video(&self) {
         let imp = self.imp();
-
         let list_box = imp.subtitle_list_box.borrow();
-        let list_box = match list_box.as_ref() {
-            Some(lb) => lb,
-            None => return,
-        };
+        if let Some(ref lb) = *list_box {
+            if let Some(row) = lb.selected_row() {
+                self.seek_to_subtitle(row.index() as usize);
+            }
+        }
+    }
 
-        let selected_row = match list_box.selected_row() {
-            Some(row) => row,
-            None => return,
-        };
-        let idx = selected_row.index() as usize;
+    fn seek_to_subtitle(&self, idx: usize) {
+        let imp = self.imp();
+        if !imp.has_video.get() { return; }
 
         let entries = imp.subtitle_entries.borrow();
         if let Some(entry) = entries.get(idx) {
-            println!("[STUB] Set video to subtitle #{} at {}", entry.index, utils::format_srt_time(entry.start_ms));
+            let seconds = entry.start_ms as f64 / 1000.0;
+            imp.pending_seek.set(Some(seconds));
         }
     }
 
@@ -825,25 +871,41 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Find a matching subtitle file for a video (same stem, subtitle extension)
+    fn find_matching_subtitle(video_path: &PathBuf) -> Option<PathBuf> {
+        let stem = video_path.file_stem()?;
+        let parent = video_path.parent()?;
+        for ext in &["srt", "sub", "ass", "ssa", "vtt"] {
+            let candidate = parent.join(format!("{}.{}", stem.to_string_lossy(), ext));
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    /// Find a matching video file for a subtitle (same stem, video extension)
+    fn find_matching_video(subtitle_path: &PathBuf) -> Option<PathBuf> {
+        let stem = subtitle_path.file_stem()?;
+        let parent = subtitle_path.parent()?;
+        for ext in &["mkv", "mp4", "avi", "mov", "webm"] {
+            let candidate = parent.join(format!("{}.{}", stem.to_string_lossy(), ext));
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
     pub fn toggle_playback(&self) {
-        // Stub — mpv integration will be added later
-    }
-
-    pub fn update_time_display(&self, _position: u64, _duration: u64) {
-        // Stub — will be wired when mpv controls are added
-    }
-}
-
-fn format_duration(nanoseconds: u64) -> String {
-    let seconds = nanoseconds / 1_000_000_000;
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    let secs = seconds % 60;
-    let millis = (nanoseconds % 1_000_000_000) / 1_000_000;
-
-    if hours > 0 {
-        format!("{:02}:{:02}:{:02}.{:03}", hours, minutes, secs, millis)
-    } else {
-        format!("{:02}:{:02}.{:03}", minutes, secs, millis)
+        let imp = self.imp();
+        if !imp.has_video.get() { return; }
+        if let Ok(mut p) = imp.player.try_borrow_mut() {
+            if p.is_paused() {
+                let _ = p.play();
+            } else {
+                let _ = p.pause();
+            }
+        }
     }
 }

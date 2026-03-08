@@ -130,14 +130,14 @@ impl MpvWrapper {
 
             set_opt("vo", "libmpv");
             set_opt("keep-open", "yes");
-            set_opt("pause", "no");
-            set_opt("hwdec", "vaapi");
+            set_opt("pause", "yes");
+            set_opt("hwdec", "auto-copy");
             set_opt("video-sync", "display-resample");
             set_opt("hr-seek", "yes");
 
-            // Disable mpv's own subtitle rendering (we handle subtitles ourselves)
+            // Don't auto-load subtitles from filesystem — we load them explicitly
             set_opt("sub-auto", "no");
-            set_opt("sid", "no");
+            set_opt("sub-font-size", "26");
 
             let rc = mpv_initialize(self.mpv_ctx);
             if rc < 0 {
@@ -273,14 +273,6 @@ impl MpvWrapper {
                 return Err("MPV not initialized".into());
             }
 
-            let zero = 0i32;
-            mpv_set_property(
-                self.mpv_ctx,
-                CString::new("pause").unwrap().as_ptr(),
-                mpv_format_MPV_FORMAT_FLAG,
-                &zero as *const _ as *mut c_void,
-            );
-
             mpv_request_event(self.mpv_ctx, mpv_event_id_MPV_EVENT_END_FILE, 0);
 
             let cmd = CString::new("loadfile").unwrap();
@@ -296,6 +288,23 @@ impl MpvWrapper {
                 return Err(format!("loadfile failed: {}", rc));
             }
 
+            Ok(())
+        }
+    }
+
+    pub fn load_subtitle(&self, path: &str) -> Result<(), String> {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return Err("MPV not initialized".into());
+            }
+            let cmd = CString::new("sub-add").unwrap();
+            let path_c = CString::new(path).unwrap();
+            let select = CString::new("select").unwrap();
+            let args = [cmd.as_ptr(), path_c.as_ptr(), select.as_ptr(), ptr::null()];
+            let rc = mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
+            if rc < 0 {
+                return Err(format!("sub-add failed: {}", rc));
+            }
             Ok(())
         }
     }

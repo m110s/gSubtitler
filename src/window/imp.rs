@@ -33,10 +33,19 @@ pub struct GSubtitlerWindow {
     pub gl_area: RefCell<Option<gtk::GLArea>>,
     pub player: Rc<RefCell<PlayerWrapper>>,
     pub has_video: Rc<Cell<bool>>,
+    pub auto_loading: Cell<bool>,
 
     // Video status bar
     pub video_status_label: RefCell<Option<gtk::Label>>,
     pub video_codec_label: RefCell<Option<gtk::Label>>,
+
+    // Playback controls
+    pub position_scale: RefCell<Option<gtk::Scale>>,
+    pub play_pause_btn: RefCell<Option<gtk::Button>>,
+    pub current_time_label: RefCell<Option<gtk::Label>>,
+    pub duration_label: RefCell<Option<gtk::Label>>,
+    pub seek_buttons: RefCell<Vec<gtk::Button>>,
+    pub pending_seek: Rc<Cell<Option<f64>>>,
 
     // Subtitle panel
     pub subtitle_toolbar: RefCell<Option<adw::ToolbarView>>,
@@ -53,6 +62,7 @@ pub struct GSubtitlerWindow {
     // Subtitle data
     pub subtitle_entries: RefCell<Vec<crate::utils::SubtitleEntry>>,
     pub subtitle_list_box: RefCell<Option<gtk::ListBox>>,
+    pub subtitle_path: RefCell<Option<std::path::PathBuf>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -71,8 +81,15 @@ impl Default for GSubtitlerWindow {
             gl_area: RefCell::new(None),
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
             has_video: Rc::new(Cell::new(false)),
+            auto_loading: Cell::new(false),
             video_status_label: RefCell::new(None),
             video_codec_label: RefCell::new(None),
+            position_scale: RefCell::new(None),
+            play_pause_btn: RefCell::new(None),
+            current_time_label: RefCell::new(None),
+            duration_label: RefCell::new(None),
+            seek_buttons: RefCell::new(Vec::new()),
+            pending_seek: Rc::new(Cell::new(None)),
             subtitle_toolbar: RefCell::new(None),
             subtitle_title_label: RefCell::new(None),
             subtitle_scrolled: RefCell::new(None),
@@ -83,6 +100,7 @@ impl Default for GSubtitlerWindow {
             subtitle_file_name_label: RefCell::new(None),
             subtitle_entries: RefCell::new(Vec::new()),
             subtitle_list_box: RefCell::new(None),
+            subtitle_path: RefCell::new(None),
         }
     }
 }
@@ -141,6 +159,70 @@ impl ObjectImpl for GSubtitlerWindow {
 
         if let Some(label) = builder.object::<gtk::Label>("video_codec_label") {
             self.video_codec_label.replace(Some(label));
+        }
+
+        // --- Playback controls ---
+
+        if let Some(scale) = builder.object::<gtk::Scale>("position_scale") {
+            // connect_change_value only fires on user interaction (not programmatic set_value)
+            let pending_seek = self.pending_seek.clone();
+            scale.connect_change_value(move |_, _, value| {
+                pending_seek.set(Some(value));
+                glib::Propagation::Proceed
+            });
+            self.position_scale.replace(Some(scale));
+        }
+
+        if let Some(btn) = builder.object::<gtk::Button>("play_pause_btn") {
+            let player = self.player.clone();
+            let has_video = self.has_video.clone();
+            btn.connect_clicked(move |btn| {
+                if !has_video.get() { return; }
+                if let Ok(mut p) = player.try_borrow_mut() {
+                    if p.is_paused() {
+                        let _ = p.play();
+                        btn.set_icon_name("media-playback-pause-symbolic");
+                    } else {
+                        let _ = p.pause();
+                        btn.set_icon_name("media-playback-start-symbolic");
+                    }
+                }
+            });
+            self.play_pause_btn.replace(Some(btn));
+        }
+
+        if let Some(label) = builder.object::<gtk::Label>("current_time_label") {
+            self.current_time_label.replace(Some(label));
+        }
+        if let Some(label) = builder.object::<gtk::Label>("duration_label") {
+            self.duration_label.replace(Some(label));
+        }
+
+        // Seek buttons
+        {
+            let seek_configs: &[(&str, f64)] = &[
+                ("seek_back_5s_btn", -5.0),
+                ("seek_back_1s_btn", -1.0),
+                ("seek_back_100ms_btn", -0.1),
+                ("seek_fwd_100ms_btn", 0.1),
+                ("seek_fwd_1s_btn", 1.0),
+                ("seek_fwd_5s_btn", 5.0),
+            ];
+            let mut buttons = Vec::new();
+            for &(id, offset) in seek_configs {
+                if let Some(btn) = builder.object::<gtk::Button>(id) {
+                    let player = self.player.clone();
+                    let has_video = self.has_video.clone();
+                    btn.connect_clicked(move |_| {
+                        if !has_video.get() { return; }
+                        if let Ok(mut p) = player.try_borrow_mut() {
+                            let _ = p.seek_relative(offset);
+                        }
+                    });
+                    buttons.push(btn);
+                }
+            }
+            self.seek_buttons.replace(buttons);
         }
 
         // --- Subtitle panel ---
@@ -399,21 +481,124 @@ impl ObjectImpl for GSubtitlerWindow {
                 glib::Propagation::Stop
             });
 
-            // --- GLArea resize: force render on resize ---
-            let player_resize = self.player.clone();
+            // --- GLArea resize: queue redraw (mpv renders naturally via poll) ---
             let gl_area_resize = gl_area.clone();
             gl_area.connect_resize(move |_, _, _| {
-                if let Ok(mut p) = player_resize.try_borrow_mut() {
-                    p.request_render();
-                }
                 gl_area_resize.queue_render();
             });
 
             self.gl_area.replace(Some(gl_area));
         }
 
+        // --- 50ms seek throttle timer ---
+        {
+            let pending_seek = self.pending_seek.clone();
+            let player = self.player.clone();
+            let has_video = self.has_video.clone();
+            let gl_area_seek = self.gl_area.borrow().as_ref().map(|g| g.downgrade());
+            glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                if !has_video.get() {
+                    return glib::ControlFlow::Continue;
+                }
+                if let Some(seek_time) = pending_seek.take() {
+                    if let Ok(mut p) = player.try_borrow_mut() {
+                        p.drain_events();
+                        let _ = p.seek_absolute(seek_time);
+                        p.request_render();
+                    }
+                    if let Some(ref weak) = gl_area_seek {
+                        if let Some(gl) = weak.upgrade() {
+                            gl.queue_render();
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+
+        // --- 250ms UI update timer (position, time labels, play/pause icon) ---
+        {
+            let player = self.player.clone();
+            let has_video = self.has_video.clone();
+            let position_scale = self.position_scale.borrow().clone();
+            let current_time_label = self.current_time_label.borrow().clone();
+            let duration_label = self.duration_label.borrow().clone();
+            let play_pause_btn = self.play_pause_btn.borrow().clone();
+            let seek_buttons = self.seek_buttons.borrow().clone();
+            let controls_enabled = Rc::new(Cell::new(false));
+
+            glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+                if !has_video.get() {
+                    return glib::ControlFlow::Continue;
+                }
+
+                // Enable controls once video is loaded
+                if !controls_enabled.get() {
+                    controls_enabled.set(true);
+                    if let Some(ref scale) = position_scale {
+                        scale.set_sensitive(true);
+                    }
+                    if let Some(ref btn) = play_pause_btn {
+                        btn.set_sensitive(true);
+                    }
+                    for btn in &seek_buttons {
+                        btn.set_sensitive(true);
+                    }
+                }
+
+                if let Ok(p) = player.try_borrow() {
+                    let current_time = p.get_time_pos();
+                    let duration = p.get_duration();
+
+                    if duration > 0.0 {
+                        // Update seekbar range and position
+                        if let Some(ref scale) = position_scale {
+                            let adj = scale.adjustment();
+                            if (adj.upper() - duration).abs() > 0.5 {
+                                adj.set_upper(duration);
+                            }
+                            adj.set_value(current_time);
+                        }
+
+                        // Update time labels
+                        let show_hours = duration >= 3600.0;
+                        if let Some(ref label) = current_time_label {
+                            label.set_text(&format_time(current_time, show_hours));
+                        }
+                        if let Some(ref label) = duration_label {
+                            label.set_text(&format_time(duration, show_hours));
+                        }
+                    }
+
+                    // Sync play/pause icon
+                    if let Some(ref btn) = play_pause_btn {
+                        let icon = if p.is_paused() {
+                            "media-playback-start-symbolic"
+                        } else {
+                            "media-playback-pause-symbolic"
+                        };
+                        btn.set_icon_name(icon);
+                    }
+                }
+
+                glib::ControlFlow::Continue
+            });
+        }
+
         // Setup actions
         obj.setup_actions();
+    }
+}
+
+fn format_time(seconds: f64, show_hours: bool) -> String {
+    let total_secs = seconds as i32;
+    let h = total_secs / 3600;
+    let m = (total_secs % 3600) / 60;
+    let s = total_secs % 60;
+    if show_hours {
+        format!("{:01}:{:02}:{:02}", h, m, s)
+    } else {
+        format!("{:02}:{:02}", m, s)
     }
 }
 

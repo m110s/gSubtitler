@@ -74,6 +74,12 @@ impl PlayerWrapper {
         Ok(())
     }
 
+    pub fn load_subtitle(&mut self, path: &str) -> Result<(), MpvEngineError> {
+        self.mpv_wrapper.load_subtitle(path)
+            .map_err(|e| MpvEngineError(e))?;
+        Ok(())
+    }
+
     pub fn play(&mut self) -> Result<(), MpvEngineError> {
         unsafe {
             let handle = self.mpv_wrapper.get_mpv_handle();
@@ -127,6 +133,43 @@ impl PlayerWrapper {
             let rc = mpv_command_async(handle, 0, args.as_ptr() as *mut _);
             if rc < 0 {
                 return Err(MpvEngineError(format!("seek_absolute failed: {}", rc)));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn seek_relative(&mut self, seconds: f64) -> Result<(), MpvEngineError> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return Err(MpvEngineError("MPV not initialized".into()));
+            }
+            let cmd = CString::new("seek").unwrap();
+            let offset = CString::new(format!("{}", seconds)).unwrap();
+            let relative = CString::new("relative").unwrap();
+            let args = [cmd.as_ptr(), offset.as_ptr(), relative.as_ptr(), ptr::null()];
+            let rc = mpv_command_async(handle, 0, args.as_ptr() as *mut _);
+            if rc < 0 {
+                return Err(MpvEngineError(format!("seek_relative failed: {}", rc)));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn set_time_pos(&mut self, seconds: f64) -> Result<(), MpvEngineError> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return Err(MpvEngineError("MPV not initialized".into()));
+            }
+            let rc = mpv_set_property(
+                handle,
+                CString::new("time-pos").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_DOUBLE,
+                &seconds as *const _ as *mut c_void,
+            );
+            if rc < 0 {
+                return Err(MpvEngineError(format!("set_time_pos failed: {}", rc)));
             }
             Ok(())
         }
