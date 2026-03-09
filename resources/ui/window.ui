@@ -591,6 +591,8 @@
                     <child>
                       <object class="GtkLabel" id="sync_count_label">
                         <property name="label" />
+                        <property name="hexpand">true</property>
+                        <property name="halign">center</property>
                         <style>
                           <class name="dim-label" />
                           <class name="caption" />
