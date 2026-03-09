@@ -217,6 +217,10 @@ impl GSubtitlerWindow {
     }
 
     fn load_subtitle(&self, path: &PathBuf) {
+        self.load_subtitle_forced(path, None);
+    }
+
+    pub fn load_subtitle_forced(&self, path: &PathBuf, forced_encoding: Option<&str>) {
         let imp = self.imp();
 
         // Save subtitle path for later (e.g. after video loads)
@@ -231,9 +235,16 @@ impl GSubtitlerWindow {
             }
         };
 
-        // Detect encoding and decode
-        let encoding = utils::detect_encoding(&data).unwrap_or("UTF-8");
-        let content = match utils::decode_bytes(&data, encoding) {
+        // Detect or use forced encoding
+        let detection = if let Some(enc) = forced_encoding {
+            utils::EncodingDetectionResult::forced(enc)
+        } else {
+            utils::detect_subtitle_encoding(&data)
+        };
+        let encoding = detection.encoding.clone();
+        let tooltip = detection.tooltip_text();
+
+        let content = match utils::decode_bytes(&data, &encoding) {
             Some(s) => s,
             None => {
                 eprintln!("Failed to decode subtitle file");
@@ -245,8 +256,16 @@ impl GSubtitlerWindow {
         let line_ending = if content.contains("\r\n") { "CRLF" } else { "LF" };
 
         // Store encoding and line ending for save
-        imp.subtitle_encoding.replace(encoding.to_string());
+        imp.subtitle_encoding.replace(encoding.clone());
         imp.subtitle_line_ending.replace(line_ending.to_string());
+
+        // Update encoding combo row (without triggering reload signal)
+        imp.inhibit_encoding_change.set(true);
+        if let Some(ref row) = *imp.encoding_combo_row.borrow() {
+            row.set_selected(utils::encoding_to_combo_index(&encoding));
+            row.set_tooltip_text(Some(&tooltip));
+        }
+        imp.inhibit_encoding_change.set(false);
 
         // Parse SRT
         let entries = utils::parse_srt(&content);
@@ -480,7 +499,8 @@ impl GSubtitlerWindow {
             label.set_text(&format!("{} subtitle{}", count, if count == 1 { "" } else { "s" }));
         }
         if let Some(ref label) = *imp.subtitle_encoding_label.borrow() {
-            label.set_text(encoding);
+            label.set_text(&encoding);
+            label.set_tooltip_text(Some(&tooltip));
         }
 
 

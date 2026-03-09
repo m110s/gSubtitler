@@ -54,10 +54,10 @@
                 <property name="margin-start">12</property>
                 <property name="margin-end">12</property>
 
-                <!-- Recent Files Section -->
+                <!-- Subtitle Encoding Section -->
                 <child>
                   <object class="GtkLabel">
-                    <property name="label">Recent Files</property>
+                    <property name="label">Subtitle encoding</property>
                     <property name="xalign">0</property>
                     <style>
                       <class name="heading" />
@@ -66,75 +66,22 @@
                 </child>
 
                 <child>
-                  <object class="GtkListBox" id="recent_files_list">
+                  <object class="GtkListBox">
                     <property name="selection-mode">none</property>
-                    <style>
-                      <class name="boxed-list" />
-                    </style>
-                  </object>
-                </child>
-
-                <!-- Subtitle Sources Section -->
-                <child>
-                  <object class="GtkLabel">
-                    <property name="label">Subtitle Sources</property>
-                    <property name="xalign">0</property>
-                    <property name="margin-top">12</property>
-                    <style>
-                      <class name="heading" />
-                    </style>
-                  </object>
-                </child>
-
-                <child>
-                  <object class="GtkListBox" id="subtitle_sources_list">
-                    <property name="selection-mode">none</property>
-                    <style>
-                      <class name="boxed-list" />
-                    </style>
+                    <style><class name="boxed-list" /></style>
                     <child>
-                      <object class="AdwActionRow">
-                        <property name="title">OpenSubtitles</property>
-                        <property
-                                                    name="subtitle"
-                                                >Search online subtitles</property>
-                        <child type="prefix">
-                          <object class="GtkImage">
-                            <property
-                                                            name="icon-name"
-                                                        >network-server-symbolic</property>
+                      <object class="AdwComboRow" id="encoding_combo_row">
+                        <property name="title">Encoding</property>
+                        <property name="model">
+                          <object class="GtkStringList">
+                            <items>
+                              <item>UTF-8</item>
+                              <item>Windows-1250</item>
+                              <item>Windows-1251</item>
+                              <item>ISO-8859-2</item>
+                            </items>
                           </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title">Titlovi.com</property>
-                        <property
-                                                    name="subtitle"
-                                                >Serbian subtitle database</property>
-                        <child type="prefix">
-                          <object class="GtkImage">
-                            <property
-                                                            name="icon-name"
-                                                        >network-server-symbolic</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow">
-                        <property name="title">Podnapisi.net</property>
-                        <property
-                                                    name="subtitle"
-                                                >Slovenian subtitle database</property>
-                        <child type="prefix">
-                          <object class="GtkImage">
-                            <property
-                                                            name="icon-name"
-                                                        >network-server-symbolic</property>
-                          </object>
-                        </child>
+                        </property>
                       </object>
                     </child>
                   </object>

@@ -23,8 +23,9 @@ pub struct GSubtitlerWindow {
     // Sidebar
     pub add_button: RefCell<Option<gtk::MenuButton>>,
     pub menu_button: RefCell<Option<gtk::MenuButton>>,
-    pub recent_files_list: RefCell<Option<gtk::ListBox>>,
     pub toggle_sidebar_button: RefCell<Option<gtk::Button>>,
+    pub encoding_combo_row: RefCell<Option<adw::ComboRow>>,
+    pub inhibit_encoding_change: Cell<bool>,
 
     // Content header widgets
     pub content_title: RefCell<Option<adw::WindowTitle>>,
@@ -93,8 +94,9 @@ impl Default for GSubtitlerWindow {
             subtitle_header: RefCell::new(None),
             add_button: RefCell::new(None),
             menu_button: RefCell::new(None),
-            recent_files_list: RefCell::new(None),
             toggle_sidebar_button: RefCell::new(None),
+            encoding_combo_row: RefCell::new(None),
+            inhibit_encoding_change: Cell::new(false),
             content_title: RefCell::new(None),
             gl_area: RefCell::new(None),
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
@@ -390,8 +392,32 @@ impl ObjectImpl for GSubtitlerWindow {
             self.menu_button.replace(Some(btn));
         }
 
-        if let Some(list) = builder.object::<gtk::ListBox>("recent_files_list") {
-            self.recent_files_list.replace(Some(list));
+        // --- Encoding combo row ---
+
+        if let Some(row) = builder.object::<adw::ComboRow>("encoding_combo_row") {
+            let full_names: &[&str] = &[
+                "UTF-8",
+                "Windows-1250 (CP1250)",
+                "Windows-1251 (CP1251)",
+                "ISO-8859-2",
+            ];
+            let window_weak = obj.downgrade();
+            row.connect_notify_local(Some("selected"), move |row, _| {
+                let idx = row.selected() as usize;
+                row.set_tooltip_text(full_names.get(idx).copied());
+                if let Some(window) = window_weak.upgrade() {
+                    let imp = window.imp();
+                    if imp.inhibit_encoding_change.get() {
+                        return;
+                    }
+                    let enc = crate::utils::combo_index_to_encoding(idx as u32);
+                    let path = imp.subtitle_path.borrow().clone();
+                    if let Some(path) = path {
+                        window.load_subtitle_forced(&path, Some(enc));
+                    }
+                }
+            });
+            self.encoding_combo_row.replace(Some(row));
         }
 
         // --- Toggle sidebar button ---
