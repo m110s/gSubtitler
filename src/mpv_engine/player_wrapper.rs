@@ -60,11 +60,11 @@ impl PlayerWrapper {
     }
 
     pub fn render_opengl(&mut self, _widget: &gtk::GLArea, width: i32, height: i32) -> Result<(), MpvEngineError> {
-        let has_new_frame = self.mpv_wrapper.check_update();
-        if has_new_frame || self.force_render {
-            self.force_render = false;
-            self.mpv_wrapper.render_frame(width, height);
-        }
+        // Always render: mpv blits its cached frame (cheap when paused).
+        // This ensures the image is visible whenever GTK asks for a redraw
+        // (e.g. after sidebar animation uncovers the GLArea).
+        self.force_render = false;
+        self.mpv_wrapper.render_frame(width, height);
         Ok(())
     }
 

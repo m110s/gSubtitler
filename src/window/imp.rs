@@ -559,13 +559,10 @@ impl ObjectImpl for GSubtitlerWindow {
                 glib::Propagation::Stop
             });
 
-            // --- GLArea resize: force re-render (needed when paused) ---
+            // --- GLArea resize: queue re-render at new size ---
+            // render_opengl always renders, so no explicit request_render() needed.
             let gl_area_resize = gl_area.clone();
-            let player_resize = self.player.clone();
             gl_area.connect_resize(move |_, _, _| {
-                if let Ok(mut p) = player_resize.try_borrow_mut() {
-                    p.request_render();
-                }
                 gl_area_resize.queue_render();
             });
 

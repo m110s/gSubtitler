@@ -138,22 +138,22 @@
       </object>
     </property>
 
-    <!-- ========== CONTENT: Toast overlay wrapping the main paned ========== -->
+    <!-- ========== CONTENT: Navigation split view (video + subtitle panel) ========== -->
     <property name="content">
-      <object class="AdwToastOverlay" id="toast_overlay">
-        <child>
-          <object class="AdwNavigationSplitView" id="inner_split_view">
-            <property name="sidebar-width-fraction">0.35</property>
-            <property name="min-sidebar-width">392</property>
-            <property name="max-sidebar-width">999999</property>
-            <property name="collapsed">false</property>
-            <property name="sidebar-position">end</property>
+      <object class="AdwNavigationSplitView" id="inner_split_view">
+        <property name="sidebar-width-fraction">0.35</property>
+        <property name="min-sidebar-width">392</property>
+        <property name="max-sidebar-width">999999</property>
+        <property name="collapsed">false</property>
+        <property name="sidebar-position">end</property>
 
             <!-- ========== VIDEO AREA (content, expands) ========== -->
             <property name="content">
               <object class="AdwNavigationPage">
                 <property name="title">Video</property>
                 <property name="child">
+              <object class="AdwToastOverlay" id="toast_overlay">
+                <child>
               <object class="AdwToolbarView" id="video_toolbar">
 
                 <!-- Video Header Bar (no window buttons — they go on the rightmost panel) -->
@@ -413,9 +413,11 @@
                   </object>
                 </child>
 
-              </object>
+              </object> <!-- /AdwToolbarView video_toolbar -->
+                </child>
+              </object> <!-- /AdwToastOverlay -->
                 </property>
-              </object>
+              </object> <!-- /AdwNavigationPage Video -->
             </property>
 
             <!-- ========== SUBTITLE PANEL (sidebar, 35% width) ========== -->
@@ -617,9 +619,7 @@
               </object> <!-- /AdwNavigationPage -->
             </property>
 
-          </object>
-        </child>
-      </object>
+          </object> <!-- /AdwNavigationSplitView inner_split_view -->
     </property>
 
   </object>

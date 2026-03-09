@@ -1103,7 +1103,11 @@ impl GSubtitlerWindow {
             utils::apply_piecewise_sync(&mut entries, &points);
         }
 
-        // Refresh subtitle list UI
+        // Clear sync points before refreshing rows so indicators are removed
+        imp.sync_points.borrow_mut().clear();
+        imp.double_clicked_row.set(None);
+
+        // Refresh subtitle list UI (sync points already cleared, no indicators drawn)
         let entries_len = imp.subtitle_entries.borrow().len();
         for i in 0..entries_len {
             self.refresh_subtitle_row(i);
@@ -1125,9 +1129,6 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Clear sync points and refresh all rows
-        imp.sync_points.borrow_mut().clear();
-        imp.double_clicked_row.set(None);
         self.update_sync_ui();
 
         self.show_toast(&format!(
