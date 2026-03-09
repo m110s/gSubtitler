@@ -709,8 +709,17 @@ impl GSubtitlerWindow {
         // Remove row from ListBox
         list_box.remove(&selected_row);
 
-        // Refresh remaining rows to update indices
+        // Select the next row, or the previous one if we deleted the last
         let remaining = imp.subtitle_entries.borrow().len();
+        if remaining > 0 {
+            let new_idx = if idx < remaining { idx } else { remaining - 1 };
+            if let Some(new_row) = list_box.row_at_index(new_idx as i32) {
+                list_box.select_row(Some(&new_row));
+                new_row.grab_focus();
+            }
+        }
+
+        // Refresh remaining rows to update indices
         for i in idx..remaining {
             self.refresh_subtitle_row(i);
         }
