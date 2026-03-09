@@ -559,9 +559,13 @@ impl ObjectImpl for GSubtitlerWindow {
                 glib::Propagation::Stop
             });
 
-            // --- GLArea resize: queue redraw (mpv renders naturally via poll) ---
+            // --- GLArea resize: force re-render (needed when paused) ---
             let gl_area_resize = gl_area.clone();
+            let player_resize = self.player.clone();
             gl_area.connect_resize(move |_, _, _| {
+                if let Ok(mut p) = player_resize.try_borrow_mut() {
+                    p.request_render();
+                }
                 gl_area_resize.queue_render();
             });
 
