@@ -161,6 +161,9 @@ impl GSubtitlerWindow {
             }
         }
 
+        // Store path for seek thumbnail generation
+        *imp.current_video_path_thumb.borrow_mut() = Some(path.to_string_lossy().to_string());
+
         // Load video into mpv with 500ms delay for VAAPI stability
         let path_str = path.to_string_lossy().to_string();
         let player = imp.player.clone();

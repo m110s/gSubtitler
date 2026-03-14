@@ -74,8 +74,6 @@
     background-color: alpha(@accent_color, 0.12);
 }
 
-
-
 /* ========== Video DnD Area (no hover — prevents GLArea flicker) ========== */
 .video-drop-area {
     border: 3px dashed alpha(currentColor, 0.3);
@@ -93,7 +91,6 @@
     outline-offset: 0;
 }
 
-
 /* ========== Subtitle File Name Drop Area ========== */
 /* ========== Sync Point Row ========== */
 .sync-point-row {
@@ -106,6 +103,23 @@
 .sync-target-time {
     font-weight: bold;
     color: @accent_color;
+}
+
+/* ========== Seek Preview Popover ========== */
+popover.seek-preview-popover > arrow,
+popover.seek-preview-popover > contents {
+    background: rgba(0, 0, 0, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+popover.seek-preview-popover > contents {
+    padding: 4px;
+}
+
+popover.seek-preview-popover label {
+    font-size: 12px;
+    font-weight: bold;
+    color: white;
 }
 
 /* ========== Subtitle File Name Drop Area ========== */

@@ -2,6 +2,7 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use glib::subclass::prelude::{ObjectImpl, ObjectSubclass};
 use gtk::subclass::prelude::{ApplicationWindowImpl, WidgetImpl, WindowImpl};
+use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,6 +77,9 @@ pub struct GSubtitlerWindow {
     pub subtitle_track_box: RefCell<Option<gtk::Box>>,
     pub subtitle_tracks: Rc<RefCell<Vec<crate::mpv_engine::mpv_wrapper::SubtitleTrack>>>,
 
+    // Seek preview thumbnail
+    pub current_video_path_thumb: Rc<RefCell<Option<String>>>,
+
     // Sync controls (inline in subtitle rows)
     pub sync_points: RefCell<Vec<crate::utils::SyncPoint>>,
     pub double_clicked_row: Cell<Option<usize>>,
@@ -130,6 +134,7 @@ impl Default for GSubtitlerWindow {
             subtitle_track_button: RefCell::new(None),
             subtitle_track_box: RefCell::new(None),
             subtitle_tracks: Rc::new(RefCell::new(Vec::new())),
+            current_video_path_thumb: Rc::new(RefCell::new(None)),
             sync_points: RefCell::new(Vec::new()),
             double_clicked_row: Cell::new(None),
             remove_all_sync_btn: RefCell::new(None),
@@ -206,6 +211,163 @@ impl ObjectImpl for GSubtitlerWindow {
                 pending_seek.set(Some(value));
                 glib::Propagation::Proceed
             });
+
+            // --- Seek preview popover (thumbnail on hover) ---
+            let seek_popover = gtk::Popover::new();
+            seek_popover.set_parent(&scale);
+            seek_popover.set_position(gtk::PositionType::Top);
+            seek_popover.set_autohide(false);
+            seek_popover.set_can_focus(false);
+            seek_popover.add_css_class("seek-preview-popover");
+
+            let popover_content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            let popover_image = gtk::Picture::new();
+            popover_image.set_size_request(256, 144);
+            let popover_label = gtk::Label::new(None);
+            popover_label.set_justify(gtk::Justification::Center);
+            popover_label.set_halign(gtk::Align::Center);
+            popover_content.append(&popover_image);
+            popover_content.append(&popover_label);
+            seek_popover.set_child(Some(&popover_content));
+
+            let last_thumb_time: Rc<Cell<f64>> = Rc::new(Cell::new(-1.0));
+            let thumb_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+
+            let seek_motion = gtk::EventControllerMotion::new();
+
+            seek_motion.connect_enter({
+                let seek_popover = seek_popover.clone();
+                let has_video = self.has_video.clone();
+                move |_, _, _| {
+                    if has_video.get() {
+                        seek_popover.popup();
+                    }
+                }
+            });
+
+            seek_motion.connect_leave({
+                let seek_popover = seek_popover.clone();
+                let last_thumb_time = last_thumb_time.clone();
+                move |_| {
+                    seek_popover.popdown();
+                    last_thumb_time.set(-1.0);
+                }
+            });
+
+            seek_motion.connect_motion({
+                let scale = scale.clone();
+                let seek_popover = seek_popover.clone();
+                let popover_label = popover_label.clone();
+                let popover_image = popover_image.clone();
+                let has_video = self.has_video.clone();
+                let player = self.player.clone();
+                let current_video_path_thumb = self.current_video_path_thumb.clone();
+                let last_thumb_time = last_thumb_time.clone();
+                let thumb_pending = thumb_pending.clone();
+                let last_duration = Rc::new(Cell::new(0.0f64));
+                move |_, x, _| {
+                    if !has_video.get() {
+                        return;
+                    }
+
+                    let duration = if let Ok(p) = player.try_borrow() {
+                        let d = p.get_duration();
+                        last_duration.set(d);
+                        d
+                    } else {
+                        last_duration.get()
+                    };
+                    if duration <= 0.0 {
+                        return;
+                    }
+
+                    // Calculate hovered time from X position on trough
+                    let range_rect = gtk::prelude::RangeExt::range_rect(&scale);
+                    let trough_start = range_rect.x() + 1;
+                    let trough_length = range_rect.width() - 2;
+                    if trough_length <= 0 {
+                        return;
+                    }
+                    let clamped_x = x.clamp(
+                        trough_start as f64,
+                        (trough_start + trough_length) as f64,
+                    );
+                    let progress = (clamped_x - trough_start as f64) / trough_length as f64;
+                    let time = progress * duration;
+
+                    // Position popover above cursor (offset down so cursor can't enter it)
+                    let rect = gtk::gdk::Rectangle::new(
+                        clamped_x as i32,
+                        range_rect.y() - 22,
+                        1,
+                        1,
+                    );
+                    seek_popover.set_pointing_to(Some(&rect));
+
+                    // Update time label
+                    let show_hours = duration >= 3600.0;
+                    popover_label.set_text(&format_time(time, show_hours));
+
+                    // Generate thumbnail — throttled to 1s granularity
+                    let time_int = time as i64;
+                    if time_int != last_thumb_time.get() as i64 && !thumb_pending.get() {
+                        last_thumb_time.set(time);
+                        let video_path = current_video_path_thumb.borrow().clone();
+                        if let Some(path) = video_path {
+                            thumb_pending.set(true);
+                            let popover_image = popover_image.clone();
+                            let thumb_pending = thumb_pending.clone();
+                            let thumb_path =
+                                format!("/tmp/gsubtitler_thumb_{}.png", std::process::id());
+                            let time_secs = time as i32;
+                            glib::spawn_future_local(async move {
+                                let thumb_path_clone = thumb_path.clone();
+                                let result = gio::spawn_blocking(move || {
+                                    let time_str = format!(
+                                        "{:02}:{:02}:{:02}",
+                                        time_secs / 3600,
+                                        (time_secs % 3600) / 60,
+                                        time_secs % 60
+                                    );
+                                    let ok = std::process::Command::new("ffmpegthumbnailer")
+                                        .args([
+                                            "-i",
+                                            &path,
+                                            "-o",
+                                            &thumb_path_clone,
+                                            "-t",
+                                            &time_str,
+                                            "-s",
+                                            "256",
+                                        ])
+                                        .output()
+                                        .map(|o| o.status.success())
+                                        .unwrap_or(false);
+                                    if ok {
+                                        std::fs::read(&thumb_path_clone).ok()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .await;
+                                if let Ok(Some(bytes)) = result {
+                                    if !bytes.is_empty() {
+                                        let gbytes = glib::Bytes::from(&bytes);
+                                        if let Ok(texture) =
+                                            gtk::gdk::Texture::from_bytes(&gbytes)
+                                        {
+                                            popover_image.set_paintable(Some(&texture));
+                                        }
+                                    }
+                                }
+                                thumb_pending.set(false);
+                            });
+                        }
+                    }
+                }
+            });
+
+            scale.add_controller(seek_motion);
             self.position_scale.replace(Some(scale));
         }
 
