@@ -6,7 +6,7 @@ use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::mpv_engine::player_wrapper::PlayerWrapper;
 
@@ -98,6 +98,13 @@ pub struct GSubtitlerWindow {
     // Menu actions
     pub save_action: RefCell<Option<gio::SimpleAction>>,
     pub save_as_action: RefCell<Option<gio::SimpleAction>>,
+
+    // Waveform
+    pub waveform_drawing_area: RefCell<Option<gtk::DrawingArea>>,
+    pub waveform_data: Arc<Mutex<Option<crate::waveform::WaveformData>>>,
+    pub waveform_scroll_ms: Rc<Cell<f64>>,
+    pub waveform_playhead_ms: Rc<Cell<f64>>,
+    pub waveform_zoom: Rc<Cell<crate::waveform::ZoomLevel>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -160,6 +167,11 @@ impl Default for GSubtitlerWindow {
             subtitle_modified: Cell::new(false),
             save_action: RefCell::new(None),
             save_as_action: RefCell::new(None),
+            waveform_drawing_area: RefCell::new(None),
+            waveform_data: Arc::new(Mutex::new(None)),
+            waveform_scroll_ms: Rc::new(Cell::new(0.0)),
+            waveform_playhead_ms: Rc::new(Cell::new(0.0)),
+            waveform_zoom: Rc::new(Cell::new(crate::waveform::ZoomLevel::Default)),
         }
     }
 }
@@ -869,6 +881,11 @@ impl ObjectImpl for GSubtitlerWindow {
             let seek_buttons = self.seek_buttons.borrow().clone();
             let controls_enabled = Rc::new(Cell::new(false));
             let window_weak = obj.downgrade();
+            let waveform_da = self.waveform_drawing_area.borrow().clone();
+            let waveform_playhead = Rc::clone(&self.waveform_playhead_ms);
+            let waveform_scroll = Rc::clone(&self.waveform_scroll_ms);
+            let waveform_zoom = Rc::clone(&self.waveform_zoom);
+            let waveform_data = self.waveform_data.clone();
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
@@ -945,6 +962,30 @@ impl ObjectImpl for GSubtitlerWindow {
                     btn.set_icon_name(icon);
                 }
 
+                // Update waveform playhead and auto-scroll
+                if let Some(ref da) = waveform_da {
+                    let playhead_ms = current_time * 1000.0;
+                    waveform_playhead.set(playhead_ms);
+
+                    let window_ms = waveform_zoom.get().window_ms();
+                    let scroll = waveform_scroll.get();
+                    // Auto-scroll: re-center when playhead leaves visible window
+                    if playhead_ms < scroll || playhead_ms > scroll + window_ms {
+                        let duration_ms = waveform_data
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .map(|d| d.duration_ms as f64)
+                            .unwrap_or(0.0);
+                        let new_scroll = (playhead_ms - window_ms / 2.0)
+                            .max(0.0)
+                            .min((duration_ms - window_ms).max(0.0));
+                        waveform_scroll.set(new_scroll);
+                    }
+
+                    da.queue_draw();
+                }
+
                 glib::ControlFlow::Continue
             });
         }
@@ -990,6 +1031,57 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.save_subtitle_btn.replace(Some(btn));
+        }
+
+        // --- Waveform drawing area ---
+        if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
+            let data_arc = self.waveform_data.clone();
+            let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
+            let playhead_cell = Rc::clone(&self.waveform_playhead_ms);
+            let zoom_cell = Rc::clone(&self.waveform_zoom);
+
+            da.set_draw_func(move |_da, cr, width, height| {
+                // Background
+                cr.set_source_rgb(0.07, 0.07, 0.07);
+                let _ = cr.paint();
+
+                let guard = data_arc.lock().unwrap();
+                let Some(ref data) = *guard else { return };
+
+                let zoom = zoom_cell.get();
+                let window_ms = zoom.window_ms();
+                let scroll = scroll_cell.get();
+                let playhead = playhead_cell.get();
+
+                let start_ms = scroll;
+                let end_ms = scroll + window_ms;
+                let peaks = data.peaks_for_range(start_ms, end_ms, width as usize);
+
+                let mid = height as f64 / 2.0;
+                let scale = mid * 0.85;
+
+                // Amplitude bars
+                cr.set_source_rgb(0.35, 0.35, 0.45);
+                for (x, (lo, hi)) in peaks.iter().enumerate() {
+                    let y_top = (mid - *hi as f64 * scale).max(0.0);
+                    let y_bot = (mid - *lo as f64 * scale).min(height as f64);
+                    cr.rectangle(x as f64, y_top, 1.0, (y_bot - y_top).max(1.0));
+                }
+                let _ = cr.fill();
+
+                // Playhead (white vertical line)
+                let rel = (playhead - start_ms) / window_ms;
+                let px = rel * width as f64;
+                if px >= 0.0 && px <= width as f64 {
+                    cr.set_source_rgb(1.0, 1.0, 1.0);
+                    cr.set_line_width(1.5);
+                    cr.move_to(px.floor() + 0.5, 0.0);
+                    cr.line_to(px.floor() + 0.5, height as f64);
+                    let _ = cr.stroke();
+                }
+            });
+
+            self.waveform_drawing_area.replace(Some(da));
         }
 
         // Setup actions
@@ -1061,8 +1153,6 @@ pub fn build_recent_popover(is_video: bool, window_weak: glib::WeakRef<super::GS
     let populate = {
         let listbox = listbox.clone();
         let search = search.clone();
-        let window_weak = window_weak.clone();
-        let popover_weak = popover.downgrade();
         Rc::new(move || {
             while let Some(child) = listbox.first_child() {
                 listbox.remove(&child);

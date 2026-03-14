@@ -248,6 +248,34 @@ impl GSubtitlerWindow {
                 imp.auto_loading.set(false);
             }
         }
+
+        // Kick off waveform extraction in background
+        self.start_waveform_extraction(path.clone());
+    }
+
+    fn start_waveform_extraction(&self, video_path: PathBuf) {
+        let imp = self.imp();
+
+        // Reset old data
+        *imp.waveform_data.lock().unwrap() = None;
+        imp.waveform_scroll_ms.set(0.0);
+        imp.waveform_playhead_ms.set(0.0);
+
+        let data_arc = imp.waveform_data.clone();
+
+        // Background thread extracts audio and computes peaks.
+        // The 250ms UI timer will pick up the new data on its next tick
+        // (it calls queue_draw whenever duration > 0).
+        std::thread::spawn(move || {
+            let result = (|| -> anyhow::Result<_> {
+                let wav = crate::waveform::extract_audio(&video_path)?;
+                crate::waveform::compute_peaks(&wav)
+            })();
+            match result {
+                Ok(data) => *data_arc.lock().unwrap() = Some(data),
+                Err(e) => eprintln!("[waveform] Extraction failed: {e}"),
+            }
+        });
     }
 
     fn load_subtitle(&self, path: &PathBuf) {

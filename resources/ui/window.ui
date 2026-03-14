@@ -461,6 +461,24 @@
                           </object>
                         </child>
 
+                        <!-- Waveform area -->
+                        <child>
+                          <object class="GtkBox" id="waveform_area">
+                            <property name="orientation">vertical</property>
+                            <property name="height-request">120</property>
+                            <property name="hexpand">true</property>
+                            <style>
+                              <class name="waveform-container" />
+                            </style>
+                            <child>
+                              <object class="GtkDrawingArea" id="waveform_drawing_area">
+                                <property name="hexpand">true</property>
+                                <property name="vexpand">true</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
                   </object>
                 </property>
 

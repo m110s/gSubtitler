@@ -122,6 +122,13 @@ popover.seek-preview-popover label {
     color: white;
 }
 
+/* ========== Waveform ========== */
+.waveform-container {
+    background-color: #0d0d0d;
+    border-top: 1px solid @borders;
+    border-bottom: 1px solid @borders;
+}
+
 /* ========== Subtitle File Name Drop Area ========== */
 .subtitle-file-drop {
     border: 3px dashed alpha(currentColor, 0.3);

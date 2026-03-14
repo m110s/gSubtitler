@@ -1,4 +1,5 @@
 mod recent_files;
+mod waveform;
 mod application;
 mod mpv_engine;
 mod preferences;
