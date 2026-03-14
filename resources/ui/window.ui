@@ -213,6 +213,8 @@
                                                                 >horizontal</property>
                                 <property name="draw-value">false</property>
                                 <property name="hexpand">true</property>
+                                <property name="margin-start">8</property>
+                                <property name="margin-end">8</property>
                                 <property name="sensitive">false</property>
                                 <property name="adjustment">
                                   <object
@@ -235,8 +237,8 @@
                                                                 class="GtkCenterBox"
                                                                 id="controls_center_box"
                                                             >
-                                <property name="margin-start">8</property>
-                                <property name="margin-end">8</property>
+                                <property name="margin-start">16</property>
+                                <property name="margin-end">16</property>
                                 <property name="margin-bottom">4</property>
 
                                 <property name="start-widget">
