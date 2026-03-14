@@ -90,6 +90,8 @@ pub struct GSubtitlerWindow {
     pub remove_all_sync_btn: RefCell<Option<gtk::Button>>,
     pub apply_sync_btn: RefCell<Option<gtk::Button>>,
     pub sync_count_label: RefCell<Option<gtk::Label>>,
+    pub sidebar_status_label: RefCell<Option<gtk::Label>>,
+    pub sidebar_duration_label: RefCell<Option<gtk::Label>>,
     pub save_subtitle_btn: RefCell<Option<gtk::Button>>,
     pub subtitle_modified: Cell<bool>,
 
@@ -152,6 +154,8 @@ impl Default for GSubtitlerWindow {
             remove_all_sync_btn: RefCell::new(None),
             apply_sync_btn: RefCell::new(None),
             sync_count_label: RefCell::new(None),
+            sidebar_status_label: RefCell::new(None),
+            sidebar_duration_label: RefCell::new(None),
             save_subtitle_btn: RefCell::new(None),
             subtitle_modified: Cell::new(false),
             save_action: RefCell::new(None),
@@ -969,6 +973,13 @@ impl ObjectImpl for GSubtitlerWindow {
 
         if let Some(label) = builder.object::<gtk::Label>("sync_count_label") {
             self.sync_count_label.replace(Some(label));
+        }
+        if let Some(label) = builder.object::<gtk::Label>("sidebar_status_label") {
+            label.set_text("No data.");
+            self.sidebar_status_label.replace(Some(label));
+        }
+        if let Some(label) = builder.object::<gtk::Label>("sidebar_duration_label") {
+            self.sidebar_duration_label.replace(Some(label));
         }
 
         if let Some(btn) = builder.object::<gtk::Button>("save_subtitle_btn") {

@@ -539,7 +539,8 @@ impl GSubtitlerWindow {
             label.set_text(&encoding);
             label.set_tooltip_text(Some(&tooltip));
         }
-
+        drop(entries);
+        self.update_sidebar_stats();
 
         // Load subtitle into mpv for on-screen display
         if imp.has_video.get() {
@@ -780,6 +781,8 @@ impl GSubtitlerWindow {
             let count = entries.len();
             label.set_text(&format!("{} subtitle{}", count, if count == 1 { "" } else { "s" }));
         }
+        drop(entries);
+        self.update_sidebar_stats();
 
         self.mark_subtitle_modified();
     }
@@ -1277,6 +1280,36 @@ impl GSubtitlerWindow {
 
     pub fn save_subtitle_pub(&self) {
         self.save_subtitle();
+    }
+
+    fn update_sidebar_stats(&self) {
+        let imp = self.imp();
+        let entries = imp.subtitle_entries.borrow();
+        if entries.is_empty() {
+            if let Some(ref label) = *imp.sidebar_status_label.borrow() {
+                label.set_text("No data.");
+            }
+            if let Some(ref label) = *imp.sidebar_duration_label.borrow() {
+                label.set_text("");
+            }
+        } else {
+            let count = entries.len();
+            let end_ms = entries.iter().map(|e| e.end_ms).max().unwrap_or(0);
+            let total_min = end_ms / 60_000;
+            let h = total_min / 60;
+            let m = total_min % 60;
+            let duration_str = if h > 0 {
+                format!("{}h {:02}m", h, m)
+            } else {
+                format!("{}m", m)
+            };
+            if let Some(ref label) = *imp.sidebar_status_label.borrow() {
+                label.set_text(&format!("{} titlova", count));
+            }
+            if let Some(ref label) = *imp.sidebar_duration_label.borrow() {
+                label.set_text(&duration_str);
+            }
+        }
     }
 
     pub fn update_subtitle_title(&self) {

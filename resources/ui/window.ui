@@ -120,7 +120,7 @@
             <property name="margin-start">12</property>
             <property name="margin-end">12</property>
             <property name="margin-top">6</property>
-            <property name="margin-bottom">4</property>
+            <property name="margin-bottom">6</property>
             <style>
               <class name="toolbar" />
             </style>
@@ -129,6 +129,18 @@
                 <property name="label" />
                 <property name="hexpand">true</property>
                 <property name="xalign">0</property>
+                <property name="valign">center</property>
+                <style>
+                  <class name="dim-label" />
+                  <class name="caption" />
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="sidebar_duration_label">
+                <property name="label" />
+                <property name="xalign">1</property>
+                <property name="valign">center</property>
                 <style>
                   <class name="dim-label" />
                   <class name="caption" />
@@ -504,6 +516,7 @@
                         <property name="label">No video</property>
                         <property name="hexpand">true</property>
                         <property name="xalign">0</property>
+                        <property name="valign">center</property>
                         <style>
                           <class name="dim-label" />
                           <class name="caption" />
@@ -513,6 +526,7 @@
                     <child>
                       <object class="GtkLabel" id="video_codec_label">
                         <property name="label" />
+                        <property name="valign">center</property>
                         <style>
                           <class name="dim-label" />
                           <class name="caption" />
@@ -707,6 +721,7 @@
                         <property name="label">No subtitles</property>
                         <property name="hexpand">true</property>
                         <property name="xalign">0</property>
+                        <property name="valign">center</property>
                         <style>
                           <class name="dim-label" />
                           <class name="caption" />
@@ -718,6 +733,7 @@
                         <property name="label" />
                         <property name="hexpand">true</property>
                         <property name="halign">center</property>
+                        <property name="valign">center</property>
                         <style>
                           <class name="dim-label" />
                           <class name="caption" />
@@ -727,6 +743,7 @@
                     <child>
                       <object class="GtkLabel" id="subtitle_encoding_label">
                         <property name="label" />
+                        <property name="valign">center</property>
                         <style>
                           <class name="dim-label" />
                           <class name="caption" />
