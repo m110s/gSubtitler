@@ -51,6 +51,7 @@ pub struct GSubtitlerWindow {
     // Subtitle panel
     pub subtitle_toolbar: RefCell<Option<adw::ToolbarView>>,
     pub subtitle_title_label: RefCell<Option<gtk::Label>>,
+    pub subtitle_frame: RefCell<Option<gtk::Frame>>,
     pub subtitle_scrolled: RefCell<Option<gtk::ScrolledWindow>>,
     pub subtitle_content_box: RefCell<Option<gtk::Box>>,
     pub subtitle_count_label: RefCell<Option<gtk::Label>>,
@@ -112,6 +113,7 @@ impl Default for GSubtitlerWindow {
             pending_seek: Rc::new(Cell::new(None)),
             subtitle_toolbar: RefCell::new(None),
             subtitle_title_label: RefCell::new(None),
+            subtitle_frame: RefCell::new(None),
             subtitle_scrolled: RefCell::new(None),
             subtitle_content_box: RefCell::new(None),
             subtitle_count_label: RefCell::new(None),
@@ -289,6 +291,10 @@ impl ObjectImpl for GSubtitlerWindow {
             self.subtitle_title_label.replace(Some(label));
         }
 
+        if let Some(frame) = builder.object::<gtk::Frame>("subtitle_frame") {
+            self.subtitle_frame.replace(Some(frame));
+        }
+
         if let Some(scrolled) = builder.object::<gtk::ScrolledWindow>("subtitle_scrolled") {
             self.subtitle_scrolled.replace(Some(scrolled));
         }
@@ -336,37 +342,40 @@ impl ObjectImpl for GSubtitlerWindow {
         }
 
         if let Some(content_box) = builder.object::<gtk::Box>("subtitle_content_box") {
-            // Setup DnD on subtitle area
+            // Setup DnD on subtitle area — CSS classes go on Frame (border stays visible)
             let drop_target =
                 gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
 
-            let box_clone = content_box.clone();
-            drop_target.connect_enter(move |_, _, _| {
-                box_clone.add_css_class("drop-active");
-                gtk::gdk::DragAction::COPY
-            });
+            let frame_ref = self.subtitle_frame.borrow().clone();
+            if let Some(ref frame) = frame_ref {
+                let f = frame.clone();
+                drop_target.connect_enter(move |_, _, _| {
+                    f.add_css_class("drop-active");
+                    gtk::gdk::DragAction::COPY
+                });
 
-            let box_clone = content_box.clone();
-            drop_target.connect_leave(move |_| {
-                box_clone.remove_css_class("drop-active");
-            });
+                let f = frame.clone();
+                drop_target.connect_leave(move |_| {
+                    f.remove_css_class("drop-active");
+                });
 
-            let window_weak = obj.downgrade();
-            let box_clone = content_box.clone();
-            drop_target.connect_drop(move |_, value, _, _| {
-                box_clone.remove_css_class("drop-active");
-                if let Ok(file) = value.get::<gio::File>() {
-                    if let Some(path) = file.path() {
-                        if crate::utils::is_subtitle_file(&path) {
-                            if let Some(window) = window_weak.upgrade() {
-                                window.load_subtitle(&path.to_path_buf());
-                                return true;
+                let window_weak = obj.downgrade();
+                let f = frame.clone();
+                drop_target.connect_drop(move |_, value, _, _| {
+                    f.remove_css_class("drop-active");
+                    if let Ok(file) = value.get::<gio::File>() {
+                        if let Some(path) = file.path() {
+                            if crate::utils::is_subtitle_file(&path) {
+                                if let Some(window) = window_weak.upgrade() {
+                                    window.load_subtitle(&path.to_path_buf());
+                                    return true;
+                                }
                             }
                         }
                     }
-                }
-                false
-            });
+                    false
+                });
+            }
 
             content_box.add_controller(drop_target);
             self.subtitle_content_box.replace(Some(content_box));

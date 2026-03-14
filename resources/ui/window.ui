@@ -123,7 +123,7 @@
             </style>
             <child>
               <object class="GtkLabel" id="sidebar_status_label">
-                <property name="label"></property>
+                <property name="label" />
                 <property name="hexpand">true</property>
                 <property name="xalign">0</property>
                 <style>
@@ -206,12 +206,17 @@
                             <!-- Seek bar -->
                             <child>
                               <object class="GtkScale" id="position_scale">
-                                <property name="orientation">horizontal</property>
+                                <property
+                                                                    name="orientation"
+                                                                >horizontal</property>
                                 <property name="draw-value">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="sensitive">false</property>
                                 <property name="adjustment">
-                                  <object class="GtkAdjustment" id="position_adjustment">
+                                  <object
+                                                                        class="GtkAdjustment"
+                                                                        id="position_adjustment"
+                                                                    >
                                     <property name="lower">0</property>
                                     <property name="upper">1</property>
                                     <property name="value">0</property>
@@ -224,13 +229,19 @@
 
                             <!-- Controls row -->
                             <child>
-                              <object class="GtkCenterBox" id="controls_center_box">
+                              <object
+                                                                class="GtkCenterBox"
+                                                                id="controls_center_box"
+                                                            >
                                 <property name="margin-start">8</property>
                                 <property name="margin-end">8</property>
                                 <property name="margin-bottom">4</property>
 
                                 <property name="start-widget">
-                                  <object class="GtkLabel" id="current_time_label">
+                                  <object
+                                                                        class="GtkLabel"
+                                                                        id="current_time_label"
+                                                                    >
                                     <property name="label">00:00</property>
                                     <property name="width-chars">8</property>
                                     <property name="xalign">0</property>
@@ -243,65 +254,130 @@
 
                                 <property name="center-widget">
                                   <object class="GtkBox" id="transport_box">
-                                    <property name="orientation">horizontal</property>
+                                    <property
+                                                                            name="orientation"
+                                                                        >horizontal</property>
                                     <property name="spacing">2</property>
                                     <property name="halign">center</property>
 
                                     <child>
-                                      <object class="GtkButton" id="seek_back_5s_btn">
-                                        <property name="icon-name">media-skip-backward-symbolic</property>
-                                        <property name="tooltip-text">-5s</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="seek_back_5s_btn"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >media-skip-backward-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >-5s</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkButton" id="seek_back_1s_btn">
-                                        <property name="icon-name">media-seek-backward-symbolic</property>
-                                        <property name="tooltip-text">-1s</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="seek_back_1s_btn"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >media-seek-backward-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >-1s</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkButton" id="seek_back_100ms_btn">
-                                        <property name="icon-name">go-previous-symbolic</property>
-                                        <property name="tooltip-text">-100ms</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="seek_back_100ms_btn"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >go-previous-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >-100ms</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
 
                                     <child>
-                                      <object class="GtkButton" id="play_pause_btn">
-                                        <property name="icon-name">media-playback-start-symbolic</property>
-                                        <property name="tooltip-text">Play/Pause</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="play_pause_btn"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >media-playback-start-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >Play/Pause</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
 
                                     <child>
-                                      <object class="GtkButton" id="seek_fwd_100ms_btn">
-                                        <property name="icon-name">go-next-symbolic</property>
-                                        <property name="tooltip-text">+100ms</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="seek_fwd_100ms_btn"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >go-next-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >+100ms</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkButton" id="seek_fwd_1s_btn">
-                                        <property name="icon-name">media-seek-forward-symbolic</property>
-                                        <property name="tooltip-text">+1s</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="seek_fwd_1s_btn"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >media-seek-forward-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >+1s</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkButton" id="seek_fwd_5s_btn">
-                                        <property name="icon-name">media-skip-forward-symbolic</property>
-                                        <property name="tooltip-text">+5s</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="seek_fwd_5s_btn"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >media-skip-forward-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >+5s</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
@@ -310,21 +386,37 @@
 
                                 <property name="end-widget">
                                   <object class="GtkBox">
-                                    <property name="orientation">horizontal</property>
+                                    <property
+                                                                            name="orientation"
+                                                                        >horizontal</property>
                                     <property name="spacing">8</property>
                                     <property name="valign">center</property>
                                     <child>
-                                      <object class="GtkMenuButton" id="subtitle_track_button">
-                                        <property name="icon-name">media-view-subtitles-symbolic</property>
-                                        <property name="tooltip-text">Subtitle track</property>
-                                        <property name="sensitive">false</property>
+                                      <object
+                                                                                class="GtkMenuButton"
+                                                                                id="subtitle_track_button"
+                                                                            >
+                                        <property
+                                                                                    name="icon-name"
+                                                                                >media-view-subtitles-symbolic</property>
+                                        <property
+                                                                                    name="tooltip-text"
+                                                                                >Subtitle track</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
                                         <style><class name="flat" /></style>
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkLabel" id="duration_label">
+                                      <object
+                                                                                class="GtkLabel"
+                                                                                id="duration_label"
+                                                                            >
                                         <property name="label">00:00</property>
-                                        <property name="width-chars">8</property>
+                                        <property
+                                                                                    name="width-chars"
+                                                                                >8</property>
                                         <property name="xalign">1</property>
                                         <style>
                                           <class name="caption" />
@@ -356,7 +448,9 @@
                     <child>
                       <object class="GtkButton" id="remove_all_sync_btn">
                         <property name="label">Clear sync</property>
-                        <property name="tooltip-text">Remove all sync points</property>
+                        <property
+                                                            name="tooltip-text"
+                                                        >Remove all sync points</property>
                         <property name="sensitive">false</property>
                         <property name="width-request">250</property>
                         <property name="height-request">40</property>
@@ -434,7 +528,7 @@
                     <property name="show-end-title-buttons">true</property>
                     <property name="title-widget">
                       <object class="GtkLabel" id="subtitle_title_label">
-                        <property name="label"></property>
+                        <property name="label" />
                         <style>
                           <class name="title" />
                         </style>
@@ -476,8 +570,19 @@
                   </object>
                 </child>
 
-                <!-- Subtitle Content: DnD area that becomes subtitle list -->
+                <!-- Subtitle Content: Frame with fixed border, scroll inside -->
                 <property name="content">
+                  <object class="GtkFrame" id="subtitle_frame">
+                    <property name="vexpand">true</property>
+                    <property name="hexpand">true</property>
+                    <property name="margin-start">13</property>
+                    <property name="margin-end">13</property>
+                    <property name="margin-top">12</property>
+                    <property name="margin-bottom">4</property>
+                    <style>
+                      <class name="subtitle-drop-area" />
+                    </style>
+                    <child>
                   <object class="GtkScrolledWindow" id="subtitle_scrolled">
                     <property name="hscrollbar-policy">never</property>
                     <property name="vexpand">true</property>
@@ -485,15 +590,8 @@
                     <child>
                       <object class="GtkBox" id="subtitle_content_box">
                         <property name="orientation">vertical</property>
-                        <property name="vexpand">true</property>
                         <property name="hexpand">true</property>
-                        <property name="valign">fill</property>
                         <property name="halign">fill</property>
-                        <property name="margin-start">5</property>
-                        <property name="margin-end">5</property>
-                        <style>
-                          <class name="subtitle-drop-area" />
-                        </style>
 
                         <!-- DnD empty state content -->
                         <child>
@@ -563,6 +661,8 @@
                           </object>
                         </child>
                       </object>
+                    </child>
+                  </object>
                     </child>
                   </object>
                 </property>

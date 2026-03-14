@@ -277,9 +277,12 @@ impl GSubtitlerWindow {
                 content_box.remove(&child);
             }
 
-            // Switch from DnD empty state to content mode
-            content_box.add_css_class("has-content");
-            content_box.set_valign(gtk::Align::Fill);
+            // Switch from DnD empty state to card mode (Adwaita .view + .card)
+            if let Some(ref frame) = *imp.subtitle_frame.borrow() {
+                frame.remove_css_class("subtitle-drop-area");
+                frame.add_css_class("view");
+                frame.add_css_class("card");
+            }
 
             // Show subtitle file bar with filename
             if let Some(ref bar) = *imp.subtitle_file_bar.borrow() {

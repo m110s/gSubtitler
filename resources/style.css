@@ -56,11 +56,10 @@
     opacity: 0.8;
 }
 
-/* ========== Subtitle DnD Area ========== */
+/* ========== Subtitle DnD Area (GtkFrame) ========== */
 .subtitle-drop-area {
     border: 3px dashed alpha(currentColor, 0.3);
     border-radius: 12px;
-    margin: 12px;
     background-color: alpha(currentColor, 0.02);
     transition: all 0.2s ease;
 }
@@ -75,15 +74,7 @@
     background-color: alpha(@accent_color, 0.12);
 }
 
-/* When subtitles are loaded, keep the box styling */
-.subtitle-drop-area.has-content {
-    border: 1px solid alpha(@borders, 0.3);
-    border-radius: 12px;
-    background-color: alpha(@card_bg_color, 0.5);
-    box-shadow:
-        inset 0 1px 2px alpha(black, 0.04),
-        0 1px 3px alpha(black, 0.08);
-}
+
 
 /* ========== Video DnD Area (no hover — prevents GLArea flicker) ========== */
 .video-drop-area {
@@ -106,8 +97,9 @@
 /* ========== Subtitle File Name Drop Area ========== */
 /* ========== Sync Point Row ========== */
 .sync-point-row {
-    border: 2px solid @accent_color;
+    border: 3px solid @accent_color;
     border-radius: 8px;
+    margin: 3px;
     background-color: alpha(@accent_color, 0.08);
 }
 
