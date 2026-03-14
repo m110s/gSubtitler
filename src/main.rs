@@ -1,3 +1,4 @@
+mod recent_files;
 mod application;
 mod mpv_engine;
 mod preferences;

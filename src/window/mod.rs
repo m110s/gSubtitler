@@ -188,6 +188,7 @@ impl GSubtitlerWindow {
                         return;
                     }
                     has_video.set(true);
+                    crate::recent_files::add(&path_str);
                     // Auto-pause after 10 rendered frames (VAAPI decoder warm-up)
                     pause_countdown.store(10, std::sync::atomic::Ordering::Relaxed);
                     println!("Video loaded: {}", filename);
@@ -520,6 +521,11 @@ impl GSubtitlerWindow {
                     let _ = p.load_subtitle(path_str);
                 }
             }
+        }
+
+        // Record in recent files
+        if let Some(path_str) = path.to_str() {
+            crate::recent_files::add(path_str);
         }
 
         // Reset modified state — just loaded, nothing changed yet
@@ -1338,5 +1344,9 @@ impl GSubtitlerWindow {
             toast.set_timeout(3);
             overlay.add_toast(toast);
         }
+    }
+
+    pub fn load_subtitle_file(&self, path: PathBuf) {
+        self.load_subtitle(&path);
     }
 }

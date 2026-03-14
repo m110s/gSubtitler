@@ -31,6 +31,8 @@ pub struct GSubtitlerWindow {
     // Content header widgets
     pub content_title: RefCell<Option<adw::WindowTitle>>,
     pub info_button: RefCell<Option<gtk::Button>>,
+    pub video_recent_btn: RefCell<Option<gtk::MenuButton>>,
+    pub subtitle_recent_btn: RefCell<Option<gtk::MenuButton>>,
 
     // Video
     pub gl_area: RefCell<Option<gtk::GLArea>>,
@@ -107,6 +109,8 @@ impl Default for GSubtitlerWindow {
             inhibit_encoding_change: Cell::new(false),
             content_title: RefCell::new(None),
             info_button: RefCell::new(None),
+            video_recent_btn: RefCell::new(None),
+            subtitle_recent_btn: RefCell::new(None),
             gl_area: RefCell::new(None),
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
             has_video: Rc::new(Cell::new(false)),
@@ -620,6 +624,18 @@ impl ObjectImpl for GSubtitlerWindow {
             self.info_button.replace(Some(btn));
         }
 
+        if let Some(btn) = builder.object::<gtk::MenuButton>("video_recent_btn") {
+            let popover = build_recent_popover(true, obj.downgrade());
+            btn.set_popover(Some(&popover));
+            self.video_recent_btn.replace(Some(btn));
+        }
+
+        if let Some(btn) = builder.object::<gtk::MenuButton>("subtitle_recent_btn") {
+            let popover = build_recent_popover(false, obj.downgrade());
+            btn.set_popover(Some(&popover));
+            self.subtitle_recent_btn.replace(Some(btn));
+        }
+
         // --- GLArea (mpv video rendering) ---
 
         if let Some(gl_area) = builder.object::<gtk::GLArea>("gl_area") {
@@ -980,3 +996,178 @@ impl WidgetImpl for GSubtitlerWindow {}
 impl WindowImpl for GSubtitlerWindow {}
 impl ApplicationWindowImpl for GSubtitlerWindow {}
 impl AdwApplicationWindowImpl for GSubtitlerWindow {}
+
+/// Build a recent files popover for video or subtitle files.
+pub fn build_recent_popover(is_video: bool, window_weak: glib::WeakRef<super::GSubtitlerWindow>) -> gtk::Popover {
+    use std::rc::Rc;
+
+    let popover = gtk::Popover::new();
+    popover.set_has_arrow(true);
+
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    outer.set_width_request(360);
+    outer.set_margin_top(4);
+    outer.set_margin_bottom(8);
+
+    let search = gtk::SearchEntry::new();
+    search.set_margin_start(8);
+    search.set_margin_end(8);
+    search.set_margin_top(8);
+    search.set_margin_bottom(4);
+    search.set_placeholder_text(Some(if is_video { "Search videos…" } else { "Search subtitles…" }));
+
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_height_request(240);
+    scroll.set_margin_start(8);
+    scroll.set_margin_end(8);
+    scroll.set_vexpand(true);
+
+    let listbox = gtk::ListBox::new();
+    listbox.add_css_class("boxed-list");
+    listbox.set_selection_mode(gtk::SelectionMode::None);
+    scroll.set_child(Some(&listbox));
+
+    let clear_btn = gtk::Button::with_label(if is_video { "Clear Recent Videos" } else { "Clear Recent Subtitles" });
+    clear_btn.add_css_class("flat");
+    clear_btn.add_css_class("dim-label");
+    clear_btn.set_margin_top(4);
+    clear_btn.set_margin_start(8);
+    clear_btn.set_margin_end(8);
+    clear_btn.set_margin_bottom(4);
+
+    outer.append(&search);
+    outer.append(&scroll);
+    outer.append(&clear_btn);
+    popover.set_child(Some(&outer));
+
+    // Populate function using Rc<dyn Fn()>
+    let populate = {
+        let listbox = listbox.clone();
+        let search = search.clone();
+        let window_weak = window_weak.clone();
+        let popover_weak = popover.downgrade();
+        Rc::new(move || {
+            while let Some(child) = listbox.first_child() {
+                listbox.remove(&child);
+            }
+            let query = search.text().to_lowercase();
+            let files = crate::recent_files::load();
+            let filtered: Vec<_> = files.into_iter().filter(|f| {
+                let right_type = if is_video { crate::recent_files::is_video(&f.path) } else { crate::recent_files::is_subtitle(&f.path) };
+                let matches = query.is_empty() || f.filename.to_lowercase().contains(&query) || f.folder.to_lowercase().contains(&query);
+                right_type && matches
+            }).collect();
+
+            for file in filtered {
+                let exists = std::path::Path::new(&file.path).exists();
+                let row = gtk::ListBoxRow::new();
+                row.set_activatable(exists);
+
+                let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                hbox.set_margin_start(8);
+                hbox.set_margin_end(4);
+                hbox.set_margin_top(8);
+                hbox.set_margin_bottom(8);
+
+                let icon = gtk::Image::from_icon_name(
+                    if !exists { "dialog-warning-symbolic" }
+                    else if is_video { "video-x-generic-symbolic" }
+                    else { "gsubtitler-subtitles-symbolic" }
+                );
+                if exists { icon.add_css_class("accent"); } else { icon.add_css_class("dim-label"); }
+
+                let info = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                info.set_hexpand(true);
+                info.set_halign(gtk::Align::Fill);
+
+                let name_label = gtk::Label::new(Some(&file.filename));
+                name_label.set_halign(gtk::Align::Start);
+                name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                if !exists { name_label.add_css_class("dim-label"); }
+
+                let path_label = gtk::Label::new(Some(&file.folder));
+                path_label.set_halign(gtk::Align::Start);
+                path_label.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+                path_label.add_css_class("caption");
+                path_label.add_css_class("dim-label");
+
+                info.append(&name_label);
+                info.append(&path_label);
+
+                let remove_btn = gtk::Button::new();
+                remove_btn.set_icon_name("window-close-symbolic");
+                remove_btn.add_css_class("flat");
+                remove_btn.add_css_class("circular");
+                remove_btn.set_valign(gtk::Align::Center);
+
+                hbox.append(&icon);
+                hbox.append(&info);
+                hbox.append(&remove_btn);
+                row.set_child(Some(&hbox));
+                unsafe { row.set_data("file_path", file.path.clone()); }
+
+                // Remove button → remove row directly
+                {
+                    let file_path = file.path.clone();
+                    let row_weak = row.downgrade();
+                    remove_btn.connect_clicked(move |_| {
+                        crate::recent_files::remove(&file_path);
+                        if let Some(r) = row_weak.upgrade() {
+                            if let Some(lb) = r.parent().and_then(|p| p.downcast::<gtk::ListBox>().ok()) {
+                                lb.remove(&r);
+                            }
+                        }
+                    });
+                }
+
+                listbox.append(&row);
+            }
+        }) as Rc<dyn Fn()>
+    };
+
+    // Activate row on mouse click
+    {
+        let window_weak = window_weak.clone();
+        let popover_weak = popover.downgrade();
+        listbox.connect_row_activated(move |_, row| {
+            let path: Option<String> = unsafe {
+                row.data::<String>("file_path").map(|p| p.as_ref().clone())
+            };
+            if let Some(file_path) = path {
+                if let Some(window) = window_weak.upgrade() {
+                    if is_video {
+                        window.load_video(&std::path::PathBuf::from(&file_path));
+                    } else {
+                        window.load_subtitle_file(std::path::PathBuf::from(file_path));
+                    }
+                    if let Some(p) = popover_weak.upgrade() {
+                        p.popdown();
+                    }
+                }
+            }
+        });
+    }
+
+    // Refresh on popover open
+    {
+        let populate = populate.clone();
+        popover.connect_show(move |_| populate());
+    }
+
+    // Search changed
+    {
+        let populate = populate.clone();
+        search.connect_search_changed(move |_| populate());
+    }
+
+    // Clear button
+    {
+        let populate = populate.clone();
+        clear_btn.connect_clicked(move |_| {
+            if is_video { crate::recent_files::clear_videos(); } else { crate::recent_files::clear_subtitles(); }
+            populate();
+        });
+    }
+
+    popover
+}
