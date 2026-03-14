@@ -1041,10 +1041,6 @@ impl ObjectImpl for GSubtitlerWindow {
             let zoom_cell = Rc::clone(&self.waveform_zoom);
 
             da.set_draw_func(move |_da, cr, width, height| {
-                // Background
-                cr.set_source_rgb(0.07, 0.07, 0.07);
-                let _ = cr.paint();
-
                 let guard = data_arc.lock().unwrap();
                 let Some(ref data) = *guard else { return };
 

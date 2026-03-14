@@ -33,7 +33,9 @@
             </child>
             <child type="end">
               <object class="GtkMenuButton" id="menu_button">
-                <property name="icon-name">gsubtitler-open-menu-symbolic</property>
+                <property
+                                    name="icon-name"
+                                >gsubtitler-open-menu-symbolic</property>
                 <property name="tooltip-text">Menu</property>
                 <property name="menu-model">primary_menu</property>
               </object>
@@ -183,7 +185,9 @@
                     </property>
                     <child type="start">
                       <object class="GtkButton" id="toggle_sidebar_button">
-                        <property name="icon-name">gsubtitler-toggle-sidebar-symbolic</property>
+                        <property
+                                                            name="icon-name"
+                                                        >gsubtitler-toggle-sidebar-symbolic</property>
                         <property name="tooltip-text">Toggle Sidebar</property>
                       </object>
                     </child>
@@ -196,8 +200,12 @@
                     </child>
                     <child type="end">
                       <object class="GtkButton" id="info_button">
-                        <property name="icon-name">gsubtitler-stats-symbolic</property>
-                        <property name="tooltip-text">Video Stats (Shift+I)</property>
+                        <property
+                                                            name="icon-name"
+                                                        >gsubtitler-stats-symbolic</property>
+                        <property
+                                                            name="tooltip-text"
+                                                        >Video Stats (Shift+I)</property>
                       </object>
                     </child>
                   </object>
@@ -463,15 +471,22 @@
 
                         <!-- Waveform area -->
                         <child>
-                          <object class="GtkBox" id="waveform_area">
-                            <property name="orientation">vertical</property>
-                            <property name="height-request">120</property>
+                          <object class="GtkFrame" id="waveform_area">
+                            <property name="height-request">160</property>
                             <property name="hexpand">true</property>
+                            <property name="vexpand">false</property>
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="margin-top">4</property>
+                            <property name="margin-bottom">4</property>
                             <style>
-                              <class name="waveform-container" />
+                              <class name="card" />
                             </style>
                             <child>
-                              <object class="GtkDrawingArea" id="waveform_drawing_area">
+                              <object
+                                                                class="GtkDrawingArea"
+                                                                id="waveform_drawing_area"
+                                                            >
                                 <property name="hexpand">true</property>
                                 <property name="vexpand">true</property>
                               </object>
@@ -586,7 +601,9 @@
                       <object class="GtkMenuButton" id="subtitle_recent_btn">
                         <property name="label">Recent</property>
                         <property name="always-show-arrow">true</property>
-                        <property name="tooltip-text">Recent Subtitles</property>
+                        <property
+                                                    name="tooltip-text"
+                                                >Recent Subtitles</property>
                       </object>
                     </child>
                   </object>
