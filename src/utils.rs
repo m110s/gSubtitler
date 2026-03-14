@@ -599,7 +599,7 @@ pub fn decode_bytes(data: &[u8], encoding: &str) -> Option<String> {
 
 /// Encode a string to bytes using the specified encoding
 pub fn encode_string(text: &str, encoding_name: &str) -> Vec<u8> {
-    let enc = match encoding_name {
+    let enc = match encoding_name.to_uppercase().as_str() {
         "WINDOWS-1250" | "CP1250" => encoding_rs::WINDOWS_1250,
         "WINDOWS-1251" | "CP1251" => encoding_rs::WINDOWS_1251,
         "ISO-8859-1" | "LATIN1" => encoding_rs::ISO_8859_2,

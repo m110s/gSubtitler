@@ -46,6 +46,33 @@ impl GSubtitlerWindow {
         });
         self.add_action(&open_subtitle_action);
 
+        // Save action
+        let save_action = gio::SimpleAction::new("save", None);
+        save_action.set_enabled(false);
+        let window_weak = self.downgrade();
+        save_action.connect_activate(move |_, _| {
+            if let Some(window) = window_weak.upgrade() {
+                window.save_subtitle_pub();
+            }
+        });
+        self.add_action(&save_action);
+
+        // Save As action
+        let save_as_action = gio::SimpleAction::new("save-as", None);
+        save_as_action.set_enabled(false);
+        let window_weak = self.downgrade();
+        save_as_action.connect_activate(move |_, _| {
+            if let Some(window) = window_weak.upgrade() {
+                window.show_save_as_dialog();
+            }
+        });
+        self.add_action(&save_as_action);
+
+        // Store action references
+        let imp = self.imp();
+        imp.save_action.replace(Some(save_action));
+        imp.save_as_action.replace(Some(save_as_action));
+
         // Play/Pause action (stub)
         let play_action = gio::SimpleAction::new("play-pause", None);
         let window_weak = self.downgrade();
@@ -533,6 +560,9 @@ impl GSubtitlerWindow {
         if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
             btn.set_sensitive(false);
         }
+        // Enable Save/Save As menu actions now that a subtitle is loaded
+        if let Some(ref a) = *imp.save_action.borrow() { a.set_enabled(true); }
+        if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(true); }
 
         // Auto-load matching video (guard against recursion)
         if !imp.auto_loading.get() {
@@ -1030,6 +1060,8 @@ impl GSubtitlerWindow {
         if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
             btn.set_sensitive(true);
         }
+        if let Some(ref a) = *imp.save_action.borrow() { a.set_enabled(true); }
+        if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(true); }
     }
 
     pub fn toggle_playback(&self) {
@@ -1241,6 +1273,150 @@ impl GSubtitlerWindow {
                 self.show_toast(&format!("Save failed: {}", e));
             }
         }
+    }
+
+    pub fn save_subtitle_pub(&self) {
+        self.save_subtitle();
+    }
+
+    pub fn update_subtitle_title(&self) {
+        let imp = self.imp();
+        let path = imp.subtitle_path.borrow().clone();
+        if let Some(ref p) = path {
+            let filename = p.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Unknown".to_string());
+            if let Some(ref label) = *imp.subtitle_file_name_label.borrow() {
+                label.set_label(&filename);
+            }
+        }
+    }
+
+    pub fn show_save_as_dialog(&self) {
+        let imp = self.imp();
+
+        let current_path = imp.subtitle_path.borrow().clone();
+        let current_encoding = imp.subtitle_encoding.borrow().clone();
+        let current_line_ending = imp.subtitle_line_ending.borrow().clone();
+        let current_ext = current_path.as_ref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .unwrap_or("srt")
+            .to_lowercase();
+
+        let dialog = adw::AlertDialog::new(Some("Save As"), None);
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("save", "Save");
+        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("save"));
+        dialog.set_close_response("cancel");
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        content.set_margin_top(12);
+        content.set_margin_bottom(4);
+        content.set_width_request(360);
+
+        let formats = ["SRT", "ASS", "SSA", "VTT", "SUB"];
+        let format_selected = formats.iter().position(|&f| f.to_lowercase() == current_ext).unwrap_or(0) as u32;
+        let format_model = gtk::StringList::new(&formats);
+        let format_group = adw::PreferencesGroup::new();
+        let format_row = adw::ComboRow::builder()
+            .title("Format")
+            .model(&format_model)
+            .selected(format_selected)
+            .build();
+        format_group.add(&format_row);
+
+        let encodings = ["UTF-8", "Windows-1250", "Windows-1251", "ISO-8859-2"];
+        let enc_selected = encodings.iter().position(|&e| e == current_encoding.as_str()).unwrap_or(0) as u32;
+        let enc_model = gtk::StringList::new(&encodings);
+        let enc_row = adw::ComboRow::builder()
+            .title("Character Encoding")
+            .model(&enc_model)
+            .selected(enc_selected)
+            .build();
+        format_group.add(&enc_row);
+
+        let line_endings = ["LF (Unix/Linux)", "CRLF (Windows)", "CR (macOS classic)"];
+        let le_selected = match current_line_ending.as_str() {
+            "CRLF" => 1u32,
+            "CR" => 2u32,
+            _ => 0u32,
+        };
+        let le_model = gtk::StringList::new(&line_endings);
+        let le_row = adw::ComboRow::builder()
+            .title("Line Ending")
+            .model(&le_model)
+            .selected(le_selected)
+            .build();
+        format_group.add(&le_row);
+
+        content.append(&format_group);
+        dialog.set_extra_child(Some(&content));
+
+        let window_weak = self.downgrade();
+        let current_path_clone = current_path.clone();
+        dialog.connect_response(None, move |_dlg, response| {
+            if response != "save" { return; }
+            let Some(window) = window_weak.upgrade() else { return; };
+
+            let fmt = formats[format_row.selected() as usize].to_lowercase();
+            let enc = encodings[enc_row.selected() as usize].to_string();
+            let le = match le_row.selected() {
+                1 => "CRLF",
+                2 => "CR",
+                _ => "LF",
+            }.to_string();
+
+            let suggested = current_path_clone.as_ref()
+                .and_then(|p| p.file_stem())
+                .map(|s| format!("{}.{}", s.to_string_lossy(), fmt))
+                .unwrap_or_else(|| format!("subtitle.{}", fmt));
+
+            let file_dialog = gtk::FileDialog::new();
+            file_dialog.set_title("Save As");
+            file_dialog.set_initial_name(Some(&suggested));
+
+            if let Some(ref orig_path) = current_path_clone {
+                if let Some(parent) = orig_path.parent() {
+                    let folder = gio::File::for_path(parent);
+                    file_dialog.set_initial_folder(Some(&folder));
+                }
+            }
+
+            let sub_filter = gtk::FileFilter::new();
+            sub_filter.set_name(Some("Subtitle Files"));
+            for ext in &["srt", "ass", "ssa", "vtt", "sub"] {
+                sub_filter.add_pattern(&format!("*.{}", ext));
+            }
+            let all_filter = gtk::FileFilter::new();
+            all_filter.set_name(Some("All Files"));
+            all_filter.add_pattern("*");
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&sub_filter);
+            filters.append(&all_filter);
+            file_dialog.set_filters(Some(&filters));
+
+            let window_weak2 = window.downgrade();
+            let enc_clone = enc.clone();
+            let le_clone = le.clone();
+            file_dialog.save(Some(&window), gio::Cancellable::NONE, move |result| {
+                let Some(window) = window_weak2.upgrade() else { return; };
+                if let Ok(file) = result {
+                    if let Some(save_path) = file.path() {
+                        let imp = window.imp();
+                        *imp.subtitle_encoding.borrow_mut() = enc_clone.clone();
+                        *imp.subtitle_line_ending.borrow_mut() = le_clone.clone();
+                        *imp.subtitle_path.borrow_mut() = Some(save_path.clone());
+                        window.save_subtitle();
+                        // Reload from the saved file so encoding/content refreshes
+                        window.load_subtitle(&save_path);
+                    }
+                }
+            });
+        });
+
+        dialog.present(Some(self));
     }
 
     fn refresh_subtitle_tracks(&self) {

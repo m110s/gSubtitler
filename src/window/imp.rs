@@ -92,6 +92,10 @@ pub struct GSubtitlerWindow {
     pub sync_count_label: RefCell<Option<gtk::Label>>,
     pub save_subtitle_btn: RefCell<Option<gtk::Button>>,
     pub subtitle_modified: Cell<bool>,
+
+    // Menu actions
+    pub save_action: RefCell<Option<gio::SimpleAction>>,
+    pub save_as_action: RefCell<Option<gio::SimpleAction>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -150,6 +154,8 @@ impl Default for GSubtitlerWindow {
             sync_count_label: RefCell::new(None),
             save_subtitle_btn: RefCell::new(None),
             subtitle_modified: Cell::new(false),
+            save_action: RefCell::new(None),
+            save_as_action: RefCell::new(None),
         }
     }
 }
