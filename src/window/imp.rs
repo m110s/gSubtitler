@@ -383,10 +383,10 @@ impl ObjectImpl for GSubtitlerWindow {
                 if let Ok(mut p) = player.try_borrow_mut() {
                     if p.is_paused() {
                         let _ = p.play();
-                        btn.set_icon_name("media-playback-pause-symbolic");
+                        btn.set_icon_name("gsubtitler-pause-symbolic");
                     } else {
                         let _ = p.pause();
-                        btn.set_icon_name("media-playback-start-symbolic");
+                        btn.set_icon_name("gsubtitler-play-symbolic");
                     }
                 }
             });
@@ -912,9 +912,9 @@ impl ObjectImpl for GSubtitlerWindow {
                 // Sync play/pause icon
                 if let Some(ref btn) = play_pause_btn {
                     let icon = if is_paused {
-                        "media-playback-start-symbolic"
+                        "gsubtitler-play-symbolic"
                     } else {
-                        "media-playback-pause-symbolic"
+                        "gsubtitler-pause-symbolic"
                     };
                     btn.set_icon_name(icon);
                 }

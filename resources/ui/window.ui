@@ -33,7 +33,7 @@
             </child>
             <child type="end">
               <object class="GtkMenuButton" id="menu_button">
-                <property name="icon-name">open-menu-symbolic</property>
+                <property name="icon-name">gsubtitler-open-menu-symbolic</property>
                 <property name="tooltip-text">Menu</property>
                 <property name="menu-model">primary_menu</property>
               </object>
@@ -171,7 +171,7 @@
                     </property>
                     <child type="start">
                       <object class="GtkButton" id="toggle_sidebar_button">
-                        <property name="icon-name">panel-left-symbolic</property>
+                        <property name="icon-name">gsubtitler-toggle-sidebar-symbolic</property>
                         <property name="tooltip-text">Toggle Sidebar</property>
                       </object>
                     </child>
@@ -276,7 +276,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >media-skip-backward-symbolic</property>
+                                                                                >gsubtitler-seek-back-5s-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >-5s</property>
@@ -293,7 +293,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >media-seek-backward-symbolic</property>
+                                                                                >gsubtitler-seek-backward-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >-1s</property>
@@ -310,7 +310,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >go-previous-symbolic</property>
+                                                                                >gsubtitler-seek-back-100ms-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >-100ms</property>
@@ -328,7 +328,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >media-playback-start-symbolic</property>
+                                                                                >gsubtitler-play-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >Play/Pause</property>
@@ -346,7 +346,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >go-next-symbolic</property>
+                                                                                >gsubtitler-seek-fwd-100ms-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >+100ms</property>
@@ -363,7 +363,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >media-seek-forward-symbolic</property>
+                                                                                >gsubtitler-seek-forward-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >+1s</property>
@@ -380,7 +380,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >media-skip-forward-symbolic</property>
+                                                                                >gsubtitler-seek-fwd-5s-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >+5s</property>
@@ -407,7 +407,7 @@
                                                                             >
                                         <property
                                                                                     name="icon-name"
-                                                                                >media-view-subtitles-symbolic</property>
+                                                                                >gsubtitler-subtitles-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
                                                                                 >Subtitle track</property>
@@ -614,7 +614,7 @@
                               <object class="GtkImage">
                                 <property
                                                                             name="icon-name"
-                                                                        >media-view-subtitles-symbolic</property>
+                                                                        >gsubtitler-subtitles-symbolic</property>
                                 <property name="pixel-size">48</property>
                                 <style>
                                   <class name="dim-label" />
