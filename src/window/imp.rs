@@ -83,6 +83,7 @@ pub struct GSubtitlerWindow {
     pub apply_sync_btn: RefCell<Option<gtk::Button>>,
     pub sync_count_label: RefCell<Option<gtk::Label>>,
     pub save_subtitle_btn: RefCell<Option<gtk::Button>>,
+    pub subtitle_modified: Cell<bool>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -135,6 +136,7 @@ impl Default for GSubtitlerWindow {
             apply_sync_btn: RefCell::new(None),
             sync_count_label: RefCell::new(None),
             save_subtitle_btn: RefCell::new(None),
+            subtitle_modified: Cell::new(false),
         }
     }
 }

@@ -516,6 +516,12 @@ impl GSubtitlerWindow {
             }
         }
 
+        // Reset modified state — just loaded, nothing changed yet
+        imp.subtitle_modified.set(false);
+        if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+
         // Auto-load matching video (guard against recursion)
         if !imp.auto_loading.get() {
             if let Some(video_path) = Self::find_matching_video(path) {
@@ -663,8 +669,7 @@ impl GSubtitlerWindow {
 
                 // Refresh the row in the list
                 window.refresh_subtitle_row(idx);
-
-                // Update footer count (in case we want to show "modified" later)
+                window.mark_subtitle_modified();
             }
             if let Some(d) = dialog_weak.upgrade() {
                 d.close();
@@ -733,6 +738,8 @@ impl GSubtitlerWindow {
             let count = entries.len();
             label.set_text(&format!("{} subtitle{}", count, if count == 1 { "" } else { "s" }));
         }
+
+        self.mark_subtitle_modified();
     }
 
     fn seek_selected_subtitle_to_video(&self) {
@@ -1005,6 +1012,14 @@ impl GSubtitlerWindow {
         None
     }
 
+    fn mark_subtitle_modified(&self) {
+        let imp = self.imp();
+        imp.subtitle_modified.set(true);
+        if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
+            btn.set_sensitive(true);
+        }
+    }
+
     pub fn toggle_playback(&self) {
         let imp = self.imp();
         if !imp.has_video.get() { return; }
@@ -1144,6 +1159,7 @@ impl GSubtitlerWindow {
         }
 
         self.update_sync_ui();
+        self.mark_subtitle_modified();
 
         self.show_toast(&format!(
             "Sync applied: {} points → {} subtitles",
@@ -1202,6 +1218,11 @@ impl GSubtitlerWindow {
                     "Saved: {} ({}, {}, {})",
                     name, ext, encoding, line_ending
                 ));
+                // Reset modified state
+                imp.subtitle_modified.set(false);
+                if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
+                    btn.set_sensitive(false);
+                }
             }
             Err(e) => {
                 println!("[SAVE] Write FAILED: {}", e);

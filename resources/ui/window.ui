@@ -98,11 +98,13 @@
             <property name="margin-start">12</property>
             <property name="margin-end">12</property>
             <property name="margin-top">6</property>
-            <property name="margin-bottom">6</property>
+            <property name="margin-bottom">8</property>
             <child>
               <object class="GtkButton" id="save_subtitle_btn">
                 <property name="label">Save Subtitle</property>
                 <property name="hexpand">true</property>
+                <property name="height-request">40</property>
+                <property name="sensitive">false</property>
                 <style><class name="suggested-action" /></style>
               </object>
             </child>
@@ -117,7 +119,7 @@
             <property name="margin-start">12</property>
             <property name="margin-end">12</property>
             <property name="margin-top">6</property>
-            <property name="margin-bottom">6</property>
+            <property name="margin-bottom">4</property>
             <style>
               <class name="toolbar" />
             </style>
@@ -444,7 +446,7 @@
                     <property name="halign">center</property>
                     <property name="homogeneous">true</property>
                     <property name="margin-top">8</property>
-                    <property name="margin-bottom">8</property>
+                    <property name="margin-bottom">4</property>
                     <child>
                       <object class="GtkButton" id="remove_all_sync_btn">
                         <property name="label">Clear sync</property>
