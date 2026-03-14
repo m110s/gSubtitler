@@ -332,7 +332,7 @@ impl GSubtitlerWindow {
                 .build();
             let window_weak = self.downgrade();
             let list_box_weak = list_box.downgrade();
-            gesture_double.connect_released(move |gesture, n_press, _, y| {
+            gesture_double.connect_released(move |_gesture, n_press, _, y| {
                 if n_press == 2 {
                     if let Some(window) = window_weak.upgrade() {
                         if let Some(lb) = list_box_weak.upgrade() {

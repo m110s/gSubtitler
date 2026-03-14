@@ -38,7 +38,7 @@ impl Default for AppSettings {
             color_scheme: ColorScheme::Auto,
             video_area_draggable: false,
             stats_font_size: 20,
-            hwdec: "auto-copy".to_string(),
+            hwdec: "auto".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
             sub_font: "Sans".to_string(),

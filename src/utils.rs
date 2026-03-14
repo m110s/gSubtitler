@@ -650,11 +650,6 @@ pub fn parse_srt_time(time_str: &str) -> Option<u64> {
 }
 
 /// Get the base name of a video file (without extension)
-pub fn get_video_base_name(path: &Path) -> Option<String> {
-    path.file_stem()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_string())
-}
 
 /// Check if a file is a subtitle file based on extension
 pub fn is_subtitle_file(path: &Path) -> bool {
