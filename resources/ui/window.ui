@@ -208,6 +208,24 @@
                                                         >Video Stats (Shift+I)</property>
                       </object>
                     </child>
+                    <child type="end">
+                      <object class="GtkImage" id="waveform_done_icon">
+                        <property name="icon-name">emblem-ok-symbolic</property>
+                        <property name="tooltip-text">Waveform ready</property>
+                        <property name="visible">false</property>
+                        <style>
+                          <class name="waveform-done" />
+                        </style>
+                      </object>
+                    </child>
+                    <child type="end">
+                      <object class="GtkSpinner" id="waveform_spinner">
+                        <property name="visible">false</property>
+                        <property
+                                                            name="tooltip-text"
+                                                        >Extracting waveform…</property>
+                      </object>
+                    </child>
                   </object>
                 </child>
 
@@ -274,10 +292,7 @@
                                 <property name="margin-bottom">4</property>
 
                                 <property name="start-widget">
-                                  <object
-                                                                        class="GtkLabel"
-                                                                        id="current_time_label"
-                                                                    >
+                                  <object class="GtkLabel" id="current_time_label">
                                     <property name="label">00:00</property>
                                     <property name="width-chars">8</property>
                                     <property name="xalign">0</property>
@@ -472,7 +487,7 @@
                         <!-- Waveform area -->
                         <child>
                           <object class="GtkFrame" id="waveform_area">
-                            <property name="height-request">160</property>
+                            <property name="height-request">100</property>
                             <property name="hexpand">true</property>
                             <property name="vexpand">false</property>
                             <property name="margin-start">12</property>
@@ -483,12 +498,85 @@
                               <class name="card" />
                             </style>
                             <child>
-                              <object
-                                                                class="GtkDrawingArea"
-                                                                id="waveform_drawing_area"
-                                                            >
+                              <object class="GtkOverlay">
                                 <property name="hexpand">true</property>
                                 <property name="vexpand">true</property>
+                                <!-- Main child: waveform drawing -->
+                                <child>
+                                  <object class="GtkDrawingArea" id="waveform_drawing_area">
+                                    <property name="hexpand">true</property>
+                                    <property name="vexpand">true</property>
+                                  </object>
+                                </child>
+                                <!-- Overlay: zoom controls at bottom corners -->
+                                <child type="overlay">
+                                  <object class="GtkBox">
+                                    <property name="orientation">horizontal</property>
+                                    <property name="halign">fill</property>
+                                    <property name="valign">end</property>
+                                    <property name="hexpand">true</property>
+                                    <property name="margin-start">6</property>
+                                    <property name="margin-end">6</property>
+                                    <property name="margin-bottom">4</property>
+                                    <!-- Left: zoom out -->
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="orientation">horizontal</property>
+                                        <property name="spacing">2</property>
+                                        <child>
+                                          <object class="GtkButton" id="zoom_out_btn">
+                                            <property name="icon-name">zoom-out-symbolic</property>
+                                            <property name="tooltip-text">Zoom out</property>
+                                            <style><class name="flat" /></style>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel" id="zoom_label_left">
+                                            <property name="label">10s</property>
+                                            <property name="valign">center</property>
+                                            <style><class name="caption" /><class name="monospace" /></style>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                    <!-- Spacer -->
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="hexpand">true</property>
+                                      </object>
+                                    </child>
+                                    <!-- Right: zoom in -->
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="orientation">horizontal</property>
+                                        <property name="spacing">2</property>
+                                        <child>
+                                          <object class="GtkLabel" id="zoom_label_right">
+                                            <property name="label">10s</property>
+                                            <property name="valign">center</property>
+                                            <style><class name="caption" /><class name="monospace" /></style>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkButton" id="zoom_in_btn">
+                                            <property name="icon-name">zoom-in-symbolic</property>
+                                            <property name="tooltip-text">Zoom in</property>
+                                            <style><class name="flat" /></style>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <!-- Overlay: waveform loading spinner (centered) -->
+                                <child type="overlay">
+                                  <object class="GtkSpinner" id="waveform_area_spinner">
+                                    <property name="halign">center</property>
+                                    <property name="valign">center</property>
+                                    <property name="visible">false</property>
+                                    <style><class name="waveform-spinner-large" /></style>
+                                  </object>
+                                </child>
                               </object>
                             </child>
                           </object>

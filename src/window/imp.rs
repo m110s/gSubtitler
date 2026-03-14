@@ -104,7 +104,11 @@ pub struct GSubtitlerWindow {
     pub waveform_data: Arc<Mutex<Option<crate::waveform::WaveformData>>>,
     pub waveform_scroll_ms: Rc<Cell<f64>>,
     pub waveform_playhead_ms: Rc<Cell<f64>>,
-    pub waveform_zoom: Rc<Cell<crate::waveform::ZoomLevel>>,
+    pub waveform_zoom_ms: Rc<Cell<f64>>, // visible window in ms (20_000–120_000)
+    pub waveform_loading: Arc<std::sync::atomic::AtomicBool>,
+    pub waveform_spinner: RefCell<Option<gtk::Spinner>>,
+    pub waveform_done_icon: RefCell<Option<gtk::Image>>,
+    pub waveform_area_spinner: RefCell<Option<gtk::Spinner>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -171,7 +175,11 @@ impl Default for GSubtitlerWindow {
             waveform_data: Arc::new(Mutex::new(None)),
             waveform_scroll_ms: Rc::new(Cell::new(0.0)),
             waveform_playhead_ms: Rc::new(Cell::new(0.0)),
-            waveform_zoom: Rc::new(Cell::new(crate::waveform::ZoomLevel::Default)),
+            waveform_zoom_ms: Rc::new(Cell::new(10_000.0)),
+            waveform_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            waveform_spinner: RefCell::new(None),
+            waveform_done_icon: RefCell::new(None),
+            waveform_area_spinner: RefCell::new(None),
         }
     }
 }
@@ -870,6 +878,122 @@ impl ObjectImpl for GSubtitlerWindow {
             });
         }
 
+        // --- Zoom controls ---
+        if let Some(zoom_in) = builder.object::<gtk::Button>("zoom_in_btn") {
+            if let Some(zoom_out) = builder.object::<gtk::Button>("zoom_out_btn") {
+                let lbl_left = builder.object::<gtk::Label>("zoom_label_left");
+                let lbl_right = builder.object::<gtk::Label>("zoom_label_right");
+
+                let update_labels = {
+                    let lbl_left = lbl_left.clone();
+                    let lbl_right = lbl_right.clone();
+                    move |ms: f64| {
+                        let s = format!("{}s", (ms / 1000.0) as u32);
+                        if let Some(ref l) = lbl_left { l.set_label(&s); }
+                        if let Some(ref r) = lbl_right { r.set_label(&s); }
+                    }
+                };
+
+                let zoom_cell_in = Rc::clone(&self.waveform_zoom_ms);
+                let update_in = update_labels.clone();
+                zoom_in.connect_clicked(move |_| {
+                    let new_ms = (zoom_cell_in.get() - 5_000.0).max(5_000.0);
+                    zoom_cell_in.set(new_ms);
+                    update_in(new_ms);
+                });
+
+                let zoom_cell_out = Rc::clone(&self.waveform_zoom_ms);
+                zoom_out.connect_clicked(move |_| {
+                    let new_ms = (zoom_cell_out.get() + 5_000.0).min(120_000.0);
+                    zoom_cell_out.set(new_ms);
+                    update_labels(new_ms);
+                });
+            }
+        }
+
+        // --- Waveform drawing area ---
+        if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
+            let data_arc = self.waveform_data.clone();
+            let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
+            let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
+
+            // Tick callback: fires every frame (~60fps), updates scroll from player position
+            {
+                let player = self.player.clone();
+                let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
+                let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
+                let has_video = self.has_video.clone();
+                da.add_tick_callback(move |da, _clock| {
+                    if has_video.get() {
+                        let pos_ms = player.borrow().get_time_pos() * 1000.0;
+                        let window_ms = zoom_cell.get();
+                        scroll_cell.set(pos_ms - window_ms / 2.0);
+                        da.queue_draw();
+                    }
+                    glib::ControlFlow::Continue
+                });
+            }
+
+            da.set_draw_func(move |_da, cr, width, height| {
+                let guard = data_arc.lock().unwrap();
+                let Some(ref data) = *guard else { return };
+
+                let window_ms = zoom_cell.get();
+                let scroll = scroll_cell.get();
+
+                let start_ms = scroll;
+                let end_ms = scroll + window_ms;
+                let peaks = data.peaks_for_range(start_ms, end_ms, width as usize);
+
+                let mid = height as f64 / 2.0;
+                // Normalize by global max so waveform always fills the height
+                let scale = mid * 0.92 / data.max_peak as f64;
+
+                // Amplitude bars
+                cr.set_source_rgb(0.35, 0.35, 0.45);
+                for (x, (lo, hi)) in peaks.iter().enumerate() {
+                    let y_top = (mid - *hi as f64 * scale).max(0.0);
+                    let y_bot = (mid - *lo as f64 * scale).min(height as f64);
+                    cr.rectangle(x as f64, y_top, 1.0, (y_bot - y_top).max(1.0));
+                }
+                let _ = cr.fill();
+
+                // Playhead — fixed at center, triangle marker + vertical line (orange)
+                {
+                    let x = (width as f64 / 2.0).floor() + 0.5;
+                    let tri_w = 8.0; // half-width of triangle base
+                    let tri_h = 14.0; // height of triangle
+
+                    cr.set_source_rgb(1.0, 0.55, 0.0); // orange
+
+                    // Downward-pointing triangle at top
+                    cr.move_to(x - tri_w, 0.0);
+                    cr.line_to(x + tri_w, 0.0);
+                    cr.line_to(x, tri_h);
+                    cr.close_path();
+                    let _ = cr.fill();
+
+                    // Vertical line from triangle tip to bottom
+                    cr.set_line_width(2.0);
+                    cr.move_to(x, tri_h);
+                    cr.line_to(x, height as f64);
+                    let _ = cr.stroke();
+                }
+            });
+
+            self.waveform_drawing_area.replace(Some(da));
+        }
+
+        if let Some(spinner) = builder.object::<gtk::Spinner>("waveform_spinner") {
+            self.waveform_spinner.replace(Some(spinner));
+        }
+        if let Some(icon) = builder.object::<gtk::Image>("waveform_done_icon") {
+            self.waveform_done_icon.replace(Some(icon));
+        }
+        if let Some(spinner) = builder.object::<gtk::Spinner>("waveform_area_spinner") {
+            self.waveform_area_spinner.replace(Some(spinner));
+        }
+
         // --- 250ms UI update timer (position, time labels, play/pause icon, track list) ---
         {
             let player = self.player.clone();
@@ -881,11 +1005,12 @@ impl ObjectImpl for GSubtitlerWindow {
             let seek_buttons = self.seek_buttons.borrow().clone();
             let controls_enabled = Rc::new(Cell::new(false));
             let window_weak = obj.downgrade();
-            let waveform_da = self.waveform_drawing_area.borrow().clone();
-            let waveform_playhead = Rc::clone(&self.waveform_playhead_ms);
-            let waveform_scroll = Rc::clone(&self.waveform_scroll_ms);
-            let waveform_zoom = Rc::clone(&self.waveform_zoom);
             let waveform_data = self.waveform_data.clone();
+            let waveform_loading = self.waveform_loading.clone();
+            let waveform_spinner = self.waveform_spinner.borrow().clone();
+            let waveform_done_icon = self.waveform_done_icon.borrow().clone();
+            let waveform_area_spinner = self.waveform_area_spinner.borrow().clone();
+            let waveform_indicator_state = Rc::new(Cell::new(0u8)); // 0=idle, 1=loading, 2=done
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
@@ -962,29 +1087,30 @@ impl ObjectImpl for GSubtitlerWindow {
                     btn.set_icon_name(icon);
                 }
 
-                // Update waveform playhead and auto-scroll
-                if let Some(ref da) = waveform_da {
-                    let playhead_ms = current_time * 1000.0;
-                    waveform_playhead.set(playhead_ms);
-
-                    let window_ms = waveform_zoom.get().window_ms();
-                    let scroll = waveform_scroll.get();
-                    // Auto-scroll: re-center when playhead leaves visible window
-                    if playhead_ms < scroll || playhead_ms > scroll + window_ms {
-                        let duration_ms = waveform_data
-                            .lock()
-                            .unwrap()
-                            .as_ref()
-                            .map(|d| d.duration_ms as f64)
-                            .unwrap_or(0.0);
-                        let new_scroll = (playhead_ms - window_ms / 2.0)
-                            .max(0.0)
-                            .min((duration_ms - window_ms).max(0.0));
-                        waveform_scroll.set(new_scroll);
+                // Update waveform spinner/done indicator
+                {
+                    use std::sync::atomic::Ordering;
+                    let loading = waveform_loading.load(Ordering::Relaxed);
+                    let has_data = waveform_data.lock().unwrap().is_some();
+                    let new_state: u8 = if loading { 1 } else if has_data { 2 } else { 0 };
+                    if new_state != waveform_indicator_state.get() {
+                        waveform_indicator_state.set(new_state);
+                        if let Some(ref s) = waveform_spinner {
+                            s.set_spinning(new_state == 1);
+                            s.set_visible(new_state == 1);
+                        }
+                        if let Some(ref icon) = waveform_done_icon {
+                            icon.set_visible(new_state == 2);
+                        }
+                        if let Some(ref s) = waveform_area_spinner {
+                            s.set_spinning(new_state == 1);
+                            s.set_visible(new_state == 1);
+                        }
                     }
-
-                    da.queue_draw();
                 }
+
+                // Update waveform playhead and auto-scroll
+                // Waveform scroll + redraw handled by add_tick_callback at 60fps
 
                 glib::ControlFlow::Continue
             });
@@ -1031,53 +1157,6 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.save_subtitle_btn.replace(Some(btn));
-        }
-
-        // --- Waveform drawing area ---
-        if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
-            let data_arc = self.waveform_data.clone();
-            let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
-            let playhead_cell = Rc::clone(&self.waveform_playhead_ms);
-            let zoom_cell = Rc::clone(&self.waveform_zoom);
-
-            da.set_draw_func(move |_da, cr, width, height| {
-                let guard = data_arc.lock().unwrap();
-                let Some(ref data) = *guard else { return };
-
-                let zoom = zoom_cell.get();
-                let window_ms = zoom.window_ms();
-                let scroll = scroll_cell.get();
-                let playhead = playhead_cell.get();
-
-                let start_ms = scroll;
-                let end_ms = scroll + window_ms;
-                let peaks = data.peaks_for_range(start_ms, end_ms, width as usize);
-
-                let mid = height as f64 / 2.0;
-                let scale = mid * 0.85;
-
-                // Amplitude bars
-                cr.set_source_rgb(0.35, 0.35, 0.45);
-                for (x, (lo, hi)) in peaks.iter().enumerate() {
-                    let y_top = (mid - *hi as f64 * scale).max(0.0);
-                    let y_bot = (mid - *lo as f64 * scale).min(height as f64);
-                    cr.rectangle(x as f64, y_top, 1.0, (y_bot - y_top).max(1.0));
-                }
-                let _ = cr.fill();
-
-                // Playhead (white vertical line)
-                let rel = (playhead - start_ms) / window_ms;
-                let px = rel * width as f64;
-                if px >= 0.0 && px <= width as f64 {
-                    cr.set_source_rgb(1.0, 1.0, 1.0);
-                    cr.set_line_width(1.5);
-                    cr.move_to(px.floor() + 0.5, 0.0);
-                    cr.line_to(px.floor() + 0.5, height as f64);
-                    let _ = cr.stroke();
-                }
-            });
-
-            self.waveform_drawing_area.replace(Some(da));
         }
 
         // Setup actions

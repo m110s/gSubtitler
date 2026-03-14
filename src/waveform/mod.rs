@@ -34,7 +34,7 @@ impl ZoomLevel {
 
 impl Default for ZoomLevel {
     fn default() -> Self {
-        ZoomLevel::Default
+        ZoomLevel::Detail
     }
 }
 
@@ -44,6 +44,8 @@ pub struct WaveformData {
     /// Index i = time range [i*50ms, (i+1)*50ms).
     pub peaks: Vec<(f32, f32)>,
     pub duration_ms: u64,
+    /// Global max absolute amplitude — used to normalize display to full height.
+    pub max_peak: f32,
 }
 
 impl WaveformData {
@@ -144,8 +146,15 @@ pub fn compute_peaks(wav_path: &PathBuf) -> anyhow::Result<WaveformData> {
         ));
     }
 
+    let max_peak = peaks
+        .iter()
+        .map(|(lo, hi)| lo.abs().max(hi.abs()))
+        .fold(0.0f32, f32::max)
+        .max(0.001); // avoid division by zero
+
     Ok(WaveformData {
         peaks,
         duration_ms: if rate > 0 { total * 1000 / rate as u64 } else { 0 },
+        max_peak,
     })
 }

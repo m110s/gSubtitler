@@ -254,23 +254,24 @@ impl GSubtitlerWindow {
     }
 
     fn start_waveform_extraction(&self, video_path: PathBuf) {
+        use std::sync::atomic::Ordering;
         let imp = self.imp();
 
         // Reset old data
         *imp.waveform_data.lock().unwrap() = None;
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
+        imp.waveform_loading.store(true, Ordering::Relaxed);
 
         let data_arc = imp.waveform_data.clone();
+        let loading_flag = imp.waveform_loading.clone();
 
-        // Background thread extracts audio and computes peaks.
-        // The 250ms UI timer will pick up the new data on its next tick
-        // (it calls queue_draw whenever duration > 0).
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<_> {
                 let wav = crate::waveform::extract_audio(&video_path)?;
                 crate::waveform::compute_peaks(&wav)
             })();
+            loading_flag.store(false, Ordering::Relaxed);
             match result {
                 Ok(data) => *data_arc.lock().unwrap() = Some(data),
                 Err(e) => eprintln!("[waveform] Extraction failed: {e}"),
