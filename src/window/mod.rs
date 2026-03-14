@@ -740,7 +740,18 @@ impl GSubtitlerWindow {
         let list_box = imp.subtitle_list_box.borrow();
         if let Some(ref lb) = *list_box {
             if let Some(row) = lb.selected_row() {
-                self.seek_to_subtitle(row.index() as usize);
+                let idx = row.index() as usize;
+                // Clear previous double-clicked row's + button
+                let prev = imp.double_clicked_row.get();
+                imp.double_clicked_row.set(Some(idx));
+                if let Some(old_idx) = prev {
+                    if old_idx != idx {
+                        self.refresh_subtitle_row(old_idx);
+                    }
+                }
+                self.seek_to_subtitle(idx);
+                // Refresh this row to show + button
+                self.refresh_subtitle_row(idx);
             }
         }
     }
