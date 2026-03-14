@@ -42,6 +42,12 @@ impl std::fmt::Debug for MpvWrapper {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct MpvEvents {
+    pub file_loaded: bool,
+    pub eof_reached: bool,
+}
+
 pub struct MpvWrapper {
     mpv_ctx: *mut mpv_handle,
     render_ctx: *mut mpv_render_context,
@@ -320,14 +326,27 @@ impl MpvWrapper {
     }
 
     /// Load a file (Celluloid-style: unpause first, disable END_FILE during load)
+    /// Port of Celluloid's load_file from celluloid-mpv.c
+    /// Unpause before loadfile to prevent VAAPI crash on paused→load transition.
     pub fn load_file(&self, path: &str) -> Result<(), String> {
         unsafe {
             if self.mpv_ctx.is_null() {
                 return Err("MPV not initialized".into());
             }
 
+            // Step 1: Unpause before loading (prevents VAAPI crash with x265)
+            let zero = 0i32;
+            mpv_set_property(
+                self.mpv_ctx,
+                CString::new("pause").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_FLAG,
+                &zero as *const _ as *mut c_void,
+            );
+
+            // Step 2: Disable END_FILE events during load
             mpv_request_event(self.mpv_ctx, mpv_event_id_MPV_EVENT_END_FILE, 0);
 
+            // Step 3: Issue loadfile command
             let cmd = CString::new("loadfile").unwrap();
             let path_c = CString::new(path).unwrap();
             let replace = CString::new("replace").unwrap();
@@ -335,6 +354,7 @@ impl MpvWrapper {
 
             let rc = mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
 
+            // Step 4: Re-enable END_FILE events
             mpv_request_event(self.mpv_ctx, mpv_event_id_MPV_EVENT_END_FILE, 1);
 
             if rc < 0 {
@@ -475,12 +495,12 @@ impl MpvWrapper {
         self.mpv_ctx
     }
 
-    /// Drain all pending MPV events
-    pub fn drain_events(&self) -> bool {
-        let mut eof_reached = false;
+    /// Drain all pending MPV events, returning which notable events occurred.
+    pub fn drain_events(&self) -> MpvEvents {
+        let mut events = MpvEvents::default();
         unsafe {
             if self.mpv_ctx.is_null() {
-                return false;
+                return events;
             }
             loop {
                 let event = mpv_wait_event(self.mpv_ctx, 0.0);
@@ -493,15 +513,18 @@ impl MpvWrapper {
                 if (*event).event_id == mpv_event_id_MPV_EVENT_SHUTDOWN {
                     break;
                 }
+                if (*event).event_id == mpv_event_id_MPV_EVENT_FILE_LOADED {
+                    events.file_loaded = true;
+                }
                 if (*event).event_id == mpv_event_id_MPV_EVENT_END_FILE {
                     let data = (*event).data as *const mpv_event_end_file;
                     if !data.is_null() && (*data).reason == mpv_end_file_reason_MPV_END_FILE_REASON_EOF as i32 {
-                        eof_reached = true;
+                        events.eof_reached = true;
                     }
                 }
             }
         }
-        eof_reached
+        events
     }
 }
 

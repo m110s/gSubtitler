@@ -1,6 +1,6 @@
 // PlayerWrapper - Adapter that wraps MpvWrapper to provide a player API
 // Adapted from mpvg project
-use super::mpv_wrapper::{MpvWrapper, SubtitleTrack};
+use super::mpv_wrapper::{MpvEvents, MpvWrapper, SubtitleTrack};
 use libmpv_sys::*;
 use std::ffi::{CString, c_void};
 use std::ptr;
@@ -251,7 +251,7 @@ impl PlayerWrapper {
         }
     }
 
-    pub fn drain_events(&self) -> bool {
+    pub fn drain_events(&self) -> MpvEvents {
         self.mpv_wrapper.drain_events()
     }
 }

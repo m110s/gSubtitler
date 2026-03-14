@@ -173,6 +173,7 @@ impl GSubtitlerWindow {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         let window_weak = self.downgrade();
+        let pause_countdown = imp.pause_countdown.clone();
 
         glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
             match player.try_borrow_mut() {
@@ -187,6 +188,8 @@ impl GSubtitlerWindow {
                         return;
                     }
                     has_video.set(true);
+                    // Auto-pause after 10 rendered frames (VAAPI decoder warm-up)
+                    pause_countdown.store(10, std::sync::atomic::Ordering::Relaxed);
                     println!("Video loaded: {}", filename);
 
                 }

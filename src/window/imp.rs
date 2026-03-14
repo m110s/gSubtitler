@@ -36,6 +36,7 @@ pub struct GSubtitlerWindow {
     pub gl_area: RefCell<Option<gtk::GLArea>>,
     pub player: Rc<RefCell<PlayerWrapper>>,
     pub has_video: Rc<Cell<bool>>,
+    pub pause_countdown: Arc<std::sync::atomic::AtomicI32>,
     pub auto_loading: Cell<bool>,
 
     // Video status bar
@@ -109,6 +110,7 @@ impl Default for GSubtitlerWindow {
             gl_area: RefCell::new(None),
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
             has_video: Rc::new(Cell::new(false)),
+            pause_countdown: Arc::new(std::sync::atomic::AtomicI32::new(0)),
             auto_loading: Cell::new(false),
             video_status_label: RefCell::new(None),
             video_codec_label: RefCell::new(None),
@@ -711,6 +713,7 @@ impl ObjectImpl for GSubtitlerWindow {
             // --- GLArea render: draw frame ---
             let player_render = self.player.clone();
             let has_video_render = self.has_video.clone();
+            let pause_countdown = self.pause_countdown.clone();
             gl_area.connect_render(move |widget, _context| {
                 let width = widget.width();
                 let height = widget.height();
@@ -736,6 +739,12 @@ impl ObjectImpl for GSubtitlerWindow {
                     Ok(mut p) => {
                         if p.has_render_context() {
                             let _ = p.render_opengl(widget, fb_width, fb_height);
+                        }
+                        // Auto-pause after N rendered frames (VAAPI decoder warm-up)
+                        let prev = pause_countdown.fetch_sub(1, Ordering::Relaxed);
+                        if prev == 1 {
+                            // Countdown just hit 0 — decoder is warm, pause now
+                            let _ = p.pause();
                         }
                     }
                     Err(_) => {}
@@ -795,7 +804,7 @@ impl ObjectImpl for GSubtitlerWindow {
             self.gl_area.replace(Some(gl_area));
         }
 
-        // --- 50ms seek throttle timer ---
+        // --- 50ms seek throttle timer + event pump ---
         {
             let pending_seek = self.pending_seek.clone();
             let player = self.player.clone();
@@ -805,15 +814,17 @@ impl ObjectImpl for GSubtitlerWindow {
                 if !has_video.get() {
                     return glib::ControlFlow::Continue;
                 }
-                if let Some(seek_time) = pending_seek.take() {
-                    if let Ok(mut p) = player.try_borrow_mut() {
-                        p.drain_events();
+
+                if let Ok(mut p) = player.try_borrow_mut() {
+                    p.drain_events();
+
+                    if let Some(seek_time) = pending_seek.take() {
                         let _ = p.seek_absolute(seek_time);
                         p.request_render();
-                    }
-                    if let Some(ref weak) = gl_area_seek {
-                        if let Some(gl) = weak.upgrade() {
-                            gl.queue_render();
+                        if let Some(ref weak) = gl_area_seek {
+                            if let Some(gl) = weak.upgrade() {
+                                gl.queue_render();
+                            }
                         }
                     }
                 }
