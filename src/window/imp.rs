@@ -109,6 +109,10 @@ pub struct GSubtitlerWindow {
     pub waveform_spinner: RefCell<Option<gtk::Spinner>>,
     pub waveform_done_icon: RefCell<Option<gtk::Image>>,
     pub waveform_area_spinner: RefCell<Option<gtk::Spinner>>,
+    pub waveform_subtitles: Rc<RefCell<Vec<(u64, u64)>>>, // (start_ms, end_ms)
+    pub waveform_selected_idx: Rc<Cell<i32>>,             // -1 = none
+    pub waveform_sub_drag_ms: Rc<Cell<f64>>,              // drag offset for selected sub marker
+    pub waveform_drag_start_offset: Rc<Cell<f64>>,        // drag_offset at drag begin
 }
 
 impl Default for GSubtitlerWindow {
@@ -180,6 +184,10 @@ impl Default for GSubtitlerWindow {
             waveform_spinner: RefCell::new(None),
             waveform_done_icon: RefCell::new(None),
             waveform_area_spinner: RefCell::new(None),
+            waveform_subtitles: Rc::new(RefCell::new(Vec::new())),
+            waveform_selected_idx: Rc::new(Cell::new(-1)),
+            waveform_sub_drag_ms: Rc::new(Cell::new(0.0)),
+            waveform_drag_start_offset: Rc::new(Cell::new(0.0)),
         }
     }
 }
@@ -916,6 +924,9 @@ impl ObjectImpl for GSubtitlerWindow {
             let data_arc = self.waveform_data.clone();
             let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
             let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
+            let subs_cell = Rc::clone(&self.waveform_subtitles);
+            let selected_cell = Rc::clone(&self.waveform_selected_idx);
+            let drag_ms_cell = Rc::clone(&self.waveform_sub_drag_ms);
 
             // Tick callback: fires every frame (~60fps), updates scroll from player position
             {
@@ -934,6 +945,65 @@ impl ObjectImpl for GSubtitlerWindow {
                 });
             }
 
+            // Drag gesture to reposition selected subtitle marker
+            {
+                let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
+                let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
+                let subs_cell = Rc::clone(&self.waveform_subtitles);
+                let selected_cell = Rc::clone(&self.waveform_selected_idx);
+                let drag_ms = Rc::clone(&self.waveform_sub_drag_ms);
+                let drag_start = Rc::clone(&self.waveform_drag_start_offset);
+
+                let gesture = gtk::GestureDrag::new();
+                gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+
+                let scroll_c = Rc::clone(&scroll_cell);
+                let zoom_c = Rc::clone(&zoom_cell);
+                let subs_c = Rc::clone(&subs_cell);
+                let selected_c = Rc::clone(&selected_cell);
+                let drag_ms_c = Rc::clone(&drag_ms);
+                let drag_start_c = Rc::clone(&drag_start);
+                gesture.connect_drag_begin(move |gesture, start_x, _start_y| {
+                    let idx = selected_c.get();
+                    if idx < 0 {
+                        gesture.set_state(gtk::EventSequenceState::Denied);
+                        return;
+                    }
+                    let subs = subs_c.borrow();
+                    let Some(&(sub_start, sub_end)) = subs.get(idx as usize) else {
+                        gesture.set_state(gtk::EventSequenceState::Denied);
+                        return;
+                    };
+                    let scroll = scroll_c.get();
+                    let window_ms = zoom_c.get();
+                    let Some(widget) = gesture.widget() else { return; };
+                    let width = widget.width() as f64;
+                    let drag_offset = drag_ms_c.get();
+                    let x0 = ((sub_start as f64 + drag_offset - scroll) / window_ms * width) - 8.0;
+                    let x1 = ((sub_end as f64 + drag_offset - scroll) / window_ms * width) + 8.0;
+                    if start_x < x0 || start_x > x1 {
+                        gesture.set_state(gtk::EventSequenceState::Denied);
+                        return;
+                    }
+                    drag_start_c.set(drag_ms_c.get());
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                });
+
+                let zoom_c2 = Rc::clone(&zoom_cell);
+                let drag_ms_c2 = Rc::clone(&drag_ms);
+                let drag_start_c2 = Rc::clone(&drag_start);
+                gesture.connect_drag_update(move |gesture, dx, _dy| {
+                    let Some(widget) = gesture.widget() else { return; };
+                    let width = widget.width() as f64;
+                    if width <= 0.0 { return; }
+                    let ms_per_px = zoom_c2.get() / width;
+                    let new_offset = drag_start_c2.get() + dx * ms_per_px;
+                    drag_ms_c2.set(new_offset);
+                });
+
+                da.add_controller(gesture);
+            }
+
             da.set_draw_func(move |_da, cr, width, height| {
                 let guard = data_arc.lock().unwrap();
                 let Some(ref data) = *guard else { return };
@@ -946,8 +1016,61 @@ impl ObjectImpl for GSubtitlerWindow {
                 let peaks = data.peaks_for_range(start_ms, end_ms, width as usize);
 
                 let mid = height as f64 / 2.0;
-                // Normalize by global max so waveform always fills the height
                 let scale = mid * 0.92 / data.max_peak as f64;
+                let w = width as f64;
+                let h = height as f64;
+
+                // Subtitle markers (drawn first, behind amplitude)
+                {
+                    let subs = subs_cell.borrow();
+                    let selected = selected_cell.get();
+                    let playhead_ms = scroll + window_ms / 2.0;
+
+                    for (i, &(sub_start, sub_end)) in subs.iter().enumerate() {
+                        let is_selected = selected == i as i32;
+                        let effective_start = if is_selected { sub_start as f64 + drag_ms_cell.get() } else { sub_start as f64 };
+                        let effective_end = if is_selected { sub_end as f64 + drag_ms_cell.get() } else { sub_end as f64 };
+                        let x0 = ((effective_start - scroll) / window_ms * w).max(-1.0);
+                        let x1 = ((effective_end - scroll) / window_ms * w).min(w + 1.0);
+                        if x1 < 0.0 || x0 > w { continue; }
+                        let rect_w = (x1 - x0).max(2.0);
+
+                        let is_active = playhead_ms >= sub_start as f64
+                            && playhead_ms <= sub_end as f64;
+
+                        if is_selected {
+                            // Selected: amber/orange
+                            cr.set_source_rgba(1.0, 0.60, 0.10, 0.45);
+                        } else if is_active {
+                            // Active (playhead inside): bright blue
+                            cr.set_source_rgba(0.35, 0.60, 1.0, 0.45);
+                        } else {
+                            // Regular: dim blue
+                            cr.set_source_rgba(0.35, 0.60, 1.0, 0.18);
+                        }
+                        cr.rectangle(x0, 0.0, rect_w, h);
+                        let _ = cr.fill();
+                    }
+
+                    // Show drag offset label above selected marker
+                    let drag_offset = drag_ms_cell.get();
+                    if drag_offset.abs() > 1.0 {
+                        if let Some(&(sub_start, _)) = subs.get(selected as usize).filter(|_| selected >= 0) {
+                            let marker_x = ((sub_start as f64 + drag_offset - scroll) / window_ms * w)
+                                .clamp(30.0, w - 30.0);
+                            cr.set_source_rgba(1.0, 0.85, 0.4, 0.95);
+                            cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+                            cr.set_font_size(11.0);
+                            let label = if drag_offset >= 0.0 {
+                                format!("+{:.0}ms", drag_offset)
+                            } else {
+                                format!("{:.0}ms", drag_offset)
+                            };
+                            let _ = cr.move_to(marker_x - 20.0, 20.0);
+                            let _ = cr.show_text(&label);
+                        }
+                    }
+                }
 
                 // Amplitude bars
                 cr.set_source_rgb(0.35, 0.35, 0.45);

@@ -4,6 +4,7 @@ use adw::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::utils;
 
@@ -548,11 +549,29 @@ impl GSubtitlerWindow {
             }
             list_box.grab_focus();
 
+            // Track selected subtitle for waveform marker highlighting
+            {
+                let selected_idx = Rc::clone(&imp.waveform_selected_idx);
+                let drag_ms = Rc::clone(&imp.waveform_sub_drag_ms);
+                list_box.connect_row_selected(move |_, row| {
+                    selected_idx.set(row.map(|r| r.index()).unwrap_or(-1));
+                    drag_ms.set(0.0);
+                });
+            }
+
             imp.subtitle_list_box.replace(Some(list_box));
         }
 
         // Store entries for editing
         imp.subtitle_entries.replace(entries.clone());
+
+        // Sync waveform subtitle markers
+        *imp.waveform_subtitles.borrow_mut() = entries
+            .iter()
+            .map(|e| (e.start_ms, e.end_ms))
+            .collect();
+        imp.waveform_selected_idx.set(-1);
+        imp.waveform_sub_drag_ms.set(0.0);
 
         // Clear subtitle header title when subtitle is loaded
         if let Some(ref label) = *imp.subtitle_title_label.borrow() {
@@ -1127,10 +1146,15 @@ impl GSubtitlerWindow {
             }
         };
 
-        // Get current video position
-        let target_ms = match imp.player.try_borrow() {
-            Ok(p) => (p.get_time_pos() * 1000.0) as u64,
-            Err(_) => { self.show_toast("Cannot read video position"); return; }
+        // If user has dragged the subtitle marker on waveform, use that offset as target
+        let drag_offset = imp.waveform_sub_drag_ms.get();
+        let target_ms = if drag_offset.abs() > 1.0 {
+            (original_ms as f64 + drag_offset).max(0.0) as u64
+        } else {
+            match imp.player.try_borrow() {
+                Ok(p) => (p.get_time_pos() * 1000.0) as u64,
+                Err(_) => { self.show_toast("Cannot read video position"); return; }
+            }
         };
 
         // Remove existing sync point for this index if any
@@ -1165,6 +1189,7 @@ impl GSubtitlerWindow {
             .collect();
         imp.sync_points.borrow_mut().clear();
         imp.double_clicked_row.set(None);
+        imp.waveform_sub_drag_ms.set(0.0);
         for idx in indices {
             self.refresh_subtitle_row(idx);
         }
@@ -1207,6 +1232,14 @@ impl GSubtitlerWindow {
             let mut entries = imp.subtitle_entries.borrow_mut();
             utils::apply_piecewise_sync(&mut entries, &points);
         }
+
+        // Update waveform markers to reflect new subtitle positions
+        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
+            .borrow()
+            .iter()
+            .map(|e| (e.start_ms, e.end_ms))
+            .collect();
+        imp.waveform_sub_drag_ms.set(0.0);
 
         // Clear sync points before refreshing rows so indicators are removed
         imp.sync_points.borrow_mut().clear();
