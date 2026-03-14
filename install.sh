@@ -127,7 +127,7 @@ Icon=$APP_ID
 Exec=$INSTALL_DIR/$APP_NAME %U
 Terminal=false
 Categories=AudioVideo;Video;GTK;
-MimeType=application/x-subrip;application/x-ass;application/x-ssa;text/vtt;
+MimeType=application/x-subrip;application/x-ass;application/x-ssa;text/vtt;video/mp4;video/x-matroska;video/x-msvideo;video/quicktime;video/webm;video/mpeg;video/x-flv;
 Keywords=subtitle;editor;srt;sync;video;
 StartupNotify=true
 EOF
