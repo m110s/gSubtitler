@@ -1,6 +1,7 @@
 mod application;
 mod mpv_engine;
 mod preferences;
+mod settings;
 mod utils;
 mod window;
 

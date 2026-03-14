@@ -30,6 +30,7 @@ pub struct GSubtitlerWindow {
 
     // Content header widgets
     pub content_title: RefCell<Option<adw::WindowTitle>>,
+    pub info_button: RefCell<Option<gtk::Button>>,
 
     // Video
     pub gl_area: RefCell<Option<gtk::GLArea>>,
@@ -104,6 +105,7 @@ impl Default for GSubtitlerWindow {
             encoding_combo_row: RefCell::new(None),
             inhibit_encoding_change: Cell::new(false),
             content_title: RefCell::new(None),
+            info_button: RefCell::new(None),
             gl_area: RefCell::new(None),
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
             has_video: Rc::new(Cell::new(false)),
@@ -606,6 +608,16 @@ impl ObjectImpl for GSubtitlerWindow {
             self.toggle_sidebar_button.replace(Some(btn));
         }
 
+        if let Some(btn) = builder.object::<gtk::Button>("info_button") {
+            let player = self.player.clone();
+            btn.connect_clicked(move |_| {
+                if let Ok(p) = player.try_borrow() {
+                    p.toggle_stats();
+                }
+            });
+            self.info_button.replace(Some(btn));
+        }
+
         // --- GLArea (mpv video rendering) ---
 
         if let Some(gl_area) = builder.object::<gtk::GLArea>("gl_area") {
@@ -738,6 +750,47 @@ impl ObjectImpl for GSubtitlerWindow {
             gl_area.connect_resize(move |_, _, _| {
                 gl_area_resize.queue_render();
             });
+
+            // Draggable video area (Celluloid-style)
+            let video_drag = gtk::GestureDrag::new();
+            video_drag.set_button(1);
+            {
+                let obj_weak = obj.downgrade();
+                video_drag.connect_drag_update(move |gesture, offset_x, offset_y| {
+                    if !crate::settings::SETTINGS
+                        .lock()
+                        .map(|s| s.video_area_draggable)
+                        .unwrap_or(false)
+                    {
+                        return;
+                    }
+                    if offset_x * offset_x + offset_y * offset_y > 6.0 * 6.0 {
+                        if let Some((start_x, start_y)) = gesture.start_point() {
+                            if let Some(window) = obj_weak.upgrade() {
+                                if let Some(surface) = window.surface() {
+                                    if let Some(device) = gesture.device() {
+                                        if let Ok(toplevel) =
+                                            surface.downcast::<gtk::gdk::Toplevel>()
+                                        {
+                                            toplevel.begin_move(
+                                                &device,
+                                                1,
+                                                start_x,
+                                                start_y,
+                                                gtk::gdk::CURRENT_TIME,
+                                            );
+                                            gesture.set_state(
+                                                gtk::EventSequenceState::Claimed,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            gl_area.add_controller(video_drag);
 
             self.gl_area.replace(Some(gl_area));
         }

@@ -139,7 +139,7 @@ impl MpvWrapper {
         ptr::null_mut()
     }
 
-    /// Initialize mpv with hardcoded defaults suitable for subtitle editing
+    /// Initialize mpv — reads settings from global SETTINGS for hwdec, video-sync, subtitle options
     pub fn initialize(&mut self) -> Result<(), String> {
         unsafe {
             let c_locale = CString::new("C").unwrap();
@@ -156,16 +156,29 @@ impl MpvWrapper {
                 mpv_set_option_string(self.mpv_ctx, k.as_ptr(), v.as_ptr());
             };
 
+            // Read settings
+            let s = crate::settings::SETTINGS.lock().unwrap().clone();
+
             set_opt("vo", "libmpv");
             set_opt("keep-open", "yes");
             set_opt("pause", "yes");
-            set_opt("hwdec", "auto-copy");
-            set_opt("video-sync", "display-resample");
             set_opt("hr-seek", "yes");
+            set_opt("hwdec", &s.hwdec);
+            set_opt("video-sync", &s.video_sync);
+            set_opt("scale", &s.scale);
+
+            set_opt("script-opts", &format!("stats-font_size={}", s.stats_font_size));
 
             // Don't auto-load subtitles from filesystem — we load them explicitly
             set_opt("sub-auto", "no");
-            set_opt("sub-font-size", "26");
+            set_opt("sub-font", &s.sub_font);
+            set_opt("sub-font-size", &s.sub_font_size.to_string());
+            set_opt("sub-bold", if s.sub_bold { "yes" } else { "no" });
+            set_opt("sub-italic", if s.sub_italic { "yes" } else { "no" });
+            set_opt("sub-border-style", &s.sub_border_style);
+            set_opt("sub-border-size", &s.sub_border_size.to_string());
+            set_opt("sub-shadow-offset", &s.sub_shadow_offset.to_string());
+            set_opt("sub-margin-y", &s.sub_margin_y.to_string());
 
             let rc = mpv_initialize(self.mpv_ctx);
             if rc < 0 {
@@ -174,6 +187,18 @@ impl MpvWrapper {
 
             println!("MPV initialized successfully");
             Ok(())
+        }
+    }
+
+    /// Set an mpv property string at runtime (after initialization)
+    pub fn set_property_string(&self, key: &str, value: &str) {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return;
+            }
+            let k = CString::new(key).unwrap();
+            let v = CString::new(value).unwrap();
+            mpv_set_property_string(self.mpv_ctx, k.as_ptr(), v.as_ptr());
         }
     }
 

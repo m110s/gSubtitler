@@ -4,7 +4,6 @@ use glib::subclass::prelude::{ObjectImpl, ObjectSubclass};
 use gtk::subclass::prelude::{ApplicationImpl, GtkApplicationImpl};
 use std::cell::RefCell;
 
-use crate::preferences::GSubtitlerPreferences;
 use crate::window::GSubtitlerWindow;
 
 mod imp {
@@ -55,6 +54,9 @@ mod imp {
 
             // Load CSS
             self.obj().load_css();
+
+            // Apply saved color scheme
+            crate::settings::SETTINGS.lock().unwrap().apply_color_scheme();
         }
     }
 
@@ -122,8 +124,8 @@ impl GSubtitlerApplication {
 
     fn show_preferences(&self) {
         if let Some(ref window) = *self.imp().window.borrow() {
-            let preferences = GSubtitlerPreferences::new(window);
-            preferences.present();
+            let player = window.imp().player.clone();
+            crate::preferences::show_preferences(window, player);
         }
     }
 

@@ -1,0 +1,98 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum ColorScheme {
+    Light,
+    #[default]
+    Auto,
+    Dark,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSettings {
+    // General
+    pub color_scheme: ColorScheme,
+    pub video_area_draggable: bool,
+    pub stats_font_size: u32,
+
+    // Video
+    pub hwdec: String,
+    pub video_sync: String,
+    pub scale: String,
+
+    // Subtitle rendering (via mpv)
+    pub sub_font: String,
+    pub sub_font_size: u32,
+    pub sub_bold: bool,
+    pub sub_italic: bool,
+    pub sub_border_style: String,
+    pub sub_border_size: f64,
+    pub sub_shadow_offset: f64,
+    pub sub_margin_y: u32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            color_scheme: ColorScheme::Auto,
+            video_area_draggable: false,
+            stats_font_size: 20,
+            hwdec: "auto-copy".to_string(),
+            video_sync: "display-resample".to_string(),
+            scale: "lanczos".to_string(),
+            sub_font: "Sans".to_string(),
+            sub_font_size: 26,
+            sub_bold: false,
+            sub_italic: false,
+            sub_border_style: "outline-and-shadow".to_string(),
+            sub_border_size: 1.5,
+            sub_shadow_offset: 0.0,
+            sub_margin_y: 10,
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn config_path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("gsubtitler")
+            .join("settings.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        if path.exists() {
+            if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Ok(settings) = serde_json::from_str::<Self>(&content) {
+                    return settings;
+                }
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save(&self) {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(&path, json);
+        }
+    }
+
+    pub fn apply_color_scheme(&self) {
+        let style_manager = adw::StyleManager::default();
+        match self.color_scheme {
+            ColorScheme::Light => style_manager.set_color_scheme(adw::ColorScheme::ForceLight),
+            ColorScheme::Auto => style_manager.set_color_scheme(adw::ColorScheme::Default),
+            ColorScheme::Dark => style_manager.set_color_scheme(adw::ColorScheme::ForceDark),
+        }
+    }
+}
+
+/// Global settings instance — loaded once at startup, updated on each pref change.
+pub static SETTINGS: once_cell::sync::Lazy<std::sync::Mutex<AppSettings>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(AppSettings::load()));

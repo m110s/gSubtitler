@@ -1,210 +1,556 @@
 use adw::prelude::*;
-use adw::subclass::prelude::*;
-use glib::subclass::prelude::{ObjectImpl, ObjectSubclass};
-use gtk::subclass::prelude::{WidgetImpl, WindowImpl};
-mod imp {
-    use super::*;
+use std::rc::Rc;
+use std::cell::RefCell;
 
-    #[derive(Debug, Default)]
-    pub struct GSubtitlerPreferences {}
+use crate::mpv_engine::player_wrapper::PlayerWrapper;
+use crate::settings::{AppSettings, ColorScheme, SETTINGS};
 
-    #[glib::object_subclass]
-    impl ObjectSubclass for GSubtitlerPreferences {
-        const NAME: &'static str = "GSubtitlerPreferences";
-        type Type = super::GSubtitlerPreferences;
-        type ParentType = adw::PreferencesWindow;
+/// Build and present the preferences dialog.
+/// `player` is used to apply settings to a running mpv instance immediately.
+pub fn show_preferences(
+    parent: &impl IsA<gtk::Widget>,
+    player: Rc<RefCell<PlayerWrapper>>,
+) {
+    let dialog = adw::PreferencesDialog::new();
+    dialog.set_title("Preferences");
+    dialog.set_search_enabled(true);
+
+    let settings = SETTINGS.lock().unwrap().clone();
+
+    dialog.add(&build_general_page(&settings));
+    dialog.add(&build_video_page(&settings, player.clone()));
+    dialog.add(&build_subtitle_page(&settings, player.clone()));
+
+    dialog.present(Some(parent));
+}
+
+// ─── General ────────────────────────────────────────────────────────────────
+
+fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder()
+        .name("general")
+        .title("General")
+        .icon_name("applications-system-symbolic")
+        .build();
+
+    // ── Appearance ──────────────────────────────────────────────────────────
+    let appearance_group = adw::PreferencesGroup::builder()
+        .title("Appearance")
+        .description("Customize the look and feel")
+        .build();
+
+    // Theme toggle buttons (Light / Auto / Dark) — Flacsmith-style
+    let light_btn = gtk::ToggleButton::with_label("Light");
+    let auto_btn = gtk::ToggleButton::with_label("Auto");
+    let dark_btn = gtk::ToggleButton::with_label("Dark");
+
+    light_btn.add_css_class("flat");
+    auto_btn.add_css_class("flat");
+    dark_btn.add_css_class("flat");
+    light_btn.set_hexpand(true);
+    auto_btn.set_hexpand(true);
+    dark_btn.set_hexpand(true);
+    auto_btn.set_group(Some(&light_btn));
+    dark_btn.set_group(Some(&light_btn));
+
+    match settings.color_scheme {
+        ColorScheme::Light => light_btn.set_active(true),
+        ColorScheme::Auto => auto_btn.set_active(true),
+        ColorScheme::Dark => dark_btn.set_active(true),
     }
 
-    impl ObjectImpl for GSubtitlerPreferences {
-        fn constructed(&self) {
-            self.parent_constructed();
-            self.setup_ui();
+    let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    btn_box.set_halign(gtk::Align::Fill);
+    btn_box.set_homogeneous(true);
+    btn_box.set_margin_top(8);
+    btn_box.set_margin_bottom(8);
+    btn_box.set_margin_start(8);
+    btn_box.set_margin_end(8);
+    btn_box.append(&light_btn);
+    btn_box.append(&auto_btn);
+    btn_box.append(&dark_btn);
+
+    let theme_row = adw::ActionRow::new();
+    theme_row.set_child(Some(&btn_box));
+
+    let connect_theme = |btn: &gtk::ToggleButton, scheme: ColorScheme| {
+        btn.connect_toggled(move |btn| {
+            if !btn.is_active() {
+                return;
+            }
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.color_scheme = scheme;
+                s.apply_color_scheme();
+                s.save();
+            }
+        });
+    };
+    connect_theme(&light_btn, ColorScheme::Light);
+    connect_theme(&auto_btn, ColorScheme::Auto);
+    connect_theme(&dark_btn, ColorScheme::Dark);
+
+    appearance_group.add(&theme_row);
+    page.add(&appearance_group);
+
+    // ── Interface ───────────────────────────────────────────────────────────
+    let interface_group = adw::PreferencesGroup::builder()
+        .title("Interface")
+        .description("Application interface behavior")
+        .build();
+
+    let draggable_row = adw::SwitchRow::builder()
+        .title("Make video area draggable")
+        .subtitle("Left-click and drag video to move window (requires restart)")
+        .active(settings.video_area_draggable)
+        .build();
+
+    draggable_row.connect_active_notify(|row| {
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.video_area_draggable = row.is_active();
+            s.save();
         }
+    });
+
+    interface_group.add(&draggable_row);
+
+    let stats_adj = gtk::Adjustment::new(settings.stats_font_size as f64, 14.0, 26.0, 1.0, 2.0, 0.0);
+    let stats_font_row = adw::SpinRow::builder()
+        .title("Stats Font Size")
+        .subtitle("Font size of the video stats overlay (requires restart)")
+        .adjustment(&stats_adj)
+        .digits(0)
+        .build();
+
+    stats_font_row.connect_value_notify(|row| {
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.stats_font_size = row.value() as u32;
+            s.save();
+        }
+    });
+
+    interface_group.add(&stats_font_row);
+    page.add(&interface_group);
+
+    page
+}
+
+// ─── Video ──────────────────────────────────────────────────────────────────
+
+fn build_video_page(
+    settings: &AppSettings,
+    player: Rc<RefCell<PlayerWrapper>>,
+) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder()
+        .name("video")
+        .title("Video")
+        .icon_name("video-display-symbolic")
+        .build();
+
+    // ── Decoding ────────────────────────────────────────────────────────────
+    let decoding_group = adw::PreferencesGroup::builder()
+        .title("Decoding")
+        .description("Video decoding and GPU acceleration")
+        .build();
+
+    let hwdec_values = ["auto-copy", "vaapi", "vaapi-copy", "nvdec", "nvdec-copy", "no"];
+    let hwdec_labels = [
+        "Auto (copy)",
+        "VAAPI — AMD/Intel",
+        "VAAPI (copy)",
+        "NVDEC — NVIDIA",
+        "NVDEC (copy)",
+        "Off",
+    ];
+    let hwdec_selected = hwdec_values
+        .iter()
+        .position(|&v| v == settings.hwdec)
+        .unwrap_or(0) as u32;
+
+    let hwdec_row = build_combo_row(
+        "Hardware Decoding",
+        "GPU-accelerated video decoding (hwdec)",
+        &hwdec_labels,
+        hwdec_selected,
+    );
+
+    {
+        let player = player.clone();
+        hwdec_row.connect_selected_notify(move |row| {
+            let value = hwdec_values[row.selected() as usize];
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.hwdec = value.to_string();
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("hwdec", value);
+            }
+        });
     }
 
-    impl WidgetImpl for GSubtitlerPreferences {}
-    impl WindowImpl for GSubtitlerPreferences {}
-    impl AdwWindowImpl for GSubtitlerPreferences {}
-    impl PreferencesWindowImpl for GSubtitlerPreferences {}
+    decoding_group.add(&hwdec_row);
+    page.add(&decoding_group);
 
-    impl GSubtitlerPreferences {
-        fn setup_ui(&self) {
-            let obj = self.obj();
+    // ── Playback ────────────────────────────────────────────────────────────
+    let playback_group = adw::PreferencesGroup::builder()
+        .title("Playback")
+        .description("Video playback and rendering quality")
+        .build();
 
-            // General Page
-            let general_page = adw::PreferencesPage::builder()
-                .name("general")
-                .title("General")
-                .icon_name("applications-system-symbolic")
-                .build();
+    let vsync_values = ["display-resample", "audio", "display-vdrop"];
+    let vsync_labels = ["Display Resample", "Audio", "Display VDrop"];
+    let vsync_selected = vsync_values
+        .iter()
+        .position(|&v| v == settings.video_sync)
+        .unwrap_or(0) as u32;
 
-            // Appearance Group
-            let appearance_group = adw::PreferencesGroup::builder().title("Appearance").build();
+    let vsync_row = build_combo_row(
+        "Video Sync",
+        "Method for synchronizing video to display (video-sync)",
+        &vsync_labels,
+        vsync_selected,
+    );
 
-            let theme_model = gtk::StringList::new(&["System", "Light", "Dark"]);
-            let theme_row = adw::ComboRow::builder()
-                .title("Theme")
-                .subtitle("Select the application theme")
-                .model(&theme_model)
-                .build();
+    {
+        let player = player.clone();
+        vsync_row.connect_selected_notify(move |row| {
+            let value = vsync_values[row.selected() as usize];
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.video_sync = value.to_string();
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("video-sync", value);
+            }
+        });
+    }
 
-            theme_row.connect_selected_notify(|row| {
-                let style_manager = adw::StyleManager::default();
-                match row.selected() {
-                    0 => style_manager.set_color_scheme(adw::ColorScheme::Default),
-                    1 => style_manager.set_color_scheme(adw::ColorScheme::ForceLight),
-                    2 => style_manager.set_color_scheme(adw::ColorScheme::ForceDark),
-                    _ => {}
+    playback_group.add(&vsync_row);
+
+    let scale_values = [
+        "lanczos",
+        "bilinear",
+        "bicubic_fast",
+        "spline16",
+        "spline36",
+        "spline64",
+        "mitchell",
+        "ewa_lanczos",
+        "ewa_lanczossharp",
+    ];
+    let scale_labels = [
+        "Lanczos (default, sharp)",
+        "Bilinear (fast, soft)",
+        "Bicubic Fast (fast, balanced)",
+        "Spline16",
+        "Spline36 (higher quality)",
+        "Spline64 (highest spline)",
+        "Mitchell (balanced)",
+        "EWA Lanczos (high quality, slow)",
+        "EWA Lanczos Sharp (sharpest, slow)",
+    ];
+    let scale_selected = scale_values
+        .iter()
+        .position(|&v| v == settings.scale)
+        .unwrap_or(0) as u32;
+
+    let scale_row = build_combo_row(
+        "Upscale Algorithm",
+        "Filter used when video is upscaled to display resolution (scale)",
+        &scale_labels,
+        scale_selected,
+    );
+
+    {
+        let player = player.clone();
+        scale_row.connect_selected_notify(move |row| {
+            let value = scale_values[row.selected() as usize];
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.scale = value.to_string();
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("scale", value);
+            }
+        });
+    }
+
+    playback_group.add(&scale_row);
+    page.add(&playback_group);
+
+    page
+}
+
+// ─── Subtitle ───────────────────────────────────────────────────────────────
+
+fn build_subtitle_page(
+    settings: &AppSettings,
+    player: Rc<RefCell<PlayerWrapper>>,
+) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder()
+        .name("subtitle")
+        .title("Subtitle")
+        .icon_name("text-x-generic-symbolic")
+        .build();
+
+    // ── Font ────────────────────────────────────────────────────────────────
+    let font_group = adw::PreferencesGroup::builder()
+        .title("Font")
+        .description("Subtitle font family and text style")
+        .build();
+
+    let font_families: Vec<String> = {
+        let output = std::process::Command::new("fc-list")
+            .args(["-f", "%{family[0]}\n"])
+            .output();
+        match output {
+            Ok(out) => {
+                let mut fonts: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| l.to_string())
+                    .collect();
+                fonts.sort_unstable();
+                fonts.dedup();
+                fonts
+            }
+            Err(_) => vec!["Roboto".into(), "Sans".into(), "Serif".into(), "Monospace".into()],
+        }
+    };
+    let font_labels: Vec<&str> = font_families.iter().map(|s| s.as_str()).collect();
+    let font_model = gtk::StringList::new(&font_labels);
+    let font_row = adw::ComboRow::builder()
+        .title("Font")
+        .subtitle("Font family for subtitle rendering (sub-font)")
+        .model(&font_model)
+        .build();
+    let current_font = settings.sub_font.clone();
+    font_row.set_selected(
+        font_families.iter().position(|f| f == &current_font).unwrap_or(0) as u32,
+    );
+
+    {
+        let player = player.clone();
+        let font_families = font_families.clone();
+        font_row.connect_selected_notify(move |row| {
+            let idx = row.selected() as usize;
+            if idx < font_families.len() {
+                let value = font_families[idx].clone();
+                if let Ok(mut s) = SETTINGS.lock() {
+                    s.sub_font = value.clone();
+                    s.save();
                 }
-            });
-
-            appearance_group.add(&theme_row);
-            general_page.add(&appearance_group);
-
-            // Default Directories Group
-            let dirs_group = adw::PreferencesGroup::builder()
-                .title("Default Directories")
-                .build();
-
-            let folder_row = adw::ActionRow::builder()
-                .title("Default Folder")
-                .subtitle("Folder to open by default")
-                .activatable(true)
-                .build();
-
-            let folder_icon = gtk::Image::from_icon_name("folder-open-symbolic");
-            folder_row.add_suffix(&folder_icon);
-
-            folder_row.connect_activated(|_row| {
-                println!("Default folder clicked");
-            });
-
-            dirs_group.add(&folder_row);
-            general_page.add(&dirs_group);
-
-            obj.add(&general_page);
-
-            // Video Page
-            let video_page = adw::PreferencesPage::builder()
-                .name("video")
-                .title("Video")
-                .icon_name("video-display-symbolic")
-                .build();
-
-            let playback_group = adw::PreferencesGroup::builder().title("Playback").build();
-
-            let hw_row = adw::SwitchRow::builder()
-                .title("Hardware Acceleration")
-                .subtitle("Use GPU for video decoding (requires restart)")
-                .active(true)
-                .build();
-
-            playback_group.add(&hw_row);
-
-            let volume_adj = gtk::Adjustment::new(100.0, 0.0, 100.0, 5.0, 10.0, 0.0);
-            let volume_row = adw::SpinRow::builder()
-                .title("Default Volume")
-                .subtitle("Volume level when opening videos")
-                .adjustment(&volume_adj)
-                .digits(0)
-                .build();
-
-            playback_group.add(&volume_row);
-            video_page.add(&playback_group);
-            obj.add(&video_page);
-
-            // Subtitle Page
-            let subtitle_page = adw::PreferencesPage::builder()
-                .name("subtitle")
-                .title("Subtitle")
-                .icon_name("text-x-generic-symbolic")
-                .build();
-
-            let display_group = adw::PreferencesGroup::builder().title("Display").build();
-
-            let font_row = adw::EntryRow::builder()
-                .title("Default Font")
-                .text("Sans")
-                .build();
-
-            display_group.add(&font_row);
-
-            let size_adj = gtk::Adjustment::new(16.0, 8.0, 72.0, 1.0, 4.0, 0.0);
-            let size_row = adw::SpinRow::builder()
-                .title("Font Size")
-                .adjustment(&size_adj)
-                .digits(0)
-                .build();
-
-            display_group.add(&size_row);
-            subtitle_page.add(&display_group);
-
-            let encoding_group = adw::PreferencesGroup::builder().title("Encoding").build();
-
-            let encoding_model = gtk::StringList::new(&[
-                "UTF-8",
-                "Windows-1250 (Central European)",
-                "Windows-1251 (Cyrillic)",
-                "ISO-8859-1",
-                "ISO-8859-2",
-            ]);
-            let encoding_row = adw::ComboRow::builder()
-                .title("Default Encoding")
-                .subtitle("Character encoding for subtitle files")
-                .model(&encoding_model)
-                .build();
-
-            encoding_group.add(&encoding_row);
-
-            let auto_detect_row = adw::SwitchRow::builder()
-                .title("Auto-detect Encoding")
-                .subtitle("Try to detect encoding automatically")
-                .active(true)
-                .build();
-
-            encoding_group.add(&auto_detect_row);
-            subtitle_page.add(&encoding_group);
-
-            let download_group = adw::PreferencesGroup::builder().title("Download").build();
-
-            let auto_load_row = adw::SwitchRow::builder()
-                .title("Auto-load Subtitles")
-                .subtitle("Automatically search and load subtitles when opening video")
-                .active(false)
-                .build();
-
-            download_group.add(&auto_load_row);
-
-            let lang_model = gtk::StringList::new(&["Serbian", "English", "Croatian", "Bosnian"]);
-            let lang_row = adw::ComboRow::builder()
-                .title("Preferred Language")
-                .subtitle("Preferred language for downloaded subtitles")
-                .model(&lang_model)
-                .build();
-
-            download_group.add(&lang_row);
-            subtitle_page.add(&download_group);
-            obj.add(&subtitle_page);
-        }
+                if let Ok(p) = player.try_borrow() {
+                    p.set_property_string("sub-font", &value);
+                }
+            }
+        });
     }
+
+    font_group.add(&font_row);
+
+    let size_adj = gtk::Adjustment::new(
+        settings.sub_font_size as f64,
+        8.0,
+        100.0,
+        1.0,
+        5.0,
+        0.0,
+    );
+    let size_row = adw::SpinRow::builder()
+        .title("Font Size")
+        .subtitle("Subtitle text size in pixels (sub-font-size)")
+        .adjustment(&size_adj)
+        .digits(0)
+        .build();
+
+    {
+        let player = player.clone();
+        size_row.connect_value_notify(move |row| {
+            let value = row.value() as u32;
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_font_size = value;
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-font-size", &value.to_string());
+            }
+        });
+    }
+
+    font_group.add(&size_row);
+
+    let bold_row = adw::SwitchRow::builder()
+        .title("Bold")
+        .subtitle("Force bold style on all subtitles (sub-bold)")
+        .active(settings.sub_bold)
+        .build();
+
+    {
+        let player = player.clone();
+        bold_row.connect_active_notify(move |row| {
+            let value = row.is_active();
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_bold = value;
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-bold", if value { "yes" } else { "no" });
+            }
+        });
+    }
+
+    font_group.add(&bold_row);
+
+    let italic_row = adw::SwitchRow::builder()
+        .title("Italic")
+        .subtitle("Force italic style on all subtitles (sub-italic)")
+        .active(settings.sub_italic)
+        .build();
+
+    {
+        let player = player.clone();
+        italic_row.connect_active_notify(move |row| {
+            let value = row.is_active();
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_italic = value;
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-italic", if value { "yes" } else { "no" });
+            }
+        });
+    }
+
+    font_group.add(&italic_row);
+    page.add(&font_group);
+
+    // ── Style ────────────────────────────────────────────────────────────────
+    let style_group = adw::PreferencesGroup::builder()
+        .title("Style")
+        .description("Subtitle border, shadow and position")
+        .build();
+
+    let border_style_values = ["outline-and-shadow", "opaque-box", "background-box"];
+    let border_style_labels = ["Outline & Shadow", "Opaque Box", "Background Box"];
+    let border_style_selected = border_style_values
+        .iter()
+        .position(|&v| v == settings.sub_border_style)
+        .unwrap_or(0) as u32;
+
+    let border_style_row = build_combo_row(
+        "Border Style",
+        "How subtitle borders are rendered (sub-border-style)",
+        &border_style_labels,
+        border_style_selected,
+    );
+
+    {
+        let player = player.clone();
+        border_style_row.connect_selected_notify(move |row| {
+            let value = border_style_values[row.selected() as usize];
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_border_style = value.to_string();
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-border-style", value);
+            }
+        });
+    }
+
+    style_group.add(&border_style_row);
+
+    let border_adj = gtk::Adjustment::new(settings.sub_border_size, 0.0, 10.0, 0.5, 1.0, 0.0);
+    let border_row = adw::SpinRow::builder()
+        .title("Border Size")
+        .subtitle("Outline thickness around subtitle text (sub-border-size)")
+        .adjustment(&border_adj)
+        .digits(1)
+        .build();
+
+    {
+        let player = player.clone();
+        border_row.connect_value_notify(move |row| {
+            let value = row.value();
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_border_size = value;
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-border-size", &value.to_string());
+            }
+        });
+    }
+
+    style_group.add(&border_row);
+
+    let shadow_adj =
+        gtk::Adjustment::new(settings.sub_shadow_offset, 0.0, 5.0, 0.1, 0.5, 0.0);
+    let shadow_row = adw::SpinRow::builder()
+        .title("Shadow Offset")
+        .subtitle("Shadow distance for readability (sub-shadow-offset)")
+        .adjustment(&shadow_adj)
+        .digits(1)
+        .build();
+
+    {
+        let player = player.clone();
+        shadow_row.connect_value_notify(move |row| {
+            let value = row.value();
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_shadow_offset = value;
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-shadow-offset", &value.to_string());
+            }
+        });
+    }
+
+    style_group.add(&shadow_row);
+
+    let margin_adj =
+        gtk::Adjustment::new(settings.sub_margin_y as f64, 0.0, 100.0, 1.0, 5.0, 0.0);
+    let margin_row = adw::SpinRow::builder()
+        .title("Bottom Margin")
+        .subtitle("Distance from bottom edge in pixels (sub-margin-y)")
+        .adjustment(&margin_adj)
+        .digits(0)
+        .build();
+
+    {
+        let player = player.clone();
+        margin_row.connect_value_notify(move |row| {
+            let value = row.value() as u32;
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_margin_y = value;
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-margin-y", &value.to_string());
+            }
+        });
+    }
+
+    style_group.add(&margin_row);
+    page.add(&style_group);
+
+    page
 }
 
-glib::wrapper! {
-    pub struct GSubtitlerPreferences(ObjectSubclass<imp::GSubtitlerPreferences>)
-        @extends adw::PreferencesWindow, adw::Window, gtk::Window, gtk::Widget,
-        @implements gio::ActionGroup, gio::ActionMap, gtk::Accessible, gtk::Buildable,
-                    gtk::ConstraintTarget, gtk::Native, gtk::Root, gtk::ShortcutManager;
-}
+// ─── Helper ──────────────────────────────────────────────────────────────────
 
-impl GSubtitlerPreferences {
-    pub fn new(parent: &impl IsA<gtk::Window>) -> Self {
-        glib::Object::builder()
-            .property("transient-for", parent)
-            .property("default-width", 600)
-            .property("default-height", 500)
-            .property("modal", true)
-            .property("destroy-with-parent", true)
-            .property("search-enabled", true)
-            .build()
-    }
+fn build_combo_row(
+    title: &str,
+    subtitle: &str,
+    labels: &[&str],
+    selected: u32,
+) -> adw::ComboRow {
+    let model = gtk::StringList::new(labels);
+    adw::ComboRow::builder()
+        .title(title)
+        .subtitle(subtitle)
+        .model(&model)
+        .selected(selected)
+        .build()
 }

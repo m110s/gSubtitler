@@ -234,6 +234,23 @@ impl PlayerWrapper {
         self.mpv_wrapper.set_subtitle_track(id);
     }
 
+    pub fn set_property_string(&self, key: &str, value: &str) {
+        self.mpv_wrapper.set_property_string(key, value);
+    }
+
+    pub fn toggle_stats(&self) {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return;
+            }
+            let cmd = CString::new("script-binding").unwrap();
+            let arg = CString::new("stats/display-stats-toggle").unwrap();
+            let args = [cmd.as_ptr(), arg.as_ptr(), ptr::null()];
+            mpv_command_async(handle, 0, args.as_ptr() as *mut _);
+        }
+    }
+
     pub fn drain_events(&self) -> bool {
         self.mpv_wrapper.drain_events()
     }

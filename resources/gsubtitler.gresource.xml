@@ -4,5 +4,6 @@
     <file>ui/window.ui</file>
     <file>ui/preferences.ui</file>
     <file>style.css</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-stats-symbolic.svg">icons/scalable/actions/gsubtitler-stats-symbolic.svg</file>
   </gresource>
 </gresources>
