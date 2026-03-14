@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-const MAX_RECENT: usize = 10;
+fn max_recent() -> usize {
+    crate::settings::SETTINGS.lock().map(|s| s.max_recent_files as usize).unwrap_or(10)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecentFile {
@@ -56,7 +58,7 @@ pub fn add(file_path: &str) {
     let mut files = load();
     files.retain(|f| f.path != file_path);
     files.insert(0, RecentFile::new(file_path));
-    files.truncate(MAX_RECENT);
+    files.truncate(max_recent());
     save(&files);
 }
 

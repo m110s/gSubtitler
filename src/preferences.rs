@@ -129,6 +129,23 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
     });
 
     interface_group.add(&stats_font_row);
+
+    let recent_adj = gtk::Adjustment::new(settings.max_recent_files as f64, 5.0, 20.0, 1.0, 5.0, 0.0);
+    let recent_row = adw::SpinRow::builder()
+        .title("Max Recent Files")
+        .subtitle("Maximum number of entries kept in the recent files list")
+        .adjustment(&recent_adj)
+        .digits(0)
+        .build();
+
+    recent_row.connect_value_notify(|row| {
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.max_recent_files = row.value() as u32;
+            s.save();
+        }
+    });
+
+    interface_group.add(&recent_row);
     page.add(&interface_group);
 
     page

@@ -14,6 +14,20 @@ mod imp {
         pub window: RefCell<Option<GSubtitlerWindow>>,
     }
 
+    impl GSubtitlerApplication {
+        fn ensure_window(&self) {
+            if self.window.borrow().is_some() {
+                self.window.borrow().as_ref().unwrap().present();
+                return;
+            }
+            let app = self.obj();
+            let app_ref = app.upcast_ref::<adw::Application>();
+            let window = GSubtitlerWindow::new(app_ref);
+            window.present();
+            *self.window.borrow_mut() = Some(window);
+        }
+    }
+
     #[glib::object_subclass]
     impl ObjectSubclass for GSubtitlerApplication {
         const NAME: &'static str = "GSubtitlerApplication";
@@ -33,20 +47,27 @@ mod imp {
 
     impl ApplicationImpl for GSubtitlerApplication {
         fn activate(&self) {
-            let application = self.obj();
+            self.ensure_window();
+        }
 
-            // Try to get existing window first
+        fn open(&self, files: &[gio::File], _hint: &str) {
+            self.ensure_window();
             if let Some(window) = self.window.borrow().as_ref() {
-                let window = window.clone();
-                window.present();
-                return;
+                for file in files {
+                    if let Some(path) = file.path() {
+                        let ext = path.extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        if ["srt", "sub", "ass", "ssa", "vtt"].contains(&ext.as_str()) {
+                            window.load_subtitle_file(path);
+                        } else {
+                            window.load_video(&path);
+                        }
+                        break; // open first file only
+                    }
+                }
             }
-
-            // Create new window
-            let app = application.upcast_ref::<adw::Application>();
-            let window = GSubtitlerWindow::new(app);
-            window.present();
-            *self.window.borrow_mut() = Some(window);
         }
 
         fn startup(&self) {
@@ -75,25 +96,23 @@ impl GSubtitlerApplication {
         glib::Object::builder()
             .property("application-id", "com.gsubtitler.GSubtitler")
             .property("resource-base-path", "/com/gsubtitler/GSubtitler")
+            .property("flags", gio::ApplicationFlags::HANDLES_OPEN)
             .build()
     }
 
     fn setup_gactions(&self) {
-        // Preferences action
         let preferences_action = gio::ActionEntry::builder("preferences")
             .activate(move |app: &Self, _, _| {
                 app.show_preferences();
             })
             .build();
 
-        // About action
         let about_action = gio::ActionEntry::builder("about")
             .activate(move |app: &Self, _, _| {
                 app.show_about();
             })
             .build();
 
-        // Quit action
         let quit_action = gio::ActionEntry::builder("quit")
             .activate(move |app: &Self, _, _| {
                 app.quit();
