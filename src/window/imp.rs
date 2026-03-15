@@ -113,6 +113,7 @@ pub struct GSubtitlerWindow {
     pub waveform_selected_idx: Rc<Cell<i32>>,             // -1 = none
     pub waveform_sub_drag_ms: Rc<Cell<f64>>,              // drag offset for selected sub marker
     pub waveform_drag_start_offset: Rc<Cell<f64>>,        // drag_offset at drag begin
+    pub waveform_dragging: Rc<Cell<bool>>,                // true while DnD gesture is active
 }
 
 impl Default for GSubtitlerWindow {
@@ -188,6 +189,7 @@ impl Default for GSubtitlerWindow {
             waveform_selected_idx: Rc::new(Cell::new(-1)),
             waveform_sub_drag_ms: Rc::new(Cell::new(0.0)),
             waveform_drag_start_offset: Rc::new(Cell::new(0.0)),
+            waveform_dragging: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -457,10 +459,18 @@ impl ObjectImpl for GSubtitlerWindow {
                 if let Some(btn) = builder.object::<gtk::Button>(id) {
                     let player = self.player.clone();
                     let has_video = self.has_video.clone();
+                    let drag_ms = Rc::clone(&self.waveform_sub_drag_ms);
+                    let window_weak = obj.downgrade();
                     btn.connect_clicked(move |_| {
                         if !has_video.get() { return; }
                         if let Ok(mut p) = player.try_borrow_mut() {
                             let _ = p.seek_relative(offset);
+                        }
+                        // If a subtitle has an orange marker, move it with the seek
+                        if let Some(w) = window_weak.upgrade() {
+                            if w.imp().double_clicked_row.get().is_some() {
+                                drag_ms.set(drag_ms.get() + offset * 1000.0);
+                            }
                         }
                     });
                     buttons.push(btn);
@@ -934,11 +944,27 @@ impl ObjectImpl for GSubtitlerWindow {
                 let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
                 let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
                 let has_video = self.has_video.clone();
+                let drag_ms_tick = Rc::clone(&self.waveform_sub_drag_ms);
+                let dragging_tick = Rc::clone(&self.waveform_dragging);
+                let selected_tick = Rc::clone(&self.waveform_selected_idx);
+                let subs_tick = Rc::clone(&self.waveform_subtitles);
                 da.add_tick_callback(move |da, _clock| {
                     if has_video.get() {
                         let pos_ms = player.borrow().get_time_pos() * 1000.0;
                         let window_ms = zoom_cell.get();
                         scroll_cell.set(pos_ms - window_ms / 2.0);
+
+                        // Keep orange box synced with playhead when not actively dragging
+                        if !dragging_tick.get() {
+                            let idx = selected_tick.get();
+                            if idx >= 0 {
+                                let subs = subs_tick.borrow();
+                                if let Some(&(sub_start, _)) = subs.get(idx as usize) {
+                                    drag_ms_tick.set(pos_ms - sub_start as f64);
+                                }
+                            }
+                        }
+
                         da.queue_draw();
                     }
                     glib::ControlFlow::Continue
@@ -953,6 +979,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 let selected_cell = Rc::clone(&self.waveform_selected_idx);
                 let drag_ms = Rc::clone(&self.waveform_sub_drag_ms);
                 let drag_start = Rc::clone(&self.waveform_drag_start_offset);
+                let dragging = Rc::clone(&self.waveform_dragging);
 
                 let gesture = gtk::GestureDrag::new();
                 gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
@@ -963,6 +990,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 let selected_c = Rc::clone(&selected_cell);
                 let drag_ms_c = Rc::clone(&drag_ms);
                 let drag_start_c = Rc::clone(&drag_start);
+                let dragging_begin = Rc::clone(&dragging);
                 gesture.connect_drag_begin(move |gesture, start_x, _start_y| {
                     let idx = selected_c.get();
                     if idx < 0 {
@@ -986,12 +1014,16 @@ impl ObjectImpl for GSubtitlerWindow {
                         return;
                     }
                     drag_start_c.set(drag_ms_c.get());
+                    dragging_begin.set(true);
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                 });
 
                 let zoom_c2 = Rc::clone(&zoom_cell);
                 let drag_ms_c2 = Rc::clone(&drag_ms);
                 let drag_start_c2 = Rc::clone(&drag_start);
+                let subs_c2 = Rc::clone(&subs_cell);
+                let selected_c2 = Rc::clone(&selected_cell);
+                let player_c2 = self.player.clone();
                 gesture.connect_drag_update(move |gesture, dx, _dy| {
                     let Some(widget) = gesture.widget() else { return; };
                     let width = widget.width() as f64;
@@ -999,6 +1031,21 @@ impl ObjectImpl for GSubtitlerWindow {
                     let ms_per_px = zoom_c2.get() / width;
                     let new_offset = drag_start_c2.get() + dx * ms_per_px;
                     drag_ms_c2.set(new_offset);
+
+                    // Seek video to subtitle start + drag offset
+                    let idx = selected_c2.get();
+                    if idx >= 0 {
+                        let subs = subs_c2.borrow();
+                        if let Some(&(sub_start, _)) = subs.get(idx as usize) {
+                            let seek_ms = (sub_start as f64 + new_offset).max(0.0);
+                            let _ = player_c2.borrow_mut().seek_absolute(seek_ms / 1000.0);
+                        }
+                    }
+                });
+
+                let dragging_end = Rc::clone(&dragging);
+                gesture.connect_drag_end(move |_gesture, _dx, _dy| {
+                    dragging_end.set(false);
                 });
 
                 da.add_controller(gesture);
