@@ -252,6 +252,18 @@ impl GSubtitlerWindow {
 
     }
 
+    pub(crate) fn reset_waveform(&self) {
+        use std::sync::atomic::Ordering;
+        let imp = self.imp();
+        *imp.waveform_data.lock().unwrap() = None;
+        imp.waveform_loading.store(false, Ordering::Relaxed);
+        imp.waveform_scroll_ms.set(0.0);
+        imp.waveform_playhead_ms.set(0.0);
+        if let Some(ref da) = *imp.waveform_drawing_area.borrow() {
+            da.queue_draw();
+        }
+    }
+
     pub(crate) fn start_waveform_extraction(&self, video_path: PathBuf) {
         use std::sync::atomic::Ordering;
         let imp = self.imp();
@@ -264,10 +276,11 @@ impl GSubtitlerWindow {
 
         let data_arc = imp.waveform_data.clone();
         let loading_flag = imp.waveform_loading.clone();
+        let audio_stream = imp.selected_audio_stream.get();
 
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<_> {
-                let wav = crate::waveform::extract_audio(&video_path)?;
+                let wav = crate::waveform::extract_audio(&video_path, Some(audio_stream))?;
                 crate::waveform::compute_peaks(&wav)
             })();
             loading_flag.store(false, Ordering::Relaxed);
@@ -1604,6 +1617,103 @@ impl GSubtitlerWindow {
         }
 
         imp.subtitle_tracks.replace(tracks);
+    }
+
+    pub(crate) fn refresh_audio_tracks(&self) {
+        let imp = self.imp();
+        let track_box = imp.audio_track_box.borrow();
+        let track_box = match track_box.as_ref() {
+            Some(b) => b,
+            None => return,
+        };
+
+        let tracks = match imp.player.try_borrow() {
+            Ok(p) => p.get_audio_tracks(),
+            Err(_) => return,
+        };
+
+        // Only update if track list changed
+        let old_tracks = imp.audio_tracks.borrow();
+        if tracks.len() == old_tracks.len()
+            && tracks.iter().zip(old_tracks.iter()).all(|(a, b)| a.id == b.id)
+        {
+            return;
+        }
+        drop(old_tracks);
+
+        // Clear existing children
+        while let Some(child) = track_box.first_child() {
+            track_box.remove(&child);
+        }
+
+        if tracks.is_empty() {
+            let label = gtk::Label::new(Some("No audio tracks"));
+            track_box.append(&label);
+        } else {
+            // Hidden group anchor for radio-button behavior
+            let group_anchor = gtk::CheckButton::new();
+            let window_weak = self.downgrade();
+
+            // First non-commentary track id (for auto-selection)
+            let first_main_id = tracks.iter()
+                .find(|t: &&crate::mpv_engine::mpv_wrapper::AudioTrack| !t.is_commentary())
+                .map(|t| t.id);
+
+            for track in &tracks {
+                let track_btn = gtk::CheckButton::new();
+                track_btn.set_group(Some(&group_anchor));
+
+                // Mark commentary tracks with a suffix
+                let label_text = if track.is_commentary() {
+                    format!("{} (commentary)", track.display_name())
+                } else {
+                    track.display_name()
+                };
+                let label = gtk::Label::new(Some(&label_text));
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label.set_max_width_chars(30);
+                label.set_xalign(0.0);
+
+                let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                hbox.append(&track_btn);
+                hbox.append(&label);
+                track_box.append(&hbox);
+
+                // Auto-select first non-commentary track (or first track if all commentary)
+                let should_select = first_main_id.map(|id| id == track.id)
+                    .unwrap_or(track.audio_index == 0);
+                if should_select {
+                    track_btn.set_active(true);
+                    imp.selected_audio_stream.set(track.audio_index);
+                }
+
+                let player_clone = imp.player.clone();
+                let track_id = track.id;
+                let audio_index = track.audio_index;
+                let window_weak = window_weak.clone();
+                track_btn.connect_toggled(move |btn| {
+                    if btn.is_active() {
+                        if let Ok(p) = player_clone.try_borrow() {
+                            p.set_audio_track(track_id);
+                        }
+                        if let Some(window) = window_weak.upgrade() {
+                            let prev = window.imp().selected_audio_stream.get();
+                            window.imp().selected_audio_stream.set(audio_index);
+                            // Reset waveform if user switched to a different audio stream
+                            if prev != audio_index {
+                                window.reset_waveform();
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        if let Some(ref btn) = *imp.audio_track_button.borrow() {
+            btn.set_sensitive(!tracks.is_empty());
+        }
+
+        imp.audio_tracks.replace(tracks);
     }
 
     fn show_toast(&self, message: &str) {

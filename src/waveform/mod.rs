@@ -80,23 +80,33 @@ impl WaveformData {
 }
 
 /// Extract mono 48kHz WAV from video using ffmpeg.
+/// `audio_stream` selects which audio stream to extract (0-based); None = default stream.
 /// Returns path to temp WAV file.
-pub fn extract_audio(video_path: &PathBuf) -> anyhow::Result<PathBuf> {
+pub fn extract_audio(video_path: &PathBuf, audio_stream: Option<usize>) -> anyhow::Result<PathBuf> {
     let out = std::env::temp_dir().join("gsubtitler_waveform.wav");
+    let map_arg = audio_stream.map(|n| format!("a:{}", n));
+    let mut args = vec![
+        "-y".to_string(),
+        "-i".to_string(),
+        video_path.to_str().unwrap_or("").to_string(),
+    ];
+    if let Some(ref map) = map_arg {
+        args.push("-map".to_string());
+        args.push(map.clone());
+    } else {
+        args.push("-vn".to_string());
+    }
+    args.extend([
+        "-ac".to_string(),
+        "1".to_string(),
+        "-ar".to_string(),
+        "48000".to_string(),
+        "-acodec".to_string(),
+        "pcm_s16le".to_string(),
+        out.to_str().unwrap().to_string(),
+    ]);
     let status = std::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-i",
-            video_path.to_str().unwrap_or(""),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "48000",
-            "-acodec",
-            "pcm_s16le",
-            out.to_str().unwrap(),
-        ])
+        .args(&args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()?;

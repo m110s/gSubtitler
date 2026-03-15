@@ -81,6 +81,12 @@ pub struct GSubtitlerWindow {
     pub subtitle_track_box: RefCell<Option<gtk::Box>>,
     pub subtitle_tracks: Rc<RefCell<Vec<crate::mpv_engine::mpv_wrapper::SubtitleTrack>>>,
 
+    // Audio track selector
+    pub audio_track_button: RefCell<Option<gtk::MenuButton>>,
+    pub audio_track_box: RefCell<Option<gtk::Box>>,
+    pub audio_tracks: Rc<RefCell<Vec<crate::mpv_engine::mpv_wrapper::AudioTrack>>>,
+    pub selected_audio_stream: Cell<usize>,
+
     // Seek preview thumbnail
     pub current_video_path_thumb: Rc<RefCell<Option<String>>>,
 
@@ -165,6 +171,10 @@ impl Default for GSubtitlerWindow {
             subtitle_track_button: RefCell::new(None),
             subtitle_track_box: RefCell::new(None),
             subtitle_tracks: Rc::new(RefCell::new(Vec::new())),
+            audio_track_button: RefCell::new(None),
+            audio_track_box: RefCell::new(None),
+            audio_tracks: Rc::new(RefCell::new(Vec::new())),
+            selected_audio_stream: Cell::new(0),
             current_video_path_thumb: Rc::new(RefCell::new(None)),
             sync_points: RefCell::new(Vec::new()),
             double_clicked_row: Cell::new(None),
@@ -282,15 +292,37 @@ impl ObjectImpl for GSubtitlerWindow {
 
             let last_thumb_time: Rc<Cell<f64>> = Rc::new(Cell::new(-1.0));
             let thumb_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            // Source ID of the pending popup delay timer (0 = no timer active)
+            let popup_timer_id: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
 
             let seek_motion = gtk::EventControllerMotion::new();
 
             seek_motion.connect_enter({
                 let seek_popover = seek_popover.clone();
                 let has_video = self.has_video.clone();
+                let popup_timer_id = popup_timer_id.clone();
                 move |_, _, _| {
-                    if has_video.get() {
+                    if !has_video.get() {
+                        return;
+                    }
+                    let delay = crate::settings::SETTINGS
+                        .lock()
+                        .map(|s| s.seek_preview_delay_ms)
+                        .unwrap_or(300);
+                    if delay == 0 {
                         seek_popover.popup();
+                    } else {
+                        let seek_popover = seek_popover.clone();
+                        let popup_timer_id_weak = popup_timer_id.clone();
+                        let id = glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(delay as u64),
+                            move || {
+                                // Clear our own ID — timer has fired, nothing to cancel
+                                popup_timer_id_weak.set(None);
+                                seek_popover.popup();
+                            },
+                        );
+                        popup_timer_id.set(Some(id));
                     }
                 }
             });
@@ -298,7 +330,12 @@ impl ObjectImpl for GSubtitlerWindow {
             seek_motion.connect_leave({
                 let seek_popover = seek_popover.clone();
                 let last_thumb_time = last_thumb_time.clone();
+                let popup_timer_id = popup_timer_id.clone();
                 move |_| {
+                    // Cancel pending popup timer if still waiting
+                    if let Some(id) = popup_timer_id.take() {
+                        id.remove();
+                    }
                     seek_popover.popdown();
                     last_thumb_time.set(-1.0);
                 }
@@ -501,6 +538,28 @@ impl ObjectImpl for GSubtitlerWindow {
 
             self.subtitle_track_box.replace(Some(track_box));
             self.subtitle_track_button.replace(Some(btn));
+        }
+
+        // --- Audio track selector ---
+
+        if let Some(btn) = builder.object::<gtk::MenuButton>("audio_track_button") {
+            let popover = gtk::Popover::new();
+            let track_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            track_box.set_margin_top(6);
+            track_box.set_margin_bottom(6);
+            track_box.set_margin_start(12);
+            track_box.set_margin_end(12);
+
+            let placeholder = gtk::Label::new(Some("No audio tracks"));
+            track_box.append(&placeholder);
+
+            popover.set_child(Some(&track_box));
+            btn.set_popover(Some(&popover));
+            popover.set_position(gtk::PositionType::Top);
+            popover.set_has_arrow(true);
+
+            self.audio_track_box.replace(Some(track_box));
+            self.audio_track_button.replace(Some(btn));
         }
 
         // --- Subtitle panel ---
@@ -1216,9 +1275,10 @@ impl ObjectImpl for GSubtitlerWindow {
                     }
                 }
 
-                // Refresh subtitle track dropdown
+                // Refresh track dropdowns
                 if let Some(window) = window_weak.upgrade() {
                     window.refresh_subtitle_tracks();
+                    window.refresh_audio_tracks();
                 }
 
                 // Read playback state (scoped borrow)

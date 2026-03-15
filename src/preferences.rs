@@ -293,6 +293,25 @@ fn build_video_page(
     }
 
     playback_group.add(&scale_row);
+
+    let delay_adj = gtk::Adjustment::new(
+        settings.seek_preview_delay_ms as f64,
+        0.0, 2000.0, 50.0, 100.0, 0.0,
+    );
+    let delay_row = adw::SpinRow::builder()
+        .title("Seek Preview Delay")
+        .subtitle("Milliseconds before thumbnail appears on seek bar hover (0 = instant)")
+        .adjustment(&delay_adj)
+        .build();
+    delay_row.connect_changed(move |row| {
+        let value = row.value() as u32;
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.seek_preview_delay_ms = value;
+            s.save();
+        }
+    });
+    playback_group.add(&delay_row);
+
     page.add(&playback_group);
 
     page

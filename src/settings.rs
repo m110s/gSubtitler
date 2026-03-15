@@ -21,6 +21,7 @@ pub struct AppSettings {
     pub hwdec: String,
     pub video_sync: String,
     pub scale: String,
+    pub seek_preview_delay_ms: u32,
 
     // Subtitle rendering (via mpv)
     pub sub_font: String,
@@ -43,6 +44,7 @@ impl Default for AppSettings {
             hwdec: "auto".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
+            seek_preview_delay_ms: 500,
             sub_font: "Sans".to_string(),
             sub_font_size: 26,
             sub_bold: false,

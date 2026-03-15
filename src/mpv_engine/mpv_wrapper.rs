@@ -16,6 +16,40 @@ pub struct SubtitleTrack {
     pub external: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct AudioTrack {
+    pub id: i64,
+    pub title: Option<String>,
+    pub lang: Option<String>,
+    /// 0-based index among audio tracks only — used for ffmpeg -map a:N
+    pub audio_index: usize,
+}
+
+impl AudioTrack {
+    pub fn display_name(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(ref title) = self.title {
+            parts.push(title.clone());
+        }
+        if let Some(ref lang) = self.lang {
+            parts.push(format!("[{}]", lang));
+        }
+        if parts.is_empty() {
+            format!("Track {}", self.id)
+        } else {
+            parts.join(" ")
+        }
+    }
+
+    pub fn is_commentary(&self) -> bool {
+        let title = self.title.as_deref().unwrap_or("").to_lowercase();
+        title.contains("commentary")
+            || title.contains("descriptive")
+            || title.contains("visually impaired")
+            || title.contains("audio description")
+    }
+}
+
 impl SubtitleTrack {
     pub fn display_name(&self) -> String {
         let mut parts = Vec::new();
@@ -488,6 +522,73 @@ impl MpvWrapper {
                 let vis_val = CString::new("yes").unwrap();
                 mpv_set_property_string(self.mpv_ctx, vis_prop.as_ptr(), vis_val.as_ptr());
             }
+        }
+    }
+
+    /// Get list of audio tracks
+    pub fn get_audio_tracks(&self) -> Vec<AudioTrack> {
+        let mut tracks = Vec::new();
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return tracks;
+            }
+
+            let count_prop = CString::new("track-list/count").unwrap();
+            let mut count: i64 = 0;
+            let rc = mpv_get_property(
+                self.mpv_ctx,
+                count_prop.as_ptr(),
+                mpv_format_MPV_FORMAT_INT64,
+                &mut count as *mut _ as *mut c_void,
+            );
+            if rc < 0 {
+                return tracks;
+            }
+
+            let mut audio_index: usize = 0;
+            for i in 0..count {
+                let type_prop = CString::new(format!("track-list/{}/type", i)).unwrap();
+                let type_str = mpv_get_property_string(self.mpv_ctx, type_prop.as_ptr());
+                if type_str.is_null() {
+                    continue;
+                }
+                let type_name = std::ffi::CStr::from_ptr(type_str).to_string_lossy().to_string();
+                mpv_free(type_str as *mut c_void);
+
+                if type_name != "audio" {
+                    continue;
+                }
+
+                let id_prop = CString::new(format!("track-list/{}/id", i)).unwrap();
+                let mut id: i64 = 0;
+                mpv_get_property(
+                    self.mpv_ctx,
+                    id_prop.as_ptr(),
+                    mpv_format_MPV_FORMAT_INT64,
+                    &mut id as *mut _ as *mut c_void,
+                );
+
+                let lang = Self::get_track_string_prop(self.mpv_ctx, i, "lang");
+                let title = Self::get_track_string_prop(self.mpv_ctx, i, "title");
+
+                tracks.push(AudioTrack { id, title, lang, audio_index });
+                audio_index += 1;
+            }
+        }
+        tracks
+    }
+
+    /// Set active audio track by mpv track ID
+    pub fn set_audio_track(&self, id: i64) {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return;
+            }
+            let prop = CString::new("aid").unwrap();
+            let val_str = id.to_string();
+            let val = CString::new(val_str.clone()).unwrap();
+            let rc = mpv_set_property_string(self.mpv_ctx, prop.as_ptr(), val.as_ptr());
+            println!("[MPV] set aid={}, rc={}", val_str, rc);
         }
     }
 

@@ -16,5 +16,6 @@
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-seek-back-5s-symbolic.svg">icons/scalable/actions/gsubtitler-seek-back-5s-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-seek-fwd-5s-symbolic.svg">icons/scalable/actions/gsubtitler-seek-fwd-5s-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-toggle-sidebar-symbolic.svg">icons/scalable/actions/gsubtitler-toggle-sidebar-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/mpvg-audio-symbolic.svg">icons/scalable/actions/mpvg-audio-symbolic.svg</file>
   </gresource>
 </gresources>
