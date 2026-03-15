@@ -242,6 +242,10 @@ impl PlayerWrapper {
         self.mpv_wrapper.set_audio_track(id);
     }
 
+    pub fn stop(&self) {
+        self.mpv_wrapper.stop();
+    }
+
     pub fn set_property_string(&self, key: &str, value: &str) {
         self.mpv_wrapper.set_property_string(key, value);
     }

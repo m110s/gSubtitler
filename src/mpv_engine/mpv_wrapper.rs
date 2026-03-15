@@ -592,6 +592,18 @@ impl MpvWrapper {
         }
     }
 
+    /// Stop playback and unload current file
+    pub fn stop(&self) {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return;
+            }
+            let cmd = CString::new("stop").unwrap();
+            let args = [cmd.as_ptr(), ptr::null()];
+            mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
+        }
+    }
+
     pub fn get_mpv_handle(&self) -> *mut mpv_handle {
         self.mpv_ctx
     }

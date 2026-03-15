@@ -52,6 +52,7 @@ pub struct GSubtitlerWindow {
     pub duration_label: RefCell<Option<gtk::Label>>,
     pub seek_buttons: RefCell<Vec<gtk::Button>>,
     pub pending_seek: Rc<Cell<Option<f64>>>,
+    pub playback_controls_enabled: Rc<Cell<bool>>,
 
     // Subtitle panel
     pub subtitle_toolbar: RefCell<Option<adw::ToolbarView>>,
@@ -59,6 +60,7 @@ pub struct GSubtitlerWindow {
     pub subtitle_frame: RefCell<Option<gtk::Frame>>,
     pub subtitle_scrolled: RefCell<Option<gtk::ScrolledWindow>>,
     pub subtitle_content_box: RefCell<Option<gtk::Box>>,
+    pub subtitle_empty_state: RefCell<Option<gtk::Box>>,
     pub subtitle_count_label: RefCell<Option<gtk::Label>>,
     pub subtitle_encoding_label: RefCell<Option<gtk::Label>>,
 
@@ -104,6 +106,7 @@ pub struct GSubtitlerWindow {
     // Menu actions
     pub save_action: RefCell<Option<gio::SimpleAction>>,
     pub save_as_action: RefCell<Option<gio::SimpleAction>>,
+    pub close_video_action: RefCell<Option<gio::SimpleAction>>,
 
     // Waveform
     pub waveform_drawing_area: RefCell<Option<gtk::DrawingArea>>,
@@ -153,11 +156,13 @@ impl Default for GSubtitlerWindow {
             duration_label: RefCell::new(None),
             seek_buttons: RefCell::new(Vec::new()),
             pending_seek: Rc::new(Cell::new(None)),
+            playback_controls_enabled: Rc::new(Cell::new(false)),
             subtitle_toolbar: RefCell::new(None),
             subtitle_title_label: RefCell::new(None),
             subtitle_frame: RefCell::new(None),
             subtitle_scrolled: RefCell::new(None),
             subtitle_content_box: RefCell::new(None),
+            subtitle_empty_state: RefCell::new(None),
             subtitle_count_label: RefCell::new(None),
             subtitle_encoding_label: RefCell::new(None),
             subtitle_file_bar: RefCell::new(None),
@@ -187,6 +192,7 @@ impl Default for GSubtitlerWindow {
             subtitle_modified: Cell::new(false),
             save_action: RefCell::new(None),
             save_as_action: RefCell::new(None),
+            close_video_action: RefCell::new(None),
             waveform_drawing_area: RefCell::new(None),
             waveform_data: Arc::new(Mutex::new(None)),
             waveform_scroll_ms: Rc::new(Cell::new(0.0)),
@@ -660,6 +666,10 @@ impl ObjectImpl for GSubtitlerWindow {
 
             content_box.add_controller(drop_target);
             self.subtitle_content_box.replace(Some(content_box));
+        }
+
+        if let Some(empty_state) = builder.object::<gtk::Box>("subtitle_empty_state") {
+            self.subtitle_empty_state.replace(Some(empty_state));
         }
 
         // --- Subtitle status bar ---
@@ -1246,7 +1256,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let duration_label = self.duration_label.borrow().clone();
             let play_pause_btn = self.play_pause_btn.borrow().clone();
             let seek_buttons = self.seek_buttons.borrow().clone();
-            let controls_enabled = Rc::new(Cell::new(false));
+            let controls_enabled = self.playback_controls_enabled.clone();
             let window_weak = obj.downgrade();
             let waveform_data = self.waveform_data.clone();
             let waveform_loading = self.waveform_loading.clone();

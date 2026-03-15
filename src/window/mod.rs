@@ -83,6 +83,20 @@ impl GSubtitlerWindow {
             }
         });
         self.add_action(&play_action);
+
+        // Close Video action
+        let close_video_action = gio::SimpleAction::new("close-video", None);
+        close_video_action.set_enabled(false);
+        let window_weak = self.downgrade();
+        close_video_action.connect_activate(move |_, _| {
+            if let Some(window) = window_weak.upgrade() {
+                window.close_video();
+            }
+        });
+        self.add_action(&close_video_action);
+
+        // Store close-video action reference
+        imp.close_video_action.replace(Some(close_video_action));
     }
 
     pub fn open_video_file(&self) {
@@ -230,6 +244,11 @@ impl GSubtitlerWindow {
             // Queue subtitle load — mpv needs time to finish loading the video
             // before sub-add will work. The 250ms timer will pick this up once duration > 0.
             if let Some(window) = window_weak.upgrade() {
+                // Enable close-video action now that a video is loaded
+                if let Some(ref a) = *window.imp().close_video_action.borrow() {
+                    a.set_enabled(true);
+                }
+
                 let sub_path = window.imp().subtitle_path.borrow().clone();
                 if let Some(sp) = sub_path {
                     if let Some(sp_str) = sp.to_str() {
@@ -250,6 +269,124 @@ impl GSubtitlerWindow {
             }
         }
 
+    }
+
+    fn close_video(&self) {
+        let imp = self.imp();
+
+        // Stop mpv playback and unload the file
+        if let Ok(p) = imp.player.try_borrow() {
+            p.stop();
+        }
+
+        // Reset video state flags
+        imp.has_video.set(false);
+        imp.playback_controls_enabled.set(false);
+        *imp.current_video_path_thumb.borrow_mut() = None;
+        imp.pause_countdown.store(0, std::sync::atomic::Ordering::Relaxed);
+
+        // Clear content title
+        if let Some(ref title) = *imp.content_title.borrow() {
+            title.set_title("");
+            title.set_subtitle("");
+        }
+
+        // Clear video status bar labels
+        if let Some(ref label) = *imp.video_status_label.borrow() {
+            label.set_text("");
+        }
+        if let Some(ref label) = *imp.video_codec_label.borrow() {
+            label.set_text("");
+        }
+
+        // Reset time labels
+        if let Some(ref label) = *imp.current_time_label.borrow() {
+            label.set_text("00:00");
+        }
+        if let Some(ref label) = *imp.duration_label.borrow() {
+            label.set_text("00:00");
+        }
+
+        // Reset position scale
+        if let Some(ref scale) = *imp.position_scale.borrow() {
+            scale.set_sensitive(false);
+            scale.set_value(0.0);
+        }
+
+        // Disable play/pause button
+        if let Some(ref btn) = *imp.play_pause_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+
+        // Disable seek buttons
+        for btn in imp.seek_buttons.borrow().iter() {
+            btn.set_sensitive(false);
+        }
+
+        // Disable track selector buttons
+        if let Some(ref btn) = *imp.audio_track_button.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref btn) = *imp.subtitle_track_button.borrow() {
+            btn.set_sensitive(false);
+        }
+
+        // Clear subtitle data and UI
+        imp.subtitle_entries.replace(Vec::new());
+        imp.subtitle_path.replace(None);
+        imp.subtitle_modified.set(false);
+        imp.sync_points.borrow_mut().clear();
+        *imp.waveform_subtitles.borrow_mut() = Vec::new();
+        imp.pending_subtitle_load.replace(None);
+
+        // Clear subtitle content box and restore empty state widget
+        if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
+            while let Some(child) = content_box.first_child() {
+                content_box.remove(&child);
+            }
+            if let Some(ref empty_state) = *imp.subtitle_empty_state.borrow() {
+                content_box.append(empty_state);
+            }
+        }
+
+        // Restore subtitle frame to drop-area state
+        if let Some(ref frame) = *imp.subtitle_frame.borrow() {
+            frame.remove_css_class("view");
+            frame.remove_css_class("card");
+            frame.add_css_class("subtitle-drop-area");
+        }
+
+        // Hide subtitle file bar
+        if let Some(ref bar) = *imp.subtitle_file_bar.borrow() {
+            bar.set_visible(false);
+        }
+
+        // Disable save actions
+        if let Some(ref a) = *imp.save_action.borrow() { a.set_enabled(false); }
+        if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(false); }
+        if let Some(ref btn) = *imp.save_subtitle_btn.borrow() { btn.set_sensitive(false); }
+
+        // Disable close-video action
+        if let Some(ref a) = *imp.close_video_action.borrow() { a.set_enabled(false); }
+
+        // Reset waveform
+        self.reset_waveform();
+
+        // Update subtitle stats
+        self.update_sidebar_stats();
+
+        // Force two GLArea re-renders to clear both double-buffer surfaces to black.
+        // A single queue_render() only clears one buffer; DnD hover before the second
+        // render fires would expose the old video frame from the back buffer.
+        if let Some(ref gl) = *imp.gl_area.borrow() {
+            gl.queue_render();
+            let gl_weak = gl.downgrade();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+                if let Some(gl) = gl_weak.upgrade() {
+                    gl.queue_render();
+                }
+            });
+        }
     }
 
     pub(crate) fn reset_waveform(&self) {
