@@ -968,7 +968,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 // Show OSD — look up label via window to avoid stale clone
                 if let Some(window) = window_weak_vol.upgrade() {
                     if let Some(ref label) = *window.imp().volume_osd_label.borrow() {
-                        label.set_text(&format!("{}%", new_vol as u32));
+                        label.set_text(&format!("Volume: {}%", new_vol as u32));
                         label.set_visible(true);
                         let ver = osd_version.get().wrapping_add(1);
                         osd_version.set(ver);
