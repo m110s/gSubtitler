@@ -250,11 +250,9 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Kick off waveform extraction in background
-        self.start_waveform_extraction(path.clone());
     }
 
-    fn start_waveform_extraction(&self, video_path: PathBuf) {
+    pub(crate) fn start_waveform_extraction(&self, video_path: PathBuf) {
         use std::sync::atomic::Ordering;
         let imp = self.imp();
 

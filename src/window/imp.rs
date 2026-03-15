@@ -114,6 +114,7 @@ pub struct GSubtitlerWindow {
     pub waveform_sub_drag_ms: Rc<Cell<f64>>,              // drag offset for selected sub marker
     pub waveform_drag_start_offset: Rc<Cell<f64>>,        // drag_offset at drag begin
     pub waveform_dragging: Rc<Cell<bool>>,                // true while DnD gesture is active
+    pub waveform_analyze_btn: RefCell<Option<gtk::Button>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -190,6 +191,7 @@ impl Default for GSubtitlerWindow {
             waveform_sub_drag_ms: Rc::new(Cell::new(0.0)),
             waveform_drag_start_offset: Rc::new(Cell::new(0.0)),
             waveform_dragging: Rc::new(Cell::new(false)),
+            waveform_analyze_btn: RefCell::new(None),
         }
     }
 }
@@ -1163,6 +1165,18 @@ impl ObjectImpl for GSubtitlerWindow {
         if let Some(spinner) = builder.object::<gtk::Spinner>("waveform_area_spinner") {
             self.waveform_area_spinner.replace(Some(spinner));
         }
+        if let Some(btn) = builder.object::<gtk::Button>("waveform_analyze_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    let video_path = window.imp().current_video_path_thumb.borrow().clone();
+                    if let Some(path_str) = video_path {
+                        window.start_waveform_extraction(std::path::PathBuf::from(path_str));
+                    }
+                }
+            });
+            self.waveform_analyze_btn.replace(Some(btn));
+        }
 
         // --- 250ms UI update timer (position, time labels, play/pause icon, track list) ---
         {
@@ -1180,7 +1194,8 @@ impl ObjectImpl for GSubtitlerWindow {
             let waveform_spinner = self.waveform_spinner.borrow().clone();
             let waveform_done_icon = self.waveform_done_icon.borrow().clone();
             let waveform_area_spinner = self.waveform_area_spinner.borrow().clone();
-            let waveform_indicator_state = Rc::new(Cell::new(0u8)); // 0=idle, 1=loading, 2=done
+            let waveform_analyze_btn = self.waveform_analyze_btn.borrow().clone();
+            let waveform_indicator_state = Rc::new(Cell::new(255u8)); // 255=uninit, 0=idle, 1=loading, 2=done
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
@@ -1275,6 +1290,9 @@ impl ObjectImpl for GSubtitlerWindow {
                         if let Some(ref s) = waveform_area_spinner {
                             s.set_spinning(new_state == 1);
                             s.set_visible(new_state == 1);
+                        }
+                        if let Some(ref btn) = waveform_analyze_btn {
+                            btn.set_visible(new_state == 0);
                         }
                     }
                 }
