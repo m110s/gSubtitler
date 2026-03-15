@@ -177,6 +177,9 @@ impl GSubtitlerWindow {
     pub fn load_video(&self, path: &PathBuf) {
         let imp = self.imp();
 
+        // Reset volume tracking for new video
+        imp.current_volume.set(100.0);
+
         // Update content title
         if let Some(filename) = path.file_name() {
             if let Some(name) = filename.to_str() {
@@ -230,6 +233,8 @@ impl GSubtitlerWindow {
                         return;
                     }
                     has_video.set(true);
+                    // Reset volume to 100% on each new video load
+                    p.set_volume(100.0);
                     crate::recent_files::add(&path_str);
                     // Auto-pause after 10 rendered frames (VAAPI decoder warm-up)
                     pause_countdown.store(10, std::sync::atomic::Ordering::Relaxed);

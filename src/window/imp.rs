@@ -36,10 +36,16 @@ pub struct GSubtitlerWindow {
 
     // Video
     pub gl_area: RefCell<Option<gtk::GLArea>>,
+    pub video_overlay: RefCell<Option<gtk::Overlay>>,
     pub player: Rc<RefCell<PlayerWrapper>>,
     pub has_video: Rc<Cell<bool>>,
     pub pause_countdown: Arc<std::sync::atomic::AtomicI32>,
     pub auto_loading: Cell<bool>,
+
+    // Volume OSD
+    pub volume_osd_label: RefCell<Option<gtk::Label>>,
+    pub current_volume: Rc<Cell<f64>>,
+    pub volume_osd_version: Rc<Cell<u32>>,
 
     // Video status bar
     pub video_status_label: RefCell<Option<gtk::Label>>,
@@ -144,10 +150,14 @@ impl Default for GSubtitlerWindow {
             video_recent_btn: RefCell::new(None),
             subtitle_recent_btn: RefCell::new(None),
             gl_area: RefCell::new(None),
+            video_overlay: RefCell::new(None),
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
             has_video: Rc::new(Cell::new(false)),
             pause_countdown: Arc::new(std::sync::atomic::AtomicI32::new(0)),
             auto_loading: Cell::new(false),
+            volume_osd_label: RefCell::new(None),
+            current_volume: Rc::new(Cell::new(100.0)),
+            volume_osd_version: Rc::new(Cell::new(0u32)),
             video_status_label: RefCell::new(None),
             video_codec_label: RefCell::new(None),
             position_scale: RefCell::new(None),
@@ -936,7 +946,83 @@ impl ObjectImpl for GSubtitlerWindow {
             }
             gl_area.add_controller(video_drag);
 
+            // --- Scroll wheel on GLArea → volume control ---
+            let player_vol = self.player.clone();
+            let has_video_vol = self.has_video.clone();
+            let current_volume = self.current_volume.clone();
+            let osd_version = self.volume_osd_version.clone();
+            let window_weak_vol = obj.downgrade();
+            let scroll_ctrl = gtk::EventControllerScroll::new(
+                gtk::EventControllerScrollFlags::VERTICAL,
+            );
+            scroll_ctrl.connect_scroll(move |_, _dx, dy| {
+                if !has_video_vol.get() {
+                    return glib::Propagation::Proceed;
+                }
+                let delta = if dy < 0.0 { 5.0_f64 } else { -5.0_f64 };
+                let new_vol = (current_volume.get() + delta).clamp(0.0, 100.0);
+                current_volume.set(new_vol);
+                if let Ok(p) = player_vol.try_borrow() {
+                    p.set_volume(new_vol);
+                }
+                // Show OSD — look up label via window to avoid stale clone
+                if let Some(window) = window_weak_vol.upgrade() {
+                    if let Some(ref label) = *window.imp().volume_osd_label.borrow() {
+                        label.set_text(&format!("{}%", new_vol as u32));
+                        label.set_visible(true);
+                        let ver = osd_version.get().wrapping_add(1);
+                        osd_version.set(ver);
+                        let label_weak = label.downgrade();
+                        let osd_version2 = osd_version.clone();
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(1500),
+                            move || {
+                                if osd_version2.get() == ver {
+                                    if let Some(l) = label_weak.upgrade() {
+                                        l.set_visible(false);
+                                    }
+                                }
+                            },
+                        );
+                    }
+                }
+                glib::Propagation::Stop
+            });
+            gl_area.add_controller(scroll_ctrl);
+
             self.gl_area.replace(Some(gl_area));
+        }
+
+        // --- Volume OSD overlay ---
+        if let Some(overlay) = builder.object::<gtk::Overlay>("video_overlay") {
+            let osd = gtk::Label::new(Some("100%"));
+            osd.set_halign(gtk::Align::End);
+            osd.set_valign(gtk::Align::Start);
+            osd.set_margin_top(32);
+            osd.set_margin_end(32);
+            osd.add_css_class("volume-osd");
+            osd.set_visible(false);
+            osd.set_can_target(false); // don't capture mouse events
+
+            let css = gtk::CssProvider::new();
+            css.load_from_string(
+                ".volume-osd { \
+                    background: transparent; \
+                    color: white; \
+                    font-size: 1.4em; \
+                    font-weight: bold; \
+                    text-shadow: 1px 1px 4px rgba(0,0,0,0.9); \
+                }",
+            );
+            gtk::style_context_add_provider_for_display(
+                &gtk::prelude::WidgetExt::display(&osd),
+                &css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+
+            overlay.add_overlay(&osd);
+            self.volume_osd_label.replace(Some(osd));
+            self.video_overlay.replace(Some(overlay));
         }
 
         // --- 50ms seek throttle timer + event pump ---

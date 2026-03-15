@@ -230,6 +230,11 @@ impl MpvWrapper {
         }
     }
 
+    /// Set playback volume (0.0 – 100.0)
+    pub fn set_volume(&self, volume: f64) {
+        self.set_property_string("volume", &format!("{:.0}", volume.clamp(0.0, 100.0)));
+    }
+
     /// Set an mpv property string at runtime (after initialization)
     pub fn set_property_string(&self, key: &str, value: &str) {
         unsafe {
