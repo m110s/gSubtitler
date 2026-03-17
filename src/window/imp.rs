@@ -1435,10 +1435,16 @@ impl ObjectImpl for GSubtitlerWindow {
                                 ((sub_start as f64 + drag_offset - scroll) / window_ms * w)
                                     .clamp(0.0, w);
 
-                            let label = if drag_offset >= 0.0 {
-                                format!("+{:.0}ms", drag_offset)
+                            let sign = if drag_offset >= 0.0 { "+" } else { "-" };
+                            let abs = drag_offset.abs();
+                            let label = if abs < 1000.0 {
+                                format!("{}{:.0}ms", sign, abs)
+                            } else if abs < 60_000.0 {
+                                format!("{}{:.1}s", sign, abs / 1000.0)
                             } else {
-                                format!("{:.0}ms", drag_offset)
+                                let m = (abs / 60_000.0).floor() as u32;
+                                let s = (abs % 60_000.0) / 1000.0;
+                                format!("{}{}m{:.0}s", sign, m, s)
                             };
 
                             cr.select_font_face("Sans",
