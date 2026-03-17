@@ -402,6 +402,11 @@ impl GSubtitlerWindow {
         imp.waveform_loading.store(false, Ordering::Relaxed);
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
+        // Reset sync mode to Simple
+        imp.sync_mode.set(0);
+        if let Some(ref radio) = *imp.sync_mode_simple_radio.borrow() {
+            radio.set_active(true);
+        }
         if let Some(ref da) = *imp.waveform_drawing_area.borrow() {
             da.queue_draw();
         }

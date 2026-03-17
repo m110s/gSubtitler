@@ -114,6 +114,12 @@ pub struct GSubtitlerWindow {
     pub save_as_action: RefCell<Option<gio::SimpleAction>>,
     pub close_video_action: RefCell<Option<gio::SimpleAction>>,
 
+    // Sync mode: 0=simple, 1=waveform, 2=vad
+    pub sync_mode: Rc<Cell<u8>>,
+    pub sync_mode_simple_radio: RefCell<Option<gtk::CheckButton>>,
+    pub sync_mode_waveform_radio: RefCell<Option<gtk::CheckButton>>,
+    pub sync_mode_vad_radio: RefCell<Option<gtk::CheckButton>>,
+
     // Waveform
     pub waveform_drawing_area: RefCell<Option<gtk::DrawingArea>>,
     pub waveform_data: Arc<Mutex<Option<crate::waveform::WaveformData>>>,
@@ -204,6 +210,10 @@ impl Default for GSubtitlerWindow {
             save_action: RefCell::new(None),
             save_as_action: RefCell::new(None),
             close_video_action: RefCell::new(None),
+            sync_mode: Rc::new(Cell::new(0u8)),
+            sync_mode_simple_radio: RefCell::new(None),
+            sync_mode_waveform_radio: RefCell::new(None),
+            sync_mode_vad_radio: RefCell::new(None),
             waveform_drawing_area: RefCell::new(None),
             waveform_data: Arc::new(Mutex::new(None)),
             waveform_scroll_ms: Rc::new(Cell::new(0.0)),
@@ -1076,6 +1086,62 @@ impl ObjectImpl for GSubtitlerWindow {
             });
         }
 
+        // --- Sync mode radio buttons ---
+        {
+            let sync_mode = Rc::clone(&self.sync_mode);
+
+            let simple = builder.object::<gtk::CheckButton>("sync_mode_simple_radio");
+            let waveform = builder.object::<gtk::CheckButton>("sync_mode_waveform_radio");
+            let vad = builder.object::<gtk::CheckButton>("sync_mode_vad_radio");
+
+            if let Some(ref btn) = simple {
+                let sm = Rc::clone(&sync_mode);
+                let win = obj.downgrade();
+                btn.connect_toggled(move |b| {
+                    if b.is_active() {
+                        sm.set(0);
+                        if let Some(w) = win.upgrade() {
+                            if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
+                                da.queue_draw();
+                            }
+                        }
+                    }
+                });
+            }
+            if let Some(ref btn) = waveform {
+                let sm = Rc::clone(&sync_mode);
+                let win = obj.downgrade();
+                btn.connect_toggled(move |b| {
+                    if b.is_active() {
+                        sm.set(1);
+                        if let Some(w) = win.upgrade() {
+                            if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
+                                da.queue_draw();
+                            }
+                        }
+                    }
+                });
+            }
+            if let Some(ref btn) = vad {
+                let sm = Rc::clone(&sync_mode);
+                let win = obj.downgrade();
+                btn.connect_toggled(move |b| {
+                    if b.is_active() {
+                        sm.set(2);
+                        if let Some(w) = win.upgrade() {
+                            if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
+                                da.queue_draw();
+                            }
+                        }
+                    }
+                });
+            }
+
+            self.sync_mode_simple_radio.replace(simple);
+            self.sync_mode_waveform_radio.replace(waveform);
+            self.sync_mode_vad_radio.replace(vad);
+        }
+
         // --- Waveform drawing area ---
         if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
             let data_arc = self.waveform_data.clone();
@@ -1085,6 +1151,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let subs_cell = Rc::clone(&self.waveform_subtitles);
             let selected_cell = Rc::clone(&self.waveform_selected_idx);
             let drag_ms_cell = Rc::clone(&self.waveform_sub_drag_ms);
+            let sync_mode_cell = Rc::clone(&self.sync_mode);
 
             // Tick callback: fires every frame (~60fps), updates scroll from player position
             {
@@ -1200,11 +1267,17 @@ impl ObjectImpl for GSubtitlerWindow {
             }
 
             da.set_draw_func(move |_da, cr, width, height| {
+                let mode = sync_mode_cell.get();
+                // Mode 0 (Simple Sync): no waveform rendering
+                if mode == 0 { return; }
                 let guard = data_arc.lock().unwrap();
                 let Some(ref data) = *guard else { return };
                 let vad_guard = vad_arc.lock().unwrap();
-                let vad: &[crate::waveform::VadSegment] =
-                    vad_guard.as_deref().unwrap_or(&[]);
+                let vad: &[crate::waveform::VadSegment] = if mode == 2 {
+                    vad_guard.as_deref().unwrap_or(&[])
+                } else {
+                    &[]
+                };
 
                 let window_ms = zoom_cell.get();
                 let scroll = scroll_cell.get();
@@ -1212,13 +1285,16 @@ impl ObjectImpl for GSubtitlerWindow {
                 let h = height as f64;
 
                 // Zone layout (pixels):
-                //   [0 .. amp_h]          — amplitude (70%)
-                //   [amp_h .. sub_y]      — VAD segments (15%)
-                //   [sub_y .. h]          — subtitle blocks (15%)
-                let amp_h = (h * 0.70).floor();
-                let vad_h = (h * 0.15).floor();
-                let sub_y = amp_h + vad_h;
-                let sub_h = h - sub_y;
+                //   Mode 1: [0..amp_h] amplitude (75%), [amp_h..h] subtitles (25%)
+                //   Mode 2: [0..amp_h] amplitude (70%), [amp_h..sub_y] VAD (15%), [sub_y..h] subtitles (15%)
+                let (amp_h, sub_y, sub_h) = if mode == 2 {
+                    let a = (h * 0.70).floor();
+                    let v = (h * 0.15).floor();
+                    (a, a + v, h - a - v)
+                } else {
+                    let a = (h * 0.75).floor();
+                    (a, a, h - a)
+                };
 
                 // Thin separator lines between zones
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
@@ -1226,9 +1302,11 @@ impl ObjectImpl for GSubtitlerWindow {
                 cr.move_to(0.0, amp_h + 0.5);
                 cr.line_to(w, amp_h + 0.5);
                 let _ = cr.stroke();
-                cr.move_to(0.0, sub_y + 0.5);
-                cr.line_to(w, sub_y + 0.5);
-                let _ = cr.stroke();
+                if mode == 2 {
+                    cr.move_to(0.0, sub_y + 0.5);
+                    cr.line_to(w, sub_y + 0.5);
+                    let _ = cr.stroke();
+                }
 
                 let start_ms = scroll;
                 let end_ms = scroll + window_ms;
@@ -1264,7 +1342,7 @@ impl ObjectImpl for GSubtitlerWindow {
                     } else {
                         cr.set_source_rgba(0.35, 0.65, 1.00, 0.65); // light blue
                     }
-                    cr.rectangle(x0, amp_h, rect_w, vad_h);
+                    cr.rectangle(x0, amp_h, rect_w, sub_y - amp_h);
                     let _ = cr.fill();
                 }
 
@@ -1413,8 +1491,16 @@ impl ObjectImpl for GSubtitlerWindow {
             let window_weak = obj.downgrade();
             btn.connect_clicked(move |_| {
                 if let Some(window) = window_weak.upgrade() {
-                    let video_path = window.imp().current_video_path_thumb.borrow().clone();
+                    let imp = window.imp();
+                    let video_path = imp.current_video_path_thumb.borrow().clone();
                     if let Some(path_str) = video_path {
+                        // Auto-switch to Sync+Waveform mode when analysis starts
+                        if imp.sync_mode.get() == 0 {
+                            imp.sync_mode.set(1);
+                            if let Some(ref radio) = *imp.sync_mode_waveform_radio.borrow() {
+                                radio.set_active(true);
+                            }
+                        }
                         window.start_waveform_extraction(std::path::PathBuf::from(path_str));
                     }
                 }
