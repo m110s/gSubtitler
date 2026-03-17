@@ -90,6 +90,43 @@
                   </object>
                 </child>
 
+                <!-- Waveform Zoom Section -->
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Waveform zoom</property>
+                    <property name="xalign">0</property>
+                    <property name="margin-top">16</property>
+                    <style><class name="heading" /></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkScale" id="waveform_zoom_scale">
+                    <property name="orientation">horizontal</property>
+                    <property name="draw-value">false</property>
+                    <property name="round-digits">0</property>
+                    <property name="margin-bottom">8</property>
+                    <property name="adjustment">
+                      <object class="GtkAdjustment">
+                        <property name="lower">0</property>
+                        <property name="upper">7</property>
+                        <property name="value">1</property>
+                        <property name="step-increment">1</property>
+                        <property name="page-increment">1</property>
+                      </object>
+                    </property>
+                    <marks>
+                      <mark value="0" position="bottom">5s</mark>
+                      <mark value="1" position="bottom">10s</mark>
+                      <mark value="2" position="bottom">20s</mark>
+                      <mark value="3" position="bottom">1m</mark>
+                      <mark value="4" position="bottom">5m</mark>
+                      <mark value="5" position="bottom">15m</mark>
+                      <mark value="6" position="bottom">30m</mark>
+                      <mark value="7" position="bottom">1h</mark>
+                    </marks>
+                  </object>
+                </child>
+
               </object>
             </child>
           </object>
@@ -546,108 +583,6 @@
                                                                     >
                                     <property name="hexpand">true</property>
                                     <property name="vexpand">true</property>
-                                  </object>
-                                </child>
-                                <!-- Overlay: zoom controls at bottom corners -->
-                                <child type="overlay">
-                                  <object class="GtkBox">
-                                    <property
-                                                                            name="orientation"
-                                                                        >horizontal</property>
-                                    <property name="halign">fill</property>
-                                    <property name="valign">end</property>
-                                    <property name="hexpand">true</property>
-                                    <property name="margin-start">6</property>
-                                    <property name="margin-end">6</property>
-                                    <property name="margin-bottom">4</property>
-                                    <!-- Left: zoom out -->
-                                    <child>
-                                      <object class="GtkBox">
-                                        <property
-                                                                                    name="orientation"
-                                                                                >horizontal</property>
-                                        <property name="spacing">2</property>
-                                        <child>
-                                          <object
-                                                                                        class="GtkButton"
-                                                                                        id="zoom_out_btn"
-                                                                                    >
-                                            <property
-                                                                                            name="icon-name"
-                                                                                        >zoom-out-symbolic</property>
-                                            <property
-                                                                                            name="tooltip-text"
-                                                                                        >Zoom out</property>
-                                            <style><class name="flat" /></style>
-                                          </object>
-                                        </child>
-                                        <child>
-                                          <object
-                                                                                        class="GtkLabel"
-                                                                                        id="zoom_label_left"
-                                                                                    >
-                                            <property
-                                                                                            name="label"
-                                                                                        >10s</property>
-                                            <property
-                                                                                            name="valign"
-                                                                                        >center</property>
-                                            <style><class
-                                                                                                name="caption"
-                                                                                            /><class
-                                                                                                name="monospace"
-                                                                                            /></style>
-                                          </object>
-                                        </child>
-                                      </object>
-                                    </child>
-                                    <!-- Spacer -->
-                                    <child>
-                                      <object class="GtkBox">
-                                        <property name="hexpand">true</property>
-                                      </object>
-                                    </child>
-                                    <!-- Right: zoom in -->
-                                    <child>
-                                      <object class="GtkBox">
-                                        <property
-                                                                                    name="orientation"
-                                                                                >horizontal</property>
-                                        <property name="spacing">2</property>
-                                        <child>
-                                          <object
-                                                                                        class="GtkLabel"
-                                                                                        id="zoom_label_right"
-                                                                                    >
-                                            <property
-                                                                                            name="label"
-                                                                                        >10s</property>
-                                            <property
-                                                                                            name="valign"
-                                                                                        >center</property>
-                                            <style><class
-                                                                                                name="caption"
-                                                                                            /><class
-                                                                                                name="monospace"
-                                                                                            /></style>
-                                          </object>
-                                        </child>
-                                        <child>
-                                          <object
-                                                                                        class="GtkButton"
-                                                                                        id="zoom_in_btn"
-                                                                                    >
-                                            <property
-                                                                                            name="icon-name"
-                                                                                        >zoom-in-symbolic</property>
-                                            <property
-                                                                                            name="tooltip-text"
-                                                                                        >Zoom in</property>
-                                            <style><class name="flat" /></style>
-                                          </object>
-                                        </child>
-                                      </object>
-                                    </child>
                                   </object>
                                 </child>
                                 <!-- Overlay: waveform loading spinner (centered) -->

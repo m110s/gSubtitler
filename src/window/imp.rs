@@ -1055,37 +1055,25 @@ impl ObjectImpl for GSubtitlerWindow {
             });
         }
 
-        // --- Zoom controls ---
-        if let Some(zoom_in) = builder.object::<gtk::Button>("zoom_in_btn") {
-            if let Some(zoom_out) = builder.object::<gtk::Button>("zoom_out_btn") {
-                let lbl_left = builder.object::<gtk::Label>("zoom_label_left");
-                let lbl_right = builder.object::<gtk::Label>("zoom_label_right");
-
-                let update_labels = {
-                    let lbl_left = lbl_left.clone();
-                    let lbl_right = lbl_right.clone();
-                    move |ms: f64| {
-                        let s = format!("{}s", (ms / 1000.0) as u32);
-                        if let Some(ref l) = lbl_left { l.set_label(&s); }
-                        if let Some(ref r) = lbl_right { r.set_label(&s); }
-                    }
-                };
-
-                let zoom_cell_in = Rc::clone(&self.waveform_zoom_ms);
-                let update_in = update_labels.clone();
-                zoom_in.connect_clicked(move |_| {
-                    let new_ms = (zoom_cell_in.get() - 5_000.0).max(5_000.0);
-                    zoom_cell_in.set(new_ms);
-                    update_in(new_ms);
-                });
-
-                let zoom_cell_out = Rc::clone(&self.waveform_zoom_ms);
-                zoom_out.connect_clicked(move |_| {
-                    let new_ms = (zoom_cell_out.get() + 5_000.0).min(120_000.0);
-                    zoom_cell_out.set(new_ms);
-                    update_labels(new_ms);
-                });
-            }
+        // --- Zoom scale (sidebar) ---
+        // Maps scale position 0–7 to predefined window sizes.
+        const ZOOM_LEVELS_MS: [f64; 8] = [
+            5_000.0,     // 5s
+            10_000.0,    // 10s
+            20_000.0,    // 20s
+            60_000.0,    // 1m
+            300_000.0,   // 5m
+            900_000.0,   // 15m
+            1_800_000.0, // 30m
+            3_600_000.0, // 1h
+        ];
+        if let Some(scale) = builder.object::<gtk::Scale>("waveform_zoom_scale") {
+            let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
+            scale.connect_value_changed(move |s| {
+                let idx = s.value().round() as usize;
+                let ms = ZOOM_LEVELS_MS[idx.min(7)];
+                zoom_cell.set(ms);
+            });
         }
 
         // --- Waveform drawing area ---
