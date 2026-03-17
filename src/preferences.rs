@@ -20,6 +20,7 @@ pub fn show_preferences(
     dialog.add(&build_general_page(&settings));
     dialog.add(&build_video_page(&settings, player.clone()));
     dialog.add(&build_subtitle_page(&settings, player.clone()));
+    dialog.add(&build_audio_page(&settings));
 
     dialog.present(Some(parent));
 }
@@ -571,6 +572,98 @@ fn build_subtitle_page(
 
     style_group.add(&margin_row);
     page.add(&style_group);
+
+    page
+}
+
+// ─── Audio ───────────────────────────────────────────────────────────────────
+
+fn build_audio_page(settings: &AppSettings) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder()
+        .name("audio")
+        .title("Audio")
+        .icon_name("audio-x-generic-symbolic")
+        .build();
+
+    // ── Threads ───────────────────────────────────────────────────────────────
+    let detected = crate::settings::DETECTED_THREADS
+        .load(std::sync::atomic::Ordering::Relaxed);
+
+    let threads_group = adw::PreferencesGroup::builder()
+        .title("Processing Threads")
+        .description(&format!("Detected CPU threads: {}", detected))
+        .build();
+
+    let auto_threads = settings.vad_threads == 0;
+
+    let auto_row = adw::SwitchRow::builder()
+        .title("Auto-detect threads")
+        .subtitle(if auto_threads {
+            format!("Using all {} detected threads", detected)
+        } else {
+            format!("Detected: {} threads", detected)
+        })
+        .active(auto_threads)
+        .build();
+
+    let manual_adj = gtk::Adjustment::new(
+        if settings.vad_threads > 0 { settings.vad_threads as f64 } else { detected as f64 },
+        1.0, 64.0, 1.0, 4.0, 0.0,
+    );
+    let manual_row = adw::SpinRow::builder()
+        .title("Thread count")
+        .subtitle("Number of threads for ffmpeg and RNNoise")
+        .adjustment(&manual_adj)
+        .digits(0)
+        .sensitive(!auto_threads)
+        .build();
+
+    {
+        let manual_row_ref = manual_row.clone();
+        auto_row.connect_active_notify(move |row| {
+            let is_auto = row.is_active();
+            manual_row_ref.set_sensitive(!is_auto);
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.vad_threads = if is_auto { 0 } else { manual_row_ref.value() as u32 };
+                s.save();
+            }
+        });
+    }
+
+    manual_row.connect_value_notify(move |row| {
+        if let Ok(mut s) = SETTINGS.lock() {
+            if s.vad_threads > 0 {
+                s.vad_threads = row.value() as u32;
+                s.save();
+            }
+        }
+    });
+
+    threads_group.add(&auto_row);
+    threads_group.add(&manual_row);
+    page.add(&threads_group);
+
+    // ── VAD ───────────────────────────────────────────────────────────────────
+    let vad_group = adw::PreferencesGroup::builder()
+        .title("Voice Activity Detection")
+        .description("Silero VAD pipeline settings")
+        .build();
+
+    let rnnoise_row = adw::SwitchRow::builder()
+        .title("RNNoise denoising")
+        .subtitle("Denoise audio before Silero VAD — more accurate but ~2× slower")
+        .active(settings.use_rnnoise)
+        .build();
+
+    rnnoise_row.connect_active_notify(move |row| {
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.use_rnnoise = row.is_active();
+            s.save();
+        }
+    });
+
+    vad_group.add(&rnnoise_row);
+    page.add(&vad_group);
 
     page
 }

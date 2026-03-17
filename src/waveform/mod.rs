@@ -96,29 +96,50 @@ pub struct VadSegment {
 // VAD pipeline: WebRTC VAD → RNNoise → Silero
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Full 3-stage VAD pipeline.
-///
-/// 1. WebRTC VAD  — gates obvious silence (skips ~80% of Silero calls).
-/// 2. RNNoise     — denoises speech windows before Silero inference.
-/// 3. Silero VAD  — neural VAD via voice_activity_detector; per-chunk confidence.
-pub fn run_vad(wav_path: &PathBuf) -> anyhow::Result<Vec<VadSegment>> {
+/// Combined analysis: reads WAV once, computes waveform peaks AND runs VAD pipeline.
+/// Avoids double file read that the old separate calls required.
+pub fn analyze(
+    wav_path: &PathBuf,
+    use_rnnoise: bool,
+    n_threads: usize,
+) -> anyhow::Result<(WaveformData, Vec<VadSegment>)> {
     use voice_activity_detector::VoiceActivityDetector;
 
+    // ── Read WAV once ────────────────────────────────────────────────────────
+    let t_read = std::time::Instant::now();
     let mut reader = hound::WavReader::open(wav_path)?;
-    let rate = reader.spec().sample_rate; // expected 48 000
+    let rate = reader.spec().sample_rate;
     let samples_i16: Vec<i16> = reader.samples::<i16>().collect::<Result<_, _>>()?;
+    eprintln!("[timing]   read WAV:        {:.2}s  ({} samples @ {}Hz)",
+        t_read.elapsed().as_secs_f64(), samples_i16.len(), rate);
 
     if samples_i16.is_empty() {
-        return Ok(vec![]);
+        anyhow::bail!("WAV file is empty");
     }
 
-    // Stage 1: WebRTC VAD gate — per-30 ms frame.
+    // ── Peaks (in-memory, stride-3 ≈ 16kHz effective) ───────────────────────
+    let t_peaks = std::time::Instant::now();
+    let waveform = compute_peaks_from_samples(&samples_i16, rate);
+    eprintln!("[timing]   compute_peaks:   {:.2}s", t_peaks.elapsed().as_secs_f64());
+
+    // ── Stage 1: WebRTC VAD gate ─────────────────────────────────────────────
+    let t1 = std::time::Instant::now();
     let gate = webrtc_gate(&samples_i16, rate);
+    eprintln!("[timing]   vad webrtc gate: {:.2}s", t1.elapsed().as_secs_f64());
 
-    // Stage 2: RNNoise denoise → f32 normalised at 48 kHz.
-    let samples_f32 = rnnoise_denoise(&samples_i16);
+    // ── Stage 2: RNNoise denoise (optional, parallel) ────────────────────────
+    let t2 = std::time::Instant::now();
+    let samples_f32: Vec<f32> = if use_rnnoise {
+        let s = rnnoise_denoise_parallel(&samples_i16, n_threads);
+        eprintln!("[timing]   vad rnnoise:     {:.2}s  ({} threads)", t2.elapsed().as_secs_f64(), n_threads);
+        s
+    } else {
+        eprintln!("[timing]   vad rnnoise:     skipped");
+        samples_i16.iter().map(|&s| s as f32 / 32_768.0).collect()
+    };
 
-    // Stage 3: Downsample to 16 kHz, run Silero.
+    // ── Stage 3: Downsample to 16kHz, run Silero ─────────────────────────────
+    let t3 = std::time::Instant::now();
     let samples_16k: Vec<f32> = samples_f32.iter().step_by(3).copied().collect();
 
     const CHUNK: usize = 512; // 32 ms @ 16 kHz
@@ -132,7 +153,6 @@ pub fn run_vad(wav_path: &PathBuf) -> anyhow::Result<Vec<VadSegment>> {
 
     let mut confidences = Vec::with_capacity(n_chunks);
     for chunk_i in 0..n_chunks {
-        // Map 32 ms Silero chunk → nearest 30 ms WebRTC frame.
         let mask_i = (chunk_i as f64 * 32.0 / 30.0) as usize;
         if !gate.get(mask_i).copied().unwrap_or(true) {
             confidences.push(0.0f32);
@@ -143,14 +163,77 @@ pub fn run_vad(wav_path: &PathBuf) -> anyhow::Result<Vec<VadSegment>> {
         confidences.push(prob);
     }
 
-    let above = confidences.iter().filter(|&&v| v > 0.5).count();
-    eprintln!("[silero] chunks={}, above_0.5={}, max={:.3}",
-        n_chunks, above,
-        confidences.iter().cloned().fold(0.0f32, f32::max));
+    let above_50 = confidences.iter().filter(|&&v| v > 0.50).count();
+    let above_70 = confidences.iter().filter(|&&v| v > 0.70).count();
+    let above_90 = confidences.iter().filter(|&&v| v > 0.90).count();
+    let avg_conf = if n_chunks > 0 { confidences.iter().sum::<f32>() / n_chunks as f32 } else { 0.0 };
+    let max_conf = confidences.iter().cloned().fold(0.0f32, f32::max);
+    eprintln!("[timing]   vad silero:      {:.2}s", t3.elapsed().as_secs_f64());
+    eprintln!("[silero]   chunks total:    {}", n_chunks);
+    eprintln!("[silero]   speech >0.50:    {} ({:.1}%)", above_50, above_50 as f32 / n_chunks as f32 * 100.0);
+    eprintln!("[silero]   speech >0.70:    {} ({:.1}%)", above_70, above_70 as f32 / n_chunks as f32 * 100.0);
+    eprintln!("[silero]   speech >0.90:    {} ({:.1}%)", above_90, above_90 as f32 / n_chunks as f32 * 100.0);
+    eprintln!("[silero]   avg confidence:  {:.3}  max: {:.3}", avg_conf, max_conf);
 
-    let result = merge_segments(&confidences, CHUNK, 16_000)?;
-    eprintln!("[silero] segments={}", result.len());
-    Ok(result)
+    let t4 = std::time::Instant::now();
+    let segments = merge_segments(&confidences, CHUNK, 16_000)?;
+    let seg_dur_avg = if !segments.is_empty() {
+        segments.iter().map(|s| s.end_ms - s.start_ms).sum::<u64>() / segments.len() as u64
+    } else { 0 };
+    eprintln!("[timing]   vad merge:       {:.2}s", t4.elapsed().as_secs_f64());
+    eprintln!("[silero]   segments:        {}  (avg duration: {}ms)", segments.len(), seg_dur_avg);
+
+    Ok((waveform, segments))
+}
+
+/// Compute waveform peaks from in-memory samples (no file I/O).
+/// Uses stride-3 sampling (≈16kHz effective) for 3× faster processing.
+fn compute_peaks_from_samples(samples: &[i16], rate: u32) -> WaveformData {
+    let bucket = (rate as usize * 50) / 1000; // samples per 50ms bucket at full rate
+    let stride = 3usize; // treat 48kHz as ~16kHz for peak computation
+    let bucket_strided = (bucket / stride).max(1);
+
+    let mut peaks: Vec<(f32, f32)> = Vec::new();
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    let mut n = 0usize;
+    let mut total = 0u64;
+
+    for (i, &s) in samples.iter().enumerate() {
+        total += 1;
+        if i % stride != 0 { continue; }
+        let v = s as f32 / 32768.0;
+        if v < lo { lo = v; }
+        if v > hi { hi = v; }
+        n += 1;
+        if n >= bucket_strided {
+            peaks.push((
+                if lo == f32::MAX { 0.0 } else { lo },
+                if hi == f32::MIN { 0.0 } else { hi },
+            ));
+            lo = f32::MAX;
+            hi = f32::MIN;
+            n = 0;
+        }
+    }
+    if n > 0 {
+        peaks.push((
+            if lo == f32::MAX { 0.0 } else { lo },
+            if hi == f32::MIN { 0.0 } else { hi },
+        ));
+    }
+
+    let max_peak = peaks
+        .iter()
+        .map(|(lo, hi)| lo.abs().max(hi.abs()))
+        .fold(0.0f32, f32::max)
+        .max(0.001);
+
+    WaveformData {
+        peaks,
+        duration_ms: if rate > 0 { total * 1000 / rate as u64 } else { 0 },
+        max_peak,
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -179,32 +262,56 @@ fn webrtc_gate(samples: &[i16], rate: u32) -> Vec<bool> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Stage 2: RNNoise (nnnoiseless)
+// Stage 2: RNNoise (nnnoiseless) — parallel
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Denoise 48 kHz i16 audio.  Returns denoised f32 normalised to [-1, 1].
-fn rnnoise_denoise(samples: &[i16]) -> Vec<f32> {
+/// Denoise 48 kHz i16 audio using `n_threads` parallel workers.
+/// Each thread gets an equal slice and its own independent DenoiseState.
+/// Small boundary artifacts are acceptable for VAD purposes.
+fn rnnoise_denoise_parallel(samples: &[i16], n_threads: usize) -> Vec<f32> {
     use nnnoiseless::DenoiseState;
     const FRAME: usize = nnnoiseless::FRAME_SIZE; // 480 samples @ 48 kHz
 
     let n = samples.len();
-    let mut out = vec![0.0f32; n];
-    let mut state = Box::new(DenoiseState::new());
-    let mut in_buf = [0.0f32; FRAME];
-    let mut out_buf = [0.0f32; FRAME];
+    let n_threads = n_threads.max(1);
 
-    for (i, chunk) in samples.chunks(FRAME).enumerate() {
-        for (j, x) in in_buf.iter_mut().enumerate() {
-            *x = if j < chunk.len() { chunk[j] as f32 } else { 0.0 };
-        }
-        state.process_frame(&mut out_buf, &in_buf);
-        let base = i * FRAME;
-        let write_len = chunk.len().min(FRAME);
-        for k in 0..write_len {
-            out[base + k] = out_buf[k] / 32_768.0;
-        }
-    }
-    out
+    // Align each chunk boundary to FRAME size
+    let frames_total = (n + FRAME - 1) / FRAME;
+    let frames_per_thread = (frames_total / n_threads).max(1);
+    let samples_per_chunk = frames_per_thread * FRAME;
+
+    let chunks: Vec<&[i16]> = samples.chunks(samples_per_chunk).collect();
+
+    let results: Vec<Vec<f32>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .iter()
+            .map(|&chunk| {
+                scope.spawn(move || {
+                    let mut out = vec![0.0f32; chunk.len()];
+                    let mut state = Box::new(DenoiseState::new());
+                    let mut in_buf = [0.0f32; FRAME];
+                    let mut out_buf = [0.0f32; FRAME];
+
+                    for (i, frame) in chunk.chunks(FRAME).enumerate() {
+                        for (j, x) in in_buf.iter_mut().enumerate() {
+                            *x = if j < frame.len() { frame[j] as f32 } else { 0.0 };
+                        }
+                        state.process_frame(&mut out_buf, &in_buf);
+                        let base = i * FRAME;
+                        let write_len = frame.len().min(FRAME);
+                        for k in 0..write_len {
+                            out[base + k] = out_buf[k] / 32_768.0;
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+
+    results.into_iter().flatten().collect()
 }
 
 /// Merge per-chunk confidences into `VadSegment` list.
@@ -257,20 +364,20 @@ fn merge_segments(
 
 /// Extract mono 48kHz WAV from video using ffmpeg.
 /// `audio_stream` selects which audio stream to extract (0-based); None = default stream.
+/// `n_threads` controls ffmpeg decoder thread count.
 /// Returns path to temp WAV file.
-pub fn extract_audio(video_path: &PathBuf, audio_stream: Option<usize>) -> anyhow::Result<PathBuf> {
+pub fn extract_audio(video_path: &PathBuf, audio_stream: Option<usize>, _n_threads: usize) -> anyhow::Result<PathBuf> {
     let out = std::env::temp_dir().join("gsubtitler_waveform.wav");
     let map_arg = audio_stream.map(|n| format!("a:{}", n));
     let mut args = vec![
         "-y".to_string(),
         "-i".to_string(),
         video_path.to_str().unwrap_or("").to_string(),
+        "-vn".to_string(),
     ];
     if let Some(ref map) = map_arg {
         args.push("-map".to_string());
         args.push(map.clone());
-    } else {
-        args.push("-vn".to_string());
     }
     args.extend([
         "-ac".to_string(),

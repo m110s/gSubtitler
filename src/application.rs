@@ -78,6 +78,19 @@ mod imp {
 
             // Apply saved color scheme
             crate::settings::SETTINGS.lock().unwrap().apply_color_scheme();
+
+            // Detect CPU thread count
+            let detected = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4) as u32;
+            crate::settings::DETECTED_THREADS
+                .store(detected, std::sync::atomic::Ordering::Relaxed);
+            let manual = crate::settings::SETTINGS.lock().unwrap().vad_threads;
+            if manual == 0 {
+                eprintln!("[startup] CPU threads: {} (auto)", detected);
+            } else {
+                eprintln!("[startup] CPU threads: {} (manual, detected: {})", manual, detected);
+            }
         }
     }
 

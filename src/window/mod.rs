@@ -437,13 +437,19 @@ impl GSubtitlerWindow {
 
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<_> {
-                let wav = crate::waveform::extract_audio(&video_path, Some(audio_stream))?;
-                let peaks = crate::waveform::compute_peaks(&wav)?;
-                // Run VAD on the same WAV; non-fatal if it fails.
-                let vad = match crate::waveform::run_vad(&wav) {
-                    Ok(v) => v,
-                    Err(e) => { eprintln!("[vad] Failed: {e}"); vec![] }
-                };
+                let n_threads = crate::settings::effective_threads();
+                let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
+                eprintln!("[timing] Starting analysis: threads={}, rnnoise={}", n_threads, use_rnnoise);
+
+                let t0 = std::time::Instant::now();
+                let wav = crate::waveform::extract_audio(&video_path, Some(audio_stream), n_threads)?;
+                eprintln!("[timing] ffmpeg extract:  {:.2}s", t0.elapsed().as_secs_f64());
+
+                let t1 = std::time::Instant::now();
+                let (peaks, vad) = crate::waveform::analyze(&wav, use_rnnoise, n_threads)?;
+                eprintln!("[timing] analyze total:   {:.2}s", t1.elapsed().as_secs_f64());
+                eprintln!("[timing] TOTAL:            {:.2}s", t0.elapsed().as_secs_f64());
+
                 Ok((peaks, vad))
             })();
             loading_flag.store(false, Ordering::Relaxed);

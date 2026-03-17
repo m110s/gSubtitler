@@ -19,6 +19,11 @@ pub struct AppSettings {
     pub window_width: i32,
     pub window_height: i32,
 
+    // VAD
+    pub use_rnnoise: bool,
+    /// 0 = auto (use detected CPU thread count), >0 = manual override
+    pub vad_threads: u32,
+
     // Video
     pub hwdec: String,
     pub video_sync: String,
@@ -45,6 +50,8 @@ impl Default for AppSettings {
             max_recent_files: 10,
             window_width: 1400,
             window_height: 900,
+            use_rnnoise: false,
+            vad_threads: 0,
             hwdec: "auto".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
@@ -104,3 +111,17 @@ impl AppSettings {
 /// Global settings instance — loaded once at startup, updated on each pref change.
 pub static SETTINGS: once_cell::sync::Lazy<std::sync::Mutex<AppSettings>> =
     once_cell::sync::Lazy::new(|| std::sync::Mutex::new(AppSettings::load()));
+
+/// CPU thread count detected at startup. Used when vad_threads == 0 (auto).
+pub static DETECTED_THREADS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(4);
+
+/// Returns the effective thread count: manual setting if >0, else DETECTED_THREADS.
+pub fn effective_threads() -> usize {
+    let manual = SETTINGS.lock().unwrap().vad_threads;
+    if manual > 0 {
+        manual as usize
+    } else {
+        DETECTED_THREADS.load(std::sync::atomic::Ordering::Relaxed) as usize
+    }
+}
