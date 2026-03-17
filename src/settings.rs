@@ -16,6 +16,8 @@ pub struct AppSettings {
     pub video_area_draggable: bool,
     pub stats_font_size: u32,
     pub max_recent_files: u32,
+    pub window_width: i32,
+    pub window_height: i32,
 
     // Video
     pub hwdec: String,
@@ -41,6 +43,8 @@ impl Default for AppSettings {
             video_area_draggable: false,
             stats_font_size: 20,
             max_recent_files: 10,
+            window_width: 1400,
+            window_height: 900,
             hwdec: "auto".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),

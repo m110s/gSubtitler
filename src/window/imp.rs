@@ -1696,7 +1696,19 @@ fn format_time(seconds: f64, show_hours: bool) -> String {
 }
 
 impl WidgetImpl for GSubtitlerWindow {}
-impl WindowImpl for GSubtitlerWindow {}
+impl WindowImpl for GSubtitlerWindow {
+    fn close_request(&self) -> glib::Propagation {
+        let obj = self.obj();
+        let w = obj.width();
+        let h = obj.height();
+        if let Ok(mut s) = crate::settings::SETTINGS.lock() {
+            s.window_width = w;
+            s.window_height = h;
+            s.save();
+        }
+        self.parent_close_request()
+    }
+}
 impl ApplicationWindowImpl for GSubtitlerWindow {}
 impl AdwApplicationWindowImpl for GSubtitlerWindow {}
 

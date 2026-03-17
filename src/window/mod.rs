@@ -17,12 +17,16 @@ glib::wrapper! {
 
 impl GSubtitlerWindow {
     pub fn new(app: &adw::Application) -> Self {
+        let settings = crate::settings::SETTINGS.lock().unwrap();
+        let w = settings.window_width;
+        let h = settings.window_height;
+        drop(settings);
         glib::Object::builder()
             .property("application", app)
-            .property("default-width", 1400)
-            .property("default-height", 900)
+            .property("default-width", w)
+            .property("default-height", h)
             .property("width-request", 1400)
-            .property("height-request", 700)
+            .property("height-request", 900)
             .build()
     }
 
@@ -176,6 +180,9 @@ impl GSubtitlerWindow {
 
     pub fn load_video(&self, path: &PathBuf) {
         let imp = self.imp();
+
+        // Reset waveform and sync mode to initial state for new video
+        self.reset_waveform();
 
         // Reset volume tracking for new video
         imp.current_volume.set(100.0);
