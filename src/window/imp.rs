@@ -130,6 +130,7 @@ pub struct GSubtitlerWindow {
     pub waveform_drag_start_offset: Rc<Cell<f64>>,        // drag_offset at drag begin
     pub waveform_dragging: Rc<Cell<bool>>,                // true while DnD gesture is active
     pub waveform_analyze_btn: RefCell<Option<gtk::Button>>,
+    pub vad_segments: Arc<Mutex<Option<Vec<crate::waveform::VadSegment>>>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -218,6 +219,7 @@ impl Default for GSubtitlerWindow {
             waveform_drag_start_offset: Rc::new(Cell::new(0.0)),
             waveform_dragging: Rc::new(Cell::new(false)),
             waveform_analyze_btn: RefCell::new(None),
+            vad_segments: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -1089,6 +1091,7 @@ impl ObjectImpl for GSubtitlerWindow {
         // --- Waveform drawing area ---
         if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
             let data_arc = self.waveform_data.clone();
+            let vad_arc = self.vad_segments.clone();
             let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
             let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
             let subs_cell = Rc::clone(&self.waveform_subtitles);
@@ -1211,20 +1214,73 @@ impl ObjectImpl for GSubtitlerWindow {
             da.set_draw_func(move |_da, cr, width, height| {
                 let guard = data_arc.lock().unwrap();
                 let Some(ref data) = *guard else { return };
+                let vad_guard = vad_arc.lock().unwrap();
+                let vad: &[crate::waveform::VadSegment] =
+                    vad_guard.as_deref().unwrap_or(&[]);
 
                 let window_ms = zoom_cell.get();
                 let scroll = scroll_cell.get();
+                let w = width as f64;
+                let h = height as f64;
+
+                // Zone layout (pixels):
+                //   [0 .. amp_h]          — amplitude (70%)
+                //   [amp_h .. sub_y]      — VAD segments (15%)
+                //   [sub_y .. h]          — subtitle blocks (15%)
+                let amp_h = (h * 0.70).floor();
+                let vad_h = (h * 0.15).floor();
+                let sub_y = amp_h + vad_h;
+                let sub_h = h - sub_y;
+
+                // Thin separator lines between zones
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
+                cr.set_line_width(1.0);
+                cr.move_to(0.0, amp_h + 0.5);
+                cr.line_to(w, amp_h + 0.5);
+                let _ = cr.stroke();
+                cr.move_to(0.0, sub_y + 0.5);
+                cr.line_to(w, sub_y + 0.5);
+                let _ = cr.stroke();
 
                 let start_ms = scroll;
                 let end_ms = scroll + window_ms;
                 let peaks = data.peaks_for_range(start_ms, end_ms, width as usize);
 
-                let mid = height as f64 / 2.0;
-                let scale = mid * 0.92 / data.max_peak as f64;
-                let w = width as f64;
-                let h = height as f64;
+                // --- Zone 1: Amplitude (top 60%) ---
+                let amp_mid = amp_h / 2.0;
+                let scale = amp_mid * 0.92 / data.max_peak as f64;
+                cr.set_source_rgb(0.35, 0.35, 0.45);
+                for (x, (lo, hi)) in peaks.iter().enumerate() {
+                    let y_top = (amp_mid - *hi as f64 * scale).max(0.0);
+                    let y_bot = (amp_mid - *lo as f64 * scale).min(amp_h);
+                    cr.rectangle(x as f64, y_top, 1.0, (y_bot - y_top).max(1.0));
+                }
+                let _ = cr.fill();
 
-                // Subtitle markers (drawn first, behind amplitude)
+                // --- Zone 2: VAD segments (middle 20%) ---
+                // Three shades of blue by confidence:
+                //   > 0.80 → dark blue  (high confidence)
+                //   > 0.55 → mid blue   (moderate)
+                //   else   → light blue (low)
+                for seg in vad.iter() {
+                    if (seg.end_ms as f64) < start_ms || (seg.start_ms as f64) > end_ms {
+                        continue;
+                    }
+                    let x0 = ((seg.start_ms as f64 - scroll) / window_ms * w).max(-1.0);
+                    let x1 = ((seg.end_ms   as f64 - scroll) / window_ms * w).min(w + 1.0);
+                    let rect_w = (x1 - x0).max(2.0);
+                    if seg.confidence > 0.80 {
+                        cr.set_source_rgba(0.08, 0.25, 0.82, 0.90); // dark blue
+                    } else if seg.confidence > 0.55 {
+                        cr.set_source_rgba(0.18, 0.45, 0.90, 0.80); // mid blue
+                    } else {
+                        cr.set_source_rgba(0.35, 0.65, 1.00, 0.65); // light blue
+                    }
+                    cr.rectangle(x0, amp_h, rect_w, vad_h);
+                    let _ = cr.fill();
+                }
+
+                // --- Zone 3: Subtitle blocks (bottom 20%) ---
                 {
                     let subs = subs_cell.borrow();
                     let selected = selected_cell.get();
@@ -1232,78 +1288,123 @@ impl ObjectImpl for GSubtitlerWindow {
 
                     for (i, &(sub_start, sub_end)) in subs.iter().enumerate() {
                         let is_selected = selected == i as i32;
-                        let effective_start = if is_selected { sub_start as f64 + drag_ms_cell.get() } else { sub_start as f64 };
-                        let effective_end = if is_selected { sub_end as f64 + drag_ms_cell.get() } else { sub_end as f64 };
+                        let effective_start = if is_selected {
+                            sub_start as f64 + drag_ms_cell.get()
+                        } else {
+                            sub_start as f64
+                        };
+                        let effective_end = if is_selected {
+                            sub_end as f64 + drag_ms_cell.get()
+                        } else {
+                            sub_end as f64
+                        };
                         let x0 = ((effective_start - scroll) / window_ms * w).max(-1.0);
                         let x1 = ((effective_end - scroll) / window_ms * w).min(w + 1.0);
-                        if x1 < 0.0 || x0 > w { continue; }
+                        if x1 < 0.0 || x0 > w {
+                            continue;
+                        }
                         let rect_w = (x1 - x0).max(2.0);
 
                         let is_active = playhead_ms >= sub_start as f64
                             && playhead_ms <= sub_end as f64;
 
                         if is_selected {
-                            // Selected: amber/orange
-                            cr.set_source_rgba(1.0, 0.60, 0.10, 0.45);
+                            cr.set_source_rgba(1.0, 0.60, 0.10, 0.85); // amber
                         } else if is_active {
-                            // Active (playhead inside): bright blue
-                            cr.set_source_rgba(0.35, 0.60, 1.0, 0.45);
+                            cr.set_source_rgba(0.35, 0.80, 0.35, 0.85); // bright green (playing)
+                        } else if !vad.is_empty() {
+                            // Color by alignment with nearest VAD segment start.
+                            // offset = sub_start - nearest_vad_start  (negative = subtitle is early)
+                            let nearest = vad
+                                .iter()
+                                .filter(|s| s.confidence > 0.55)
+                                .min_by_key(|s| {
+                                    (s.start_ms as i64 - sub_start as i64).unsigned_abs()
+                                });
+                            match nearest {
+                                None => cr.set_source_rgba(0.35, 0.60, 1.0, 0.60),
+                                Some(seg) => {
+                                    let offset =
+                                        sub_start as i64 - seg.start_ms as i64;
+                                    match offset {
+                                        -200..=150 =>
+                                            cr.set_source_rgba(0.25, 0.78, 0.32, 0.85), // green
+                                        -300..=-201 | 151..=400 =>
+                                            cr.set_source_rgba(0.92, 0.78, 0.18, 0.85), // yellow
+                                        _ =>
+                                            cr.set_source_rgba(0.88, 0.28, 0.22, 0.85), // red
+                                    }
+                                }
+                            }
                         } else {
-                            // Regular: dim blue
-                            cr.set_source_rgba(0.35, 0.60, 1.0, 0.18);
+                            cr.set_source_rgba(0.35, 0.60, 1.0, 0.60); // blue (no VAD yet)
                         }
-                        cr.rectangle(x0, 0.0, rect_w, h);
+                        cr.rectangle(x0, sub_y, rect_w, sub_h);
                         let _ = cr.fill();
+
+                        // Show subtitle index if block is wide enough
+                        if rect_w > 20.0 {
+                            cr.set_source_rgba(1.0, 1.0, 1.0, 0.85);
+                            cr.select_font_face(
+                                "Sans",
+                                gtk::cairo::FontSlant::Normal,
+                                gtk::cairo::FontWeight::Normal,
+                            );
+                            cr.set_font_size(9.0);
+                            let _ = cr.move_to(
+                                (x0 + 3.0).min(w - 4.0),
+                                sub_y + sub_h * 0.72,
+                            );
+                            let _ = cr.show_text(&format!("{}", i + 1));
+                        }
                     }
 
-                    // Show drag offset label above selected marker
+                    // Drag offset label
                     let drag_offset = drag_ms_cell.get();
                     if drag_offset.abs() > 1.0 {
-                        if let Some(&(sub_start, _)) = subs.get(selected as usize).filter(|_| selected >= 0) {
-                            let marker_x = ((sub_start as f64 + drag_offset - scroll) / window_ms * w)
-                                .clamp(30.0, w - 30.0);
+                        if let Some(&(sub_start, _)) =
+                            subs.get(selected as usize).filter(|_| selected >= 0)
+                        {
+                            let marker_x =
+                                ((sub_start as f64 + drag_offset - scroll) / window_ms * w)
+                                    .clamp(30.0, w - 30.0);
                             cr.set_source_rgba(1.0, 0.85, 0.4, 0.95);
-                            cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+                            cr.select_font_face(
+                                "Sans",
+                                gtk::cairo::FontSlant::Normal,
+                                gtk::cairo::FontWeight::Bold,
+                            );
                             cr.set_font_size(11.0);
                             let label = if drag_offset >= 0.0 {
                                 format!("+{:.0}ms", drag_offset)
                             } else {
                                 format!("{:.0}ms", drag_offset)
                             };
-                            let _ = cr.move_to(marker_x - 20.0, 20.0);
+                            let _ = cr.move_to(marker_x - 20.0, amp_h - 4.0);
                             let _ = cr.show_text(&label);
                         }
                     }
                 }
 
-                // Amplitude bars
-                cr.set_source_rgb(0.35, 0.35, 0.45);
-                for (x, (lo, hi)) in peaks.iter().enumerate() {
-                    let y_top = (mid - *hi as f64 * scale).max(0.0);
-                    let y_bot = (mid - *lo as f64 * scale).min(height as f64);
-                    cr.rectangle(x as f64, y_top, 1.0, (y_bot - y_top).max(1.0));
-                }
-                let _ = cr.fill();
-
-                // Playhead — fixed at center, triangle marker + vertical line (orange)
+                // --- Playhead — spans all zones ---
                 {
-                    let x = (width as f64 / 2.0).floor() + 0.5;
-                    let tri_w = 8.0; // half-width of triangle base
-                    let tri_h = 14.0; // height of triangle
+                    let x = (w / 2.0).floor() + 0.5;
+                    let tri_w = 8.0;
+                    let tri_h = 12.0;
 
                     cr.set_source_rgb(1.0, 0.55, 0.0); // orange
 
-                    // Downward-pointing triangle at top
+                    // Downward triangle at top
                     cr.move_to(x - tri_w, 0.0);
                     cr.line_to(x + tri_w, 0.0);
                     cr.line_to(x, tri_h);
                     cr.close_path();
                     let _ = cr.fill();
 
-                    // Vertical line from triangle tip to bottom
-                    cr.set_line_width(2.0);
+                    // Vertical line through all zones
+                    cr.set_line_width(1.5);
                     cr.move_to(x, tri_h);
-                    cr.line_to(x, height as f64);
+                    cr.line_to(x, h);
                     let _ = cr.stroke();
                 }
             });

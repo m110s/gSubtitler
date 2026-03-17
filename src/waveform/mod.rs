@@ -79,6 +79,182 @@ impl WaveformData {
     }
 }
 
+/// VAD (voice activity detection) segment.
+#[derive(Debug, Clone)]
+pub struct VadSegment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// Confidence 0.0–1.0, derived from SNR.
+    /// Maps to waveform colours:
+    ///   > 0.80 → dark blue  (high confidence)
+    ///   > 0.55 → mid blue   (moderate confidence)
+    ///   else   → light blue (low confidence)
+    pub confidence: f32,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VAD pipeline: WebRTC VAD → RNNoise → Silero
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Full 3-stage VAD pipeline.
+///
+/// 1. WebRTC VAD  — gates obvious silence (skips ~80% of Silero calls).
+/// 2. RNNoise     — denoises speech windows before Silero inference.
+/// 3. Silero VAD  — neural VAD via voice_activity_detector; per-chunk confidence.
+pub fn run_vad(wav_path: &PathBuf) -> anyhow::Result<Vec<VadSegment>> {
+    use voice_activity_detector::VoiceActivityDetector;
+
+    let mut reader = hound::WavReader::open(wav_path)?;
+    let rate = reader.spec().sample_rate; // expected 48 000
+    let samples_i16: Vec<i16> = reader.samples::<i16>().collect::<Result<_, _>>()?;
+
+    if samples_i16.is_empty() {
+        return Ok(vec![]);
+    }
+
+    // Stage 1: WebRTC VAD gate — per-30 ms frame.
+    let gate = webrtc_gate(&samples_i16, rate);
+
+    // Stage 2: RNNoise denoise → f32 normalised at 48 kHz.
+    let samples_f32 = rnnoise_denoise(&samples_i16);
+
+    // Stage 3: Downsample to 16 kHz, run Silero.
+    let samples_16k: Vec<f32> = samples_f32.iter().step_by(3).copied().collect();
+
+    const CHUNK: usize = 512; // 32 ms @ 16 kHz
+    let n_chunks = samples_16k.len() / CHUNK;
+
+    let mut vad = VoiceActivityDetector::builder()
+        .sample_rate(16000)
+        .chunk_size(CHUNK)
+        .build()
+        .map_err(|e| anyhow::anyhow!("VAD init failed: {e}"))?;
+
+    let mut confidences = Vec::with_capacity(n_chunks);
+    for chunk_i in 0..n_chunks {
+        // Map 32 ms Silero chunk → nearest 30 ms WebRTC frame.
+        let mask_i = (chunk_i as f64 * 32.0 / 30.0) as usize;
+        if !gate.get(mask_i).copied().unwrap_or(true) {
+            confidences.push(0.0f32);
+            continue;
+        }
+        let start = chunk_i * CHUNK;
+        let prob = vad.predict(samples_16k[start..start + CHUNK].iter().copied());
+        confidences.push(prob);
+    }
+
+    let above = confidences.iter().filter(|&&v| v > 0.5).count();
+    eprintln!("[silero] chunks={}, above_0.5={}, max={:.3}",
+        n_chunks, above,
+        confidences.iter().cloned().fold(0.0f32, f32::max));
+
+    let result = merge_segments(&confidences, CHUNK, 16_000)?;
+    eprintln!("[silero] segments={}", result.len());
+    Ok(result)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Stage 1: WebRTC VAD
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Returns one bool per 30 ms frame: `true` = possibly speech.
+fn webrtc_gate(samples: &[i16], rate: u32) -> Vec<bool> {
+    use webrtc_vad::{Vad, VadMode};
+    let Ok(mut vad) = Vad::new(rate as i32) else {
+        let n = samples.len() / (rate as usize * 30 / 1_000);
+        return vec![true; n];
+    };
+    let _ = vad.fvad_set_mode(VadMode::Aggressive);
+    let frame_len = rate as usize * 30 / 1_000; // 1440 samples @ 48 kHz
+    samples
+        .chunks(frame_len)
+        .map(|frame| {
+            if frame.len() == frame_len {
+                vad.is_voice_segment(frame).unwrap_or(false)
+            } else {
+                false
+            }
+        })
+        .collect()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Stage 2: RNNoise (nnnoiseless)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Denoise 48 kHz i16 audio.  Returns denoised f32 normalised to [-1, 1].
+fn rnnoise_denoise(samples: &[i16]) -> Vec<f32> {
+    use nnnoiseless::DenoiseState;
+    const FRAME: usize = nnnoiseless::FRAME_SIZE; // 480 samples @ 48 kHz
+
+    let n = samples.len();
+    let mut out = vec![0.0f32; n];
+    let mut state = Box::new(DenoiseState::new());
+    let mut in_buf = [0.0f32; FRAME];
+    let mut out_buf = [0.0f32; FRAME];
+
+    for (i, chunk) in samples.chunks(FRAME).enumerate() {
+        for (j, x) in in_buf.iter_mut().enumerate() {
+            *x = if j < chunk.len() { chunk[j] as f32 } else { 0.0 };
+        }
+        state.process_frame(&mut out_buf, &in_buf);
+        let base = i * FRAME;
+        let write_len = chunk.len().min(FRAME);
+        for k in 0..write_len {
+            out[base + k] = out_buf[k] / 32_768.0;
+        }
+    }
+    out
+}
+
+/// Merge per-chunk confidences into `VadSegment` list.
+fn merge_segments(
+    confidences: &[f32],
+    chunk_samples: usize,
+    rate_16k: u32,
+) -> anyhow::Result<Vec<VadSegment>> {
+    let chunk_ms = chunk_samples as u64 * 1_000 / rate_16k as u64; // 32 ms
+    let threshold = 0.5f32;
+    let gap_chunks = 10usize; // ~320 ms gap tolerance
+    let min_chunks = 5usize; // ~160 ms minimum segment
+
+    let mut segments = Vec::new();
+    let n = confidences.len();
+    let mut i = 0;
+
+    while i < n {
+        if confidences[i] < threshold {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut end = i + 1;
+        while end < n {
+            if confidences[end] >= threshold {
+                end += 1;
+            } else {
+                let gap_end = (end + gap_chunks).min(n);
+                if confidences[end..gap_end].iter().any(|&v| v >= threshold) {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        if end - start >= min_chunks {
+            let avg = confidences[start..end].iter().sum::<f32>() / (end - start) as f32;
+            segments.push(VadSegment {
+                start_ms: start as u64 * chunk_ms,
+                end_ms: end as u64 * chunk_ms,
+                confidence: avg.clamp(0.0, 1.0),
+            });
+        }
+        i = end;
+    }
+
+    Ok(segments)
+}
+
 /// Extract mono 48kHz WAV from video using ffmpeg.
 /// `audio_stream` selects which audio stream to extract (0-based); None = default stream.
 /// Returns path to temp WAV file.

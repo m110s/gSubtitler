@@ -398,6 +398,7 @@ impl GSubtitlerWindow {
         use std::sync::atomic::Ordering;
         let imp = self.imp();
         *imp.waveform_data.lock().unwrap() = None;
+        *imp.vad_segments.lock().unwrap() = None;
         imp.waveform_loading.store(false, Ordering::Relaxed);
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
@@ -412,22 +413,33 @@ impl GSubtitlerWindow {
 
         // Reset old data
         *imp.waveform_data.lock().unwrap() = None;
+        *imp.vad_segments.lock().unwrap() = None;
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
         imp.waveform_loading.store(true, Ordering::Relaxed);
 
         let data_arc = imp.waveform_data.clone();
+        let vad_arc = imp.vad_segments.clone();
         let loading_flag = imp.waveform_loading.clone();
         let audio_stream = imp.selected_audio_stream.get();
 
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<_> {
                 let wav = crate::waveform::extract_audio(&video_path, Some(audio_stream))?;
-                crate::waveform::compute_peaks(&wav)
+                let peaks = crate::waveform::compute_peaks(&wav)?;
+                // Run VAD on the same WAV; non-fatal if it fails.
+                let vad = match crate::waveform::run_vad(&wav) {
+                    Ok(v) => v,
+                    Err(e) => { eprintln!("[vad] Failed: {e}"); vec![] }
+                };
+                Ok((peaks, vad))
             })();
             loading_flag.store(false, Ordering::Relaxed);
             match result {
-                Ok(data) => *data_arc.lock().unwrap() = Some(data),
+                Ok((data, vad)) => {
+                    *data_arc.lock().unwrap() = Some(data);
+                    *vad_arc.lock().unwrap() = Some(vad);
+                }
                 Err(e) => eprintln!("[waveform] Extraction failed: {e}"),
             }
         });
