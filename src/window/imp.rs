@@ -1016,22 +1016,6 @@ impl ObjectImpl for GSubtitlerWindow {
             osd.set_visible(false);
             osd.set_can_target(false); // don't capture mouse events
 
-            let css = gtk::CssProvider::new();
-            css.load_from_string(
-                ".volume-osd { \
-                    background: transparent; \
-                    color: white; \
-                    font-size: 1.4em; \
-                    font-weight: bold; \
-                    text-shadow: 1px 1px 4px rgba(0,0,0,0.9); \
-                }",
-            );
-            gtk::style_context_add_provider_for_display(
-                &gtk::prelude::WidgetExt::display(&osd),
-                &css,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-
             overlay.add_overlay(&osd);
             self.volume_osd_label.replace(Some(osd));
             self.video_overlay.replace(Some(overlay));
@@ -1464,11 +1448,9 @@ impl ObjectImpl for GSubtitlerWindow {
                                 (marker_x - text_w - 6.0).max(2.0)
                             };
 
-                            // Accent color from theme, fallback to Adwaita blue
-                            let (ar, ag, ab) = _da.style_context()
-                                .lookup_color("accent_color")
-                                .map(|c| (c.red() as f64, c.green() as f64, c.blue() as f64))
-                                .unwrap_or((0.208, 0.518, 0.894));
+                            // Accent color from libadwaita StyleManager
+                            let accent_rgba = adw::StyleManager::default().accent_color().to_rgba();
+                            let (ar, ag, ab) = (accent_rgba.red() as f64, accent_rgba.green() as f64, accent_rgba.blue() as f64);
                             cr.set_source_rgba(ar, ag, ab, 1.0);
                             let _ = cr.move_to(text_x, text_y);
                             let _ = cr.show_text(&label);
