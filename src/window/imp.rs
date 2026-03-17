@@ -1433,20 +1433,38 @@ impl ObjectImpl for GSubtitlerWindow {
                         {
                             let marker_x =
                                 ((sub_start as f64 + drag_offset - scroll) / window_ms * w)
-                                    .clamp(30.0, w - 30.0);
-                            cr.set_source_rgba(1.0, 0.85, 0.4, 0.95);
-                            cr.select_font_face(
-                                "Sans",
-                                gtk::cairo::FontSlant::Normal,
-                                gtk::cairo::FontWeight::Bold,
-                            );
-                            cr.set_font_size(11.0);
+                                    .clamp(0.0, w);
+
                             let label = if drag_offset >= 0.0 {
                                 format!("+{:.0}ms", drag_offset)
                             } else {
                                 format!("{:.0}ms", drag_offset)
                             };
-                            let _ = cr.move_to(marker_x - 20.0, amp_h - 4.0);
+
+                            cr.select_font_face("Sans",
+                                gtk::cairo::FontSlant::Normal,
+                                gtk::cairo::FontWeight::Normal);
+                            cr.set_font_size(12.0);
+
+                            let Ok(extents) = cr.text_extents(&label) else { return };
+                            let text_w = extents.width();
+                            let text_h = extents.height();
+                            let text_y = text_h + 8.0; // near top with offset
+
+                            // + → desno od markera, - → levo
+                            let text_x = if drag_offset >= 0.0 {
+                                (marker_x + 6.0).min(w - text_w - 2.0)
+                            } else {
+                                (marker_x - text_w - 6.0).max(2.0)
+                            };
+
+                            // Accent color from theme, fallback to Adwaita blue
+                            let (ar, ag, ab) = _da.style_context()
+                                .lookup_color("accent_color")
+                                .map(|c| (c.red() as f64, c.green() as f64, c.blue() as f64))
+                                .unwrap_or((0.208, 0.518, 0.894));
+                            cr.set_source_rgba(ar, ag, ab, 1.0);
+                            let _ = cr.move_to(text_x, text_y);
                             let _ = cr.show_text(&label);
                         }
                     }
