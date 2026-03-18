@@ -74,10 +74,18 @@ impl PlayerWrapper {
         Ok(())
     }
 
-    pub fn load_subtitle(&mut self, path: &str) -> Result<(), MpvEngineError> {
+    pub fn load_subtitle(&mut self, path: &str) -> Result<i64, MpvEngineError> {
         self.mpv_wrapper.load_subtitle(path)
-            .map_err(|e| MpvEngineError(e))?;
-        Ok(())
+            .map_err(|e| MpvEngineError(e))
+    }
+
+    pub fn remove_subtitle_track(&mut self, id: i64) {
+        self.mpv_wrapper.remove_subtitle_track(id);
+    }
+
+    pub fn reload_subtitle(&mut self) -> Result<(), MpvEngineError> {
+        self.mpv_wrapper.reload_subtitle()
+            .map_err(|e| MpvEngineError(e))
     }
 
     pub fn play(&mut self) -> Result<(), MpvEngineError> {

@@ -773,11 +773,23 @@ impl GSubtitlerWindow {
         drop(entries);
         self.update_sidebar_stats();
 
-        // Load subtitle into mpv for on-screen display
+        // Load subtitle into mpv for on-screen display (replace previous external track)
         if imp.has_video.get() {
             if let Some(path_str) = path.to_str() {
                 if let Ok(mut p) = imp.player.try_borrow_mut() {
-                    let _ = p.load_subtitle(path_str);
+                    // Remove previous external subtitle track first
+                    if let Some(old_id) = imp.ext_sub_track_id.get() {
+                        eprintln!("[subtitle] removing old track id={}", old_id);
+                        p.remove_subtitle_track(old_id);
+                        imp.ext_sub_track_id.set(None);
+                    }
+                    match p.load_subtitle(path_str) {
+                        Ok(track_id) => {
+                            eprintln!("[subtitle] loaded track id={}", track_id);
+                            imp.ext_sub_track_id.set(Some(track_id));
+                        }
+                        Err(e) => eprintln!("[subtitle] load failed: {}", e.0),
+                    }
                 }
             }
         }
@@ -1015,6 +1027,15 @@ impl GSubtitlerWindow {
         drop(entries);
         self.update_sidebar_stats();
 
+        // Sync waveform subtitle markers with updated entries
+        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
+            .borrow()
+            .iter()
+            .map(|e| (e.start_ms, e.end_ms))
+            .collect();
+        imp.waveform_sub_drag_ms.set(0.0);
+        imp.waveform_selected_idx.set(-1);
+
         self.mark_subtitle_modified();
     }
 
@@ -1086,9 +1107,28 @@ impl GSubtitlerWindow {
             .spacing(8)
             .margin_top(8)
             .margin_bottom(8)
-            .margin_start(12)
+            .margin_start(8)
             .margin_end(12)
             .build();
+
+        // VAD indicator — always 4px wide, colored only when VAD mode active
+        let vad_indicator = gtk::Box::builder()
+            .width_request(4)
+            .css_classes(["vad-indicator"])
+            .valign(gtk::Align::Fill)
+            .build();
+        let vad_score = imp.vad_scores.borrow().get(idx).copied().unwrap_or(0);
+        let vad_class = match (imp.sync_mode.get(), vad_score) {
+            (2, 1) => "vad-good",
+            (2, 2) => "vad-partial",
+            (2, 3) => "vad-miss",
+            (2, 4) => "vad-unknown",
+            _ => "",
+        };
+        if !vad_class.is_empty() {
+            vad_indicator.add_css_class(vad_class);
+        }
+        row_box.append(&vad_indicator);
 
         let index_label = gtk::Label::builder()
             .label(&entry.index.to_string())
@@ -1410,10 +1450,39 @@ impl GSubtitlerWindow {
             return;
         }
 
+        // Debug: print sync points
+        for (i, pt) in points.iter().enumerate() {
+            eprintln!("[sync] point {}: idx={}, original={}ms, target={}ms (delta={}ms)",
+                i, pt.subtitle_index, pt.original_ms, pt.target_ms,
+                pt.target_ms as i64 - pt.original_ms as i64);
+        }
+
+        // Debug: print sync point entries BEFORE
+        {
+            let entries = imp.subtitle_entries.borrow();
+            for pt in &points {
+                if let Some(e) = entries.get(pt.subtitle_index) {
+                    eprintln!("[sync] BEFORE idx={}: start={}ms end={}ms",
+                        pt.subtitle_index, e.start_ms, e.end_ms);
+                }
+            }
+        }
+
         // Apply piecewise sync to entries
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
             utils::apply_piecewise_sync(&mut entries, &points);
+        }
+
+        // Debug: print sync point entries AFTER
+        {
+            let entries = imp.subtitle_entries.borrow();
+            for pt in &points {
+                if let Some(e) = entries.get(pt.subtitle_index) {
+                    eprintln!("[sync] AFTER  idx={}: start={}ms end={}ms (expected start={}ms)",
+                        pt.subtitle_index, e.start_ms, e.end_ms, pt.target_ms);
+                }
+            }
         }
 
         // Update waveform markers to reflect new subtitle positions
@@ -1434,23 +1503,40 @@ impl GSubtitlerWindow {
             self.refresh_subtitle_row(i);
         }
 
-        // Reload subtitle in mpv using a temp UTF-8 file (mpv expects UTF-8)
+        // Write updated subtitle to disk (same encoding/line-ending as original) and reload in mpv
         if imp.has_video.get() {
             if let Some(ref path) = *imp.subtitle_path.borrow() {
-                let content = utils::serialize_srt(&imp.subtitle_entries.borrow());
-                if let Err(e) = std::fs::write(path, content.as_bytes()) {
-                    self.show_toast(&format!("Failed to write temp subtitle: {}", e));
+                let mut content = utils::serialize_srt(&imp.subtitle_entries.borrow());
+                let line_ending = imp.subtitle_line_ending.borrow().clone();
+                if line_ending == "CRLF" {
+                    content = content.replace('\n', "\r\n");
+                }
+                let encoding = imp.subtitle_encoding.borrow().clone();
+                let bytes = utils::encode_string(&content, &encoding);
+                eprintln!("[sync] writing {} bytes ({}, {})", bytes.len(), encoding, line_ending);
+                if let Err(e) = std::fs::write(path, &bytes) {
+                    self.show_toast(&format!("Failed to write subtitle: {}", e));
                     return;
                 }
                 if let Some(path_str) = path.to_str() {
                     if let Ok(mut p) = imp.player.try_borrow_mut() {
-                        let _ = p.load_subtitle(path_str);
+                        if let Some(old_id) = imp.ext_sub_track_id.get() {
+                            p.remove_subtitle_track(old_id);
+                        }
+                        match p.load_subtitle(path_str) {
+                            Ok(track_id) => {
+                                eprintln!("[sync] reloaded subtitle track id={}", track_id);
+                                imp.ext_sub_track_id.set(Some(track_id));
+                            }
+                            Err(e) => eprintln!("[sync] reload failed: {}", e.0),
+                        }
                     }
                 }
             }
         }
 
         self.update_sync_ui();
+        self.compute_vad_scores();
         self.mark_subtitle_modified();
 
         self.show_toast(&format!(
@@ -1458,6 +1544,61 @@ impl GSubtitlerWindow {
             points.len(),
             entries_len
         ));
+    }
+
+    /// Compute VAD alignment score for each subtitle (only when sync_mode == 2).
+    /// Score: 0=none, 1=good(<250ms), 2=partial(250-600ms), 3=miss(600-1500ms), 4=unknown(>1500ms)
+    pub fn compute_vad_scores(&self) {
+        let imp = self.imp();
+        let mut scores = imp.vad_scores.borrow_mut();
+        let entries = imp.subtitle_entries.borrow();
+        scores.clear();
+
+        if imp.sync_mode.get() != 2 {
+            drop(scores);
+            drop(entries);
+            self.refresh_all_vad_indicators();
+            return;
+        }
+
+        let vad_guard = imp.vad_segments.lock().unwrap();
+        let Some(ref vad) = *vad_guard else {
+            drop(scores);
+            drop(entries);
+            self.refresh_all_vad_indicators();
+            return;
+        };
+
+        for entry in entries.iter() {
+            let start = entry.start_ms as f64;
+            // Find nearest VAD segment start to this subtitle's start
+            let min_dist = vad.iter()
+                .map(|seg| (seg.start_ms as f64 - start).abs())
+                .fold(f64::MAX, f64::min);
+
+            let score = if min_dist < 250.0 {
+                1 // good
+            } else if min_dist < 600.0 {
+                2 // partial
+            } else if min_dist < 1500.0 {
+                3 // miss
+            } else {
+                4 // unknown / no speech nearby
+            };
+            scores.push(score);
+        }
+
+        drop(scores);
+        drop(entries);
+        drop(vad_guard);
+        self.refresh_all_vad_indicators();
+    }
+
+    fn refresh_all_vad_indicators(&self) {
+        let count = self.imp().subtitle_entries.borrow().len();
+        for i in 0..count {
+            self.refresh_subtitle_row(i);
+        }
     }
 
     fn save_subtitle(&self) {

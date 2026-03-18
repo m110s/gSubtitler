@@ -404,7 +404,7 @@ impl MpvWrapper {
         }
     }
 
-    pub fn load_subtitle(&self, path: &str) -> Result<(), String> {
+    pub fn load_subtitle(&self, path: &str) -> Result<i64, String> {
         unsafe {
             if self.mpv_ctx.is_null() {
                 return Err("MPV not initialized".into());
@@ -425,6 +425,46 @@ impl MpvWrapper {
             let vis_val = CString::new("yes").unwrap();
             mpv_set_property_string(self.mpv_ctx, vis_prop.as_ptr(), vis_val.as_ptr());
 
+            // Read the current subtitle track ID (sid)
+            let sid_prop = CString::new("sid").unwrap();
+            let mut sid: i64 = 0;
+            mpv_get_property(
+                self.mpv_ctx,
+                sid_prop.as_ptr(),
+                mpv_format_MPV_FORMAT_INT64,
+                &mut sid as *mut _ as *mut c_void,
+            );
+            Ok(sid)
+        }
+    }
+
+    /// Remove a subtitle track by its mpv track ID.
+    pub fn remove_subtitle_track(&self, id: i64) {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return;
+            }
+            let cmd = CString::new("sub-remove").unwrap();
+            let id_str = CString::new(id.to_string()).unwrap();
+            let args = [cmd.as_ptr(), id_str.as_ptr(), ptr::null()];
+            let rc = mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
+            eprintln!("[mpv] sub-remove id={} rc={}", id, rc);
+        }
+    }
+
+    /// Reload the currently active subtitle track from disk.
+    pub fn reload_subtitle(&self) -> Result<(), String> {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return Err("MPV not initialized".into());
+            }
+            let cmd = CString::new("sub-reload").unwrap();
+            let args = [cmd.as_ptr(), ptr::null()];
+            let rc = mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
+            eprintln!("[mpv] sub-reload rc={}", rc);
+            if rc < 0 {
+                return Err(format!("sub-reload failed: {}", rc));
+            }
             Ok(())
         }
     }

@@ -137,6 +137,10 @@ pub struct GSubtitlerWindow {
     pub waveform_dragging: Rc<Cell<bool>>,                // true while DnD gesture is active
     pub waveform_analyze_btn: RefCell<Option<gtk::Button>>,
     pub vad_segments: Arc<Mutex<Option<Vec<crate::waveform::VadSegment>>>>,
+    // VAD alignment scores per subtitle: 0=none, 1=good, 2=partial, 3=miss, 4=unknown
+    pub vad_scores: Rc<RefCell<Vec<u8>>>,
+    // External subtitle track ID in mpv (for replace-on-sync)
+    pub ext_sub_track_id: Cell<Option<i64>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -230,6 +234,8 @@ impl Default for GSubtitlerWindow {
             waveform_dragging: Rc::new(Cell::new(false)),
             waveform_analyze_btn: RefCell::new(None),
             vad_segments: Arc::new(Mutex::new(None)),
+            vad_scores: Rc::new(RefCell::new(Vec::new())),
+            ext_sub_track_id: Cell::new(None),
         }
     }
 }
@@ -1592,8 +1598,13 @@ impl ObjectImpl for GSubtitlerWindow {
                         if let Some(sub_path) = pending {
                             window.imp().pending_subtitle_load.replace(None);
                             if let Ok(mut p) = player.try_borrow_mut() {
-                                let _ = p.load_subtitle(&sub_path);
-                                println!("Pending subtitle loaded into mpv: {}", sub_path);
+                                match p.load_subtitle(&sub_path) {
+                                    Ok(track_id) => {
+                                        eprintln!("[pending] loaded subtitle track id={}", track_id);
+                                        window.imp().ext_sub_track_id.set(Some(track_id));
+                                    }
+                                    Err(e) => eprintln!("[pending] subtitle load failed: {}", e.0),
+                                }
                             }
                         }
                     }
@@ -1617,6 +1628,12 @@ impl ObjectImpl for GSubtitlerWindow {
                     let new_state: u8 = if loading { 1 } else if has_data { 2 } else { 0 };
                     if new_state != waveform_indicator_state.get() {
                         waveform_indicator_state.set(new_state);
+                        // When analysis just completed, recompute VAD scores
+                        if new_state == 2 {
+                            if let Some(w) = window_weak.upgrade() {
+                                w.compute_vad_scores();
+                            }
+                        }
                         if let Some(ref s) = waveform_spinner {
                             s.set_spinning(new_state == 1);
                             s.set_visible(new_state == 1);

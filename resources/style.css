@@ -160,3 +160,27 @@ popover.seek-preview-popover label {
     min-width: 32px;
     min-height: 32px;
 }
+
+/* ========== VAD alignment indicators ========== */
+.vad-indicator {
+    min-width: 4px;
+    border-radius: 2px;
+    margin: 4px 4px 4px 0;
+    background-color: transparent;
+}
+
+.vad-good {
+    background-color: @success_color;
+}
+
+.vad-partial {
+    background-color: #f5c211;
+}
+
+.vad-miss {
+    background-color: @error_color;
+}
+
+.vad-unknown {
+    background-color: alpha(currentColor, 0.2);
+}
