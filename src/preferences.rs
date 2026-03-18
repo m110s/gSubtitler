@@ -114,6 +114,21 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
 
     interface_group.add(&draggable_row);
 
+    let colors_row = adw::SwitchRow::builder()
+        .title("Subtitle alignment colors")
+        .subtitle("Show colored indicators in subtitle list after audio analysis")
+        .active(settings.show_subtitle_colors)
+        .build();
+
+    colors_row.connect_active_notify(|row| {
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.show_subtitle_colors = row.is_active();
+            s.save();
+        }
+    });
+
+    interface_group.add(&colors_row);
+
     let stats_adj = gtk::Adjustment::new(settings.stats_font_size as f64, 14.0, 26.0, 1.0, 2.0, 0.0);
     let stats_font_row = adw::SpinRow::builder()
         .title("Stats Font Size")

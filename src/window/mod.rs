@@ -1118,12 +1118,19 @@ impl GSubtitlerWindow {
             .valign(gtk::Align::Fill)
             .build();
         let vad_score = imp.vad_scores.borrow().get(idx).copied().unwrap_or(0);
-        let vad_class = match (imp.sync_mode.get(), vad_score) {
-            (2, 1) => "vad-good",
-            (2, 2) => "vad-partial",
-            (2, 3) => "vad-miss",
-            (2, 4) => "vad-unknown",
-            _ => "",
+        let show_colors = imp.vad_analysis_done.get()
+            && imp.sync_mode.get() != 0
+            && crate::settings::SETTINGS.lock().map(|s| s.show_subtitle_colors).unwrap_or(true);
+        let vad_class = if show_colors {
+            match vad_score {
+                1 => "vad-good",
+                2 => "vad-partial",
+                3 => "vad-miss",
+                4 => "vad-unknown",
+                _ => "",
+            }
+        } else {
+            ""
         };
         if !vad_class.is_empty() {
             vad_indicator.add_css_class(vad_class);
@@ -1546,20 +1553,13 @@ impl GSubtitlerWindow {
         ));
     }
 
-    /// Compute VAD alignment score for each subtitle (only when sync_mode == 2).
+    /// Compute VAD alignment score for each subtitle.
     /// Score: 0=none, 1=good(<250ms), 2=partial(250-600ms), 3=miss(600-1500ms), 4=unknown(>1500ms)
     pub fn compute_vad_scores(&self) {
         let imp = self.imp();
         let mut scores = imp.vad_scores.borrow_mut();
         let entries = imp.subtitle_entries.borrow();
         scores.clear();
-
-        if imp.sync_mode.get() != 2 {
-            drop(scores);
-            drop(entries);
-            self.refresh_all_vad_indicators();
-            return;
-        }
 
         let vad_guard = imp.vad_segments.lock().unwrap();
         let Some(ref vad) = *vad_guard else {

@@ -14,6 +14,7 @@ pub struct AppSettings {
     // General
     pub color_scheme: ColorScheme,
     pub video_area_draggable: bool,
+    pub show_subtitle_colors: bool,
     pub stats_font_size: u32,
     pub max_recent_files: u32,
     pub window_width: i32,
@@ -46,6 +47,7 @@ impl Default for AppSettings {
         Self {
             color_scheme: ColorScheme::Auto,
             video_area_draggable: false,
+            show_subtitle_colors: true,
             stats_font_size: 20,
             max_recent_files: 10,
             window_width: 1400,

@@ -141,6 +141,8 @@ pub struct GSubtitlerWindow {
     pub vad_scores: Rc<RefCell<Vec<u8>>>,
     // External subtitle track ID in mpv (for replace-on-sync)
     pub ext_sub_track_id: Cell<Option<i64>>,
+    // Whether VAD analysis has completed (shows colored indicators in subtitle list)
+    pub vad_analysis_done: Rc<Cell<bool>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -236,6 +238,7 @@ impl Default for GSubtitlerWindow {
             vad_segments: Arc::new(Mutex::new(None)),
             vad_scores: Rc::new(RefCell::new(Vec::new())),
             ext_sub_track_id: Cell::new(None),
+            vad_analysis_done: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -1538,6 +1541,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let waveform_area_spinner = self.waveform_area_spinner.borrow().clone();
             let waveform_analyze_btn = self.waveform_analyze_btn.borrow().clone();
             let waveform_indicator_state = Rc::new(Cell::new(255u8)); // 255=uninit, 0=idle, 1=loading, 2=done
+            let vad_analysis_done = Rc::clone(&self.vad_analysis_done);
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
@@ -1628,8 +1632,9 @@ impl ObjectImpl for GSubtitlerWindow {
                     let new_state: u8 = if loading { 1 } else if has_data { 2 } else { 0 };
                     if new_state != waveform_indicator_state.get() {
                         waveform_indicator_state.set(new_state);
-                        // When analysis just completed, recompute VAD scores
+                        // When analysis just completed, enable indicators switch + compute scores
                         if new_state == 2 {
+                            vad_analysis_done.set(true);
                             if let Some(w) = window_weak.upgrade() {
                                 w.compute_vad_scores();
                             }
