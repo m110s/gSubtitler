@@ -1594,6 +1594,153 @@ impl GSubtitlerWindow {
         self.refresh_all_vad_indicators();
     }
 
+    /// Run VAD cross-correlation to find the best global offset.
+    pub fn auto_find_offset(&self) {
+        let imp = self.imp();
+
+        let entries = imp.subtitle_entries.borrow();
+        if entries.is_empty() {
+            self.show_toast("No subtitles loaded");
+            return;
+        }
+
+        let vad_guard = imp.vad_segments.lock().unwrap();
+        let Some(ref vad) = *vad_guard else {
+            self.show_toast("Run audio analysis first");
+            return;
+        };
+
+        let sub_starts: Vec<u64> = entries.iter().map(|e| e.start_ms).collect();
+        let vad_starts: Vec<u64> = vad.iter().map(|s| s.start_ms).collect();
+        drop(entries);
+        drop(vad_guard);
+
+        let result = utils::find_best_offset(&sub_starts, &vad_starts, 500.0);
+
+        match result {
+            Some((offset_ms, ratio)) => {
+                imp.auto_sync_offset_ms.set(Some(offset_ms));
+
+                let sign = if offset_ms >= 0 { "+" } else { "" };
+                let secs = offset_ms as f64 / 1000.0;
+                let pct = (ratio * 100.0) as u32;
+
+                if let Some(ref lbl) = *imp.auto_sync_offset_label.borrow() {
+                    lbl.set_label(&format!("{}{:.1}s", sign, secs));
+                }
+                if let Some(ref lbl) = *imp.auto_sync_status_label.borrow() {
+                    lbl.set_label("Cross-correlation match");
+                }
+                if let Some(ref lbl) = *imp.auto_sync_match_label.borrow() {
+                    lbl.set_label(&format!("{}%", pct));
+                }
+                if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
+                    btn.set_sensitive(true);
+                }
+
+                eprintln!("[auto-sync] best offset: {}ms, match: {:.1}%",
+                    offset_ms, ratio * 100.0);
+            }
+            None => {
+                self.show_toast("Could not find offset");
+            }
+        }
+    }
+
+    /// Apply the auto-detected offset to all subtitles.
+    pub fn apply_auto_offset(&self) {
+        let imp = self.imp();
+        let Some(offset_ms) = imp.auto_sync_offset_ms.get() else {
+            self.show_toast("No offset found — click Find first");
+            return;
+        };
+
+        if offset_ms == 0 {
+            self.show_toast("Offset is 0 — subtitles already aligned");
+            return;
+        }
+
+        // Apply global shift
+        {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            utils::apply_global_offset(&mut entries, offset_ms);
+        }
+
+        // Update waveform markers
+        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
+            .borrow()
+            .iter()
+            .map(|e| (e.start_ms, e.end_ms))
+            .collect();
+        imp.waveform_sub_drag_ms.set(0.0);
+
+        // Clear sync points
+        imp.sync_points.borrow_mut().clear();
+        imp.double_clicked_row.set(None);
+
+        // Refresh subtitle list
+        let entries_len = imp.subtitle_entries.borrow().len();
+        for i in 0..entries_len {
+            self.refresh_subtitle_row(i);
+        }
+
+        // Write to disk and reload in mpv
+        if imp.has_video.get() {
+            if let Some(ref path) = *imp.subtitle_path.borrow() {
+                let mut content = utils::serialize_srt(&imp.subtitle_entries.borrow());
+                let line_ending = imp.subtitle_line_ending.borrow().clone();
+                if line_ending == "CRLF" {
+                    content = content.replace('\n', "\r\n");
+                }
+                let encoding = imp.subtitle_encoding.borrow().clone();
+                let bytes = utils::encode_string(&content, &encoding);
+                if let Err(e) = std::fs::write(path, &bytes) {
+                    self.show_toast(&format!("Failed to write subtitle: {}", e));
+                    return;
+                }
+                if let Some(path_str) = path.to_str() {
+                    if let Ok(mut p) = imp.player.try_borrow_mut() {
+                        if let Some(old_id) = imp.ext_sub_track_id.get() {
+                            p.remove_subtitle_track(old_id);
+                        }
+                        match p.load_subtitle(path_str) {
+                            Ok(track_id) => {
+                                imp.ext_sub_track_id.set(Some(track_id));
+                            }
+                            Err(e) => eprintln!("[auto-sync] reload failed: {}", e.0),
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reset auto-sync state
+        imp.auto_sync_offset_ms.set(None);
+        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref lbl) = *imp.auto_sync_offset_label.borrow() {
+            lbl.set_label("");
+        }
+        if let Some(ref lbl) = *imp.auto_sync_status_label.borrow() {
+            lbl.set_label("Click Find to detect offset");
+        }
+        if let Some(ref lbl) = *imp.auto_sync_match_label.borrow() {
+            lbl.set_label("");
+        }
+
+        self.update_sync_ui();
+        self.compute_vad_scores();
+        self.mark_subtitle_modified();
+
+        let sign = if offset_ms >= 0 { "+" } else { "" };
+        let secs = offset_ms as f64 / 1000.0;
+        self.show_toast(&format!(
+            "Auto sync applied: {}{:.1}s → {} subtitles",
+            sign, secs, entries_len
+        ));
+    }
+
     fn refresh_all_vad_indicators(&self) {
         let count = self.imp().subtitle_entries.borrow().len();
         for i in 0..count {

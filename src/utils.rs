@@ -741,6 +741,76 @@ fn remap_time(original: u64, points: &[SyncPoint]) -> u64 {
     original
 }
 
+/// Apply a uniform time shift to all subtitle entries.
+pub fn apply_global_offset(entries: &mut [SubtitleEntry], offset_ms: i64) {
+    for entry in entries.iter_mut() {
+        entry.start_ms = (entry.start_ms as i64 + offset_ms).max(0) as u64;
+        entry.end_ms = (entry.end_ms as i64 + offset_ms).max(0) as u64;
+    }
+}
+
+/// Find the global offset (in ms) that best aligns subtitle start times with
+/// VAD segment start times using cross-correlation.
+///
+/// Algorithm:
+///   1. Coarse scan: -300 s … +300 s in 500 ms steps
+///   2. Fine scan: ±2 s around best coarse hit in 50 ms steps
+///
+/// Returns `(offset_ms, match_ratio)` where `match_ratio` ∈ [0.0, 1.0]
+/// is the fraction of subtitles that land within `tolerance_ms` of a VAD start.
+pub fn find_best_offset(
+    sub_starts: &[u64],
+    vad_starts: &[u64],
+    tolerance_ms: f64,
+) -> Option<(i64, f64)> {
+    if sub_starts.is_empty() || vad_starts.is_empty() {
+        return None;
+    }
+
+    let mut sorted_vad: Vec<f64> = vad_starts.iter().map(|&v| v as f64).collect();
+    sorted_vad.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+    let sub_f: Vec<f64> = sub_starts.iter().map(|&s| s as f64).collect();
+
+    let count_matches = |offset: f64| -> usize {
+        sub_f
+            .iter()
+            .filter(|&&s| {
+                let shifted = s + offset;
+                let idx = sorted_vad.partition_point(|&v| v < shifted);
+                // Check nearest neighbours (before and after insertion point)
+                (idx > 0 && (sorted_vad[idx - 1] - shifted).abs() < tolerance_ms)
+                    || (idx < sorted_vad.len()
+                        && (sorted_vad[idx] - shifted).abs() < tolerance_ms)
+            })
+            .count()
+    };
+
+    // Coarse: -300 s .. +300 s, step 500 ms
+    let mut best_offset: i64 = 0;
+    let mut best_count: usize = 0;
+
+    for step in (-300_000i64..=300_000).step_by(500) {
+        let c = count_matches(step as f64);
+        if c > best_count {
+            best_count = c;
+            best_offset = step;
+        }
+    }
+
+    // Fine: ±2 s around coarse peak, step 50 ms
+    for step in ((best_offset - 2000)..=(best_offset + 2000)).step_by(50) {
+        let c = count_matches(step as f64);
+        if c > best_count {
+            best_count = c;
+            best_offset = step;
+        }
+    }
+
+    let ratio = best_count as f64 / sub_starts.len() as f64;
+    Some((best_offset, ratio))
+}
+
 /// Serialize subtitle entries back to SRT format
 pub fn serialize_srt(entries: &[SubtitleEntry]) -> String {
     let mut output = String::new();

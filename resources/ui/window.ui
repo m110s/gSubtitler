@@ -145,6 +145,108 @@
                   </object>
                 </child>
 
+                <!-- Auto Sync Section -->
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Auto sync</property>
+                    <property name="xalign">0</property>
+                    <property name="margin-top">16</property>
+                    <style><class name="heading" /></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkListBox" id="auto_sync_list">
+                    <property name="selection-mode">none</property>
+                    <property name="sensitive">false</property>
+                    <style><class name="boxed-list" /></style>
+                    <child>
+                      <object class="GtkListBoxRow">
+                        <property name="activatable">false</property>
+                        <property name="selectable">false</property>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">vertical</property>
+                            <property name="spacing">4</property>
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="margin-top">10</property>
+                            <property name="margin-bottom">10</property>
+                            <!-- Row 1: VAD Correlation ... +16.1s -->
+                            <child>
+                              <object class="GtkBox">
+                                <property name="orientation">horizontal</property>
+                                <child>
+                                  <object class="GtkLabel">
+                                    <property name="label">VAD Correlation</property>
+                                    <property name="xalign">0</property>
+                                    <property name="hexpand">true</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel" id="auto_sync_offset_label">
+                                    <property name="label"></property>
+                                    <property name="xalign">1</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                            <!-- Row 2: match info ... 85% -->
+                            <child>
+                              <object class="GtkBox">
+                                <property name="orientation">horizontal</property>
+                                <child>
+                                  <object class="GtkLabel" id="auto_sync_status_label">
+                                    <property name="label">Requires audio analysis</property>
+                                    <property name="xalign">0</property>
+                                    <property name="hexpand">true</property>
+                                    <style><class name="dim-label" /></style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel" id="auto_sync_match_label">
+                                    <property name="label"></property>
+                                    <property name="xalign">1</property>
+                                    <style><class name="dim-label" /></style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkListBoxRow">
+                        <property name="activatable">false</property>
+                        <property name="selectable">false</property>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">8</property>
+                            <property name="homogeneous">true</property>
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="margin-top">8</property>
+                            <property name="margin-bottom">8</property>
+                            <child>
+                              <object class="GtkButton" id="auto_sync_find_btn">
+                                <property name="label">Find</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="auto_sync_apply_btn">
+                                <property name="label">Apply</property>
+                                <property name="sensitive">false</property>
+                                <style><class name="suggested-action" /></style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
                 <!-- Waveform Zoom Section -->
                 <child>
                   <object class="GtkLabel">

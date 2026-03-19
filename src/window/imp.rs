@@ -143,6 +143,14 @@ pub struct GSubtitlerWindow {
     pub ext_sub_track_id: Cell<Option<i64>>,
     // Whether VAD analysis has completed (shows colored indicators in subtitle list)
     pub vad_analysis_done: Rc<Cell<bool>>,
+    // Auto sync (VAD correlation)
+    pub auto_sync_list: RefCell<Option<gtk::ListBox>>,
+    pub auto_sync_offset_label: RefCell<Option<gtk::Label>>,
+    pub auto_sync_status_label: RefCell<Option<gtk::Label>>,
+    pub auto_sync_match_label: RefCell<Option<gtk::Label>>,
+    pub auto_sync_find_btn: RefCell<Option<gtk::Button>>,
+    pub auto_sync_apply_btn: RefCell<Option<gtk::Button>>,
+    pub auto_sync_offset_ms: Cell<Option<i64>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -239,6 +247,13 @@ impl Default for GSubtitlerWindow {
             vad_scores: Rc::new(RefCell::new(Vec::new())),
             ext_sub_track_id: Cell::new(None),
             vad_analysis_done: Rc::new(Cell::new(false)),
+            auto_sync_list: RefCell::new(None),
+            auto_sync_offset_label: RefCell::new(None),
+            auto_sync_status_label: RefCell::new(None),
+            auto_sync_match_label: RefCell::new(None),
+            auto_sync_find_btn: RefCell::new(None),
+            auto_sync_apply_btn: RefCell::new(None),
+            auto_sync_offset_ms: Cell::new(None),
         }
     }
 }
@@ -1135,6 +1150,40 @@ impl ObjectImpl for GSubtitlerWindow {
             self.sync_mode_vad_radio.replace(vad);
         }
 
+        // --- Auto sync buttons ---
+        {
+            if let Some(list) = builder.object::<gtk::ListBox>("auto_sync_list") {
+                self.auto_sync_list.replace(Some(list));
+            }
+            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_offset_label") {
+                self.auto_sync_offset_label.replace(Some(lbl));
+            }
+            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_status_label") {
+                self.auto_sync_status_label.replace(Some(lbl));
+            }
+            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_match_label") {
+                self.auto_sync_match_label.replace(Some(lbl));
+            }
+            if let Some(btn) = builder.object::<gtk::Button>("auto_sync_find_btn") {
+                let win = obj.downgrade();
+                btn.connect_clicked(move |_| {
+                    if let Some(w) = win.upgrade() {
+                        w.auto_find_offset();
+                    }
+                });
+                self.auto_sync_find_btn.replace(Some(btn));
+            }
+            if let Some(btn) = builder.object::<gtk::Button>("auto_sync_apply_btn") {
+                let win = obj.downgrade();
+                btn.connect_clicked(move |_| {
+                    if let Some(w) = win.upgrade() {
+                        w.apply_auto_offset();
+                    }
+                });
+                self.auto_sync_apply_btn.replace(Some(btn));
+            }
+        }
+
         // --- Waveform drawing area ---
         if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
             let data_arc = self.waveform_data.clone();
@@ -1542,6 +1591,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let waveform_analyze_btn = self.waveform_analyze_btn.borrow().clone();
             let waveform_indicator_state = Rc::new(Cell::new(255u8)); // 255=uninit, 0=idle, 1=loading, 2=done
             let vad_analysis_done = Rc::clone(&self.vad_analysis_done);
+            let auto_sync_list = self.auto_sync_list.borrow().clone();
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
@@ -1635,6 +1685,9 @@ impl ObjectImpl for GSubtitlerWindow {
                         // When analysis just completed, enable indicators switch + compute scores
                         if new_state == 2 {
                             vad_analysis_done.set(true);
+                            if let Some(ref list) = auto_sync_list {
+                                list.set_sensitive(true);
+                            }
                             if let Some(w) = window_weak.upgrade() {
                                 w.compute_vad_scores();
                             }
