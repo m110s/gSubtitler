@@ -448,7 +448,7 @@ impl MpvWrapper {
             let id_str = CString::new(id.to_string()).unwrap();
             let args = [cmd.as_ptr(), id_str.as_ptr(), ptr::null()];
             let rc = mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
-            eprintln!("[mpv] sub-remove id={} rc={}", id, rc);
+            app_log!("[mpv] sub-remove id={} rc={}", id, rc);
         }
     }
 
@@ -461,7 +461,7 @@ impl MpvWrapper {
             let cmd = CString::new("sub-reload").unwrap();
             let args = [cmd.as_ptr(), ptr::null()];
             let rc = mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
-            eprintln!("[mpv] sub-reload rc={}", rc);
+            app_log!("[mpv] sub-reload rc={}", rc);
             if rc < 0 {
                 return Err(format!("sub-reload failed: {}", rc));
             }

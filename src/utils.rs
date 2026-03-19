@@ -754,7 +754,8 @@ pub fn apply_global_offset(entries: &mut [SubtitleEntry], offset_ms: i64) {
 ///
 /// Algorithm:
 ///   1. Coarse scan: -300 s … +300 s in 500 ms steps
-///   2. Fine scan: ±2 s around best coarse hit in 50 ms steps
+///   2. Fine scan: top-3 coarse peaks, ±5 s around each in 50 ms steps
+///   3. Ultra-fine: ±500 ms around best fine hit in 10 ms steps
 ///
 /// Returns `(offset_ms, match_ratio)` where `match_ratio` ∈ [0.0, 1.0]
 /// is the fraction of subtitles that land within `tolerance_ms` of a VAD start.
@@ -778,7 +779,6 @@ pub fn find_best_offset(
             .filter(|&&s| {
                 let shifted = s + offset;
                 let idx = sorted_vad.partition_point(|&v| v < shifted);
-                // Check nearest neighbours (before and after insertion point)
                 (idx > 0 && (sorted_vad[idx - 1] - shifted).abs() < tolerance_ms)
                     || (idx < sorted_vad.len()
                         && (sorted_vad[idx] - shifted).abs() < tolerance_ms)
@@ -786,20 +786,42 @@ pub fn find_best_offset(
             .count()
     };
 
-    // Coarse: -300 s .. +300 s, step 500 ms
-    let mut best_offset: i64 = 0;
-    let mut best_count: usize = 0;
+    // Coarse: -300s..+300s, step 500ms — collect top 3 peaks
+    let mut coarse_results: Vec<(i64, usize)> = Vec::new();
 
     for step in (-300_000i64..=300_000).step_by(500) {
         let c = count_matches(step as f64);
-        if c > best_count {
-            best_count = c;
-            best_offset = step;
+        coarse_results.push((step, c));
+    }
+    coarse_results.sort_by(|a, b| b.1.cmp(&a.1));
+
+    // Take top 3 non-overlapping peaks (at least 5s apart)
+    let mut top_peaks: Vec<i64> = Vec::new();
+    for &(offset, _) in &coarse_results {
+        if top_peaks.iter().all(|&p| (p - offset).abs() > 5000) {
+            top_peaks.push(offset);
+            if top_peaks.len() >= 3 {
+                break;
+            }
         }
     }
 
-    // Fine: ±2 s around coarse peak, step 50 ms
-    for step in ((best_offset - 2000)..=(best_offset + 2000)).step_by(50) {
+    // Fine: ±5s around each top peak, step 50ms
+    let mut best_offset: i64 = 0;
+    let mut best_count: usize = 0;
+
+    for &peak in &top_peaks {
+        for step in ((peak - 5000)..=(peak + 5000)).step_by(50) {
+            let c = count_matches(step as f64);
+            if c > best_count {
+                best_count = c;
+                best_offset = step;
+            }
+        }
+    }
+
+    // Ultra-fine: ±500ms around best, step 10ms
+    for step in ((best_offset - 500)..=(best_offset + 500)).step_by(10) {
         let c = count_matches(step as f64);
         if c > best_count {
             best_count = c;
@@ -874,6 +896,221 @@ pub fn apply_linear_sync(entries: &mut [SubtitleEntry], offset_ms: i64, scale: f
     for entry in entries.iter_mut() {
         entry.start_ms = ((entry.start_ms as f64 * scale) as i64 + offset_ms).max(0) as u64;
         entry.end_ms = ((entry.end_ms as f64 * scale) as i64 + offset_ms).max(0) as u64;
+    }
+}
+
+/// A segment in piecewise sync: a contiguous range of subtitles sharing one correction.
+#[derive(Debug, Clone)]
+pub struct PiecewiseSegment {
+    pub sub_start_idx: usize,
+    pub sub_end_idx: usize, // exclusive
+    pub offset_ms: i64,
+    pub scale: f64,         // 1.0 = offset only, != 1.0 = FPS correction
+    pub fps_label: String,  // e.g. "25→23.976" or "" for offset-only
+    pub match_ratio: f64,
+}
+
+/// Result of piecewise auto-sync.
+#[derive(Debug, Clone)]
+pub struct PiecewiseResult {
+    pub segments: Vec<PiecewiseSegment>,
+    pub match_ratio: f64, // overall weighted match
+    pub num_discontinuities: usize,
+}
+
+
+/// Detect piecewise offsets by dividing subtitles into adaptive segments.
+///
+/// Key insight: FPS scale is a GLOBAL property of the file (film doesn't change framerate
+/// mid-way). What CAN change per-segment is the OFFSET (ad breaks removed, scenes cut).
+///
+/// The caller provides the best global result (scale + offset) as baseline.
+/// Piecewise only searches for per-segment offset variations in a narrow window
+/// around that baseline, using the same global scale.
+///
+/// This prevents segments from finding noise peaks in a huge search space.
+pub fn find_piecewise_sync(
+    sub_starts: &[u64],
+    vad_starts: &[u64],
+    baseline_offset_ms: i64,
+    baseline_scale: f64,
+    baseline_fps_label: &str,
+    baseline_match: f64,
+    tolerance_ms: f64,
+) -> Option<PiecewiseResult> {
+    // Need at least 100 subs to meaningfully split
+    if sub_starts.len() < 100 {
+        return None;
+    }
+
+    // Don't attempt piecewise if global match is too low — not enough signal
+    if baseline_match < 0.25 {
+        return None;
+    }
+
+    let mut sorted_vad: Vec<f64> = vad_starts.iter().map(|&v| v as f64).collect();
+    sorted_vad.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+    if sorted_vad.len() < 50 {
+        return None;
+    }
+
+    // Apply global scale to all subtitle times (same scale for all segments)
+    let scaled_subs: Vec<f64> = sub_starts.iter().map(|&s| s as f64 * baseline_scale).collect();
+
+    // Max 4 segments, min 50 subs per segment
+    let min_per_segment = 50;
+    let num_chunks = (sub_starts.len() / min_per_segment).max(2).min(4);
+    let chunk_size = sub_starts.len() / num_chunks;
+
+    // Narrow search: ±30s around global baseline offset
+    let search_min = baseline_offset_ms - 30_000;
+    let search_max = baseline_offset_ms + 30_000;
+
+    let mut raw_segments: Vec<PiecewiseSegment> = Vec::new();
+
+    for i in 0..num_chunks {
+        let start_idx = i * chunk_size;
+        let end_idx = if i == num_chunks - 1 { sub_starts.len() } else { (i + 1) * chunk_size };
+
+        let chunk = &scaled_subs[start_idx..end_idx];
+        let (offset, ratio) = narrow_offset_search(
+            chunk, &sorted_vad, tolerance_ms, search_min, search_max,
+        );
+
+        raw_segments.push(PiecewiseSegment {
+            sub_start_idx: start_idx,
+            sub_end_idx: end_idx,
+            offset_ms: offset,
+            scale: baseline_scale,
+            fps_label: baseline_fps_label.to_string(),
+            match_ratio: ratio,
+        });
+    }
+
+    // Merge adjacent segments with similar offset (within 1s)
+    let mut merged: Vec<PiecewiseSegment> = Vec::new();
+    for seg in &raw_segments {
+        if let Some(last) = merged.last_mut() {
+            if (last.offset_ms - seg.offset_ms).abs() <= 1000 {
+                let n1 = (last.sub_end_idx - last.sub_start_idx) as f64;
+                let n2 = (seg.sub_end_idx - seg.sub_start_idx) as f64;
+                let total = n1 + n2;
+                last.offset_ms =
+                    ((last.offset_ms as f64 * n1 + seg.offset_ms as f64 * n2) / total) as i64;
+                last.match_ratio =
+                    (last.match_ratio * n1 + seg.match_ratio * n2) / total;
+                last.sub_end_idx = seg.sub_end_idx;
+                continue;
+            }
+        }
+        merged.push(seg.clone());
+    }
+
+    // Only useful if we found actual discontinuities
+    let num_disc = if merged.len() > 1 { merged.len() - 1 } else { 0 };
+    if num_disc == 0 {
+        return None; // all segments have similar offset → global is fine
+    }
+
+    // Overall weighted match ratio
+    let total_subs = sub_starts.len() as f64;
+    let overall_ratio = merged
+        .iter()
+        .map(|s| s.match_ratio * (s.sub_end_idx - s.sub_start_idx) as f64)
+        .sum::<f64>()
+        / total_subs;
+
+    // Piecewise must actually improve over global baseline
+    if overall_ratio <= baseline_match + 0.02 {
+        return None;
+    }
+
+    Some(PiecewiseResult {
+        segments: merged,
+        match_ratio: overall_ratio,
+        num_discontinuities: num_disc,
+    })
+}
+
+/// Offset search in a narrow range. Coarse 200ms step, fine 50ms, ultra-fine 10ms.
+fn narrow_offset_search(
+    sub_starts: &[f64],
+    sorted_vad: &[f64],
+    tolerance_ms: f64,
+    min_offset: i64,
+    max_offset: i64,
+) -> (i64, f64) {
+    if sub_starts.is_empty() {
+        return (0, 0.0);
+    }
+
+    let count_matches = |offset: f64| -> usize {
+        sub_starts
+            .iter()
+            .filter(|&&s| {
+                let shifted = s + offset;
+                let idx = sorted_vad.partition_point(|&v| v < shifted);
+                (idx > 0 && (sorted_vad[idx - 1] - shifted).abs() < tolerance_ms)
+                    || (idx < sorted_vad.len()
+                        && (sorted_vad[idx] - shifted).abs() < tolerance_ms)
+            })
+            .count()
+    };
+
+    let mut best_offset: i64 = min_offset;
+    let mut best_count: usize = 0;
+
+    // Coarse: 200ms step
+    let mut step = min_offset;
+    while step <= max_offset {
+        let c = count_matches(step as f64);
+        if c > best_count {
+            best_count = c;
+            best_offset = step;
+        }
+        step += 200;
+    }
+
+    // Fine: ±2s around peak, 50ms step
+    for s in ((best_offset - 2000)..=(best_offset + 2000)).step_by(50) {
+        if s < min_offset || s > max_offset { continue; }
+        let c = count_matches(s as f64);
+        if c > best_count {
+            best_count = c;
+            best_offset = s;
+        }
+    }
+
+    // Ultra-fine: ±500ms around peak, 10ms step
+    for s in ((best_offset - 500)..=(best_offset + 500)).step_by(10) {
+        if s < min_offset || s > max_offset { continue; }
+        let c = count_matches(s as f64);
+        if c > best_count {
+            best_count = c;
+            best_offset = s;
+        }
+    }
+
+    let ratio = best_count as f64 / sub_starts.len() as f64;
+    (best_offset, ratio)
+}
+
+
+/// Apply piecewise result: per-segment offset and optional FPS scale.
+pub fn apply_piecewise_result(entries: &mut [SubtitleEntry], result: &PiecewiseResult) {
+    for seg in &result.segments {
+        for entry in entries[seg.sub_start_idx..seg.sub_end_idx].iter_mut() {
+            if (seg.scale - 1.0).abs() < 0.001 {
+                // Offset only
+                entry.start_ms = (entry.start_ms as i64 + seg.offset_ms).max(0) as u64;
+                entry.end_ms = (entry.end_ms as i64 + seg.offset_ms).max(0) as u64;
+            } else {
+                // Scale + offset
+                entry.start_ms = ((entry.start_ms as f64 * seg.scale) as i64 + seg.offset_ms).max(0) as u64;
+                entry.end_ms = ((entry.end_ms as f64 * seg.scale) as i64 + seg.offset_ms).max(0) as u64;
+            }
+        }
     }
 }
 

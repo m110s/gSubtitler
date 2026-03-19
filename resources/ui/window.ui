@@ -25,10 +25,9 @@
               </object>
             </property>
             <child type="start">
-              <object class="GtkMenuButton" id="add_button">
-                <property name="icon-name">list-add-symbolic</property>
-                <property name="tooltip-text">Open</property>
-                <property name="menu-model">add_menu</property>
+              <object class="GtkButton" id="log_button">
+                <property name="icon-name">gsubtitler-log-symbolic</property>
+                <property name="tooltip-text">Log</property>
               </object>
             </child>
             <child type="end">
@@ -205,6 +204,30 @@
                         </child>
                       </object>
                     </child>
+
+                    <!-- Option 3: Piecewise (multi-segment) -->
+                    <child>
+                      <object class="AdwActionRow" id="auto_sync_piecewise_row">
+                        <property name="activatable-widget">auto_sync_piecewise_radio</property>
+                        <property name="title">Piecewise</property>
+                        <property name="subtitle">Auto-detect discontinuities
+ </property>
+                        <child type="suffix">
+                          <object class="GtkLabel" id="auto_sync_piecewise_value">
+                            <property name="label"></property>
+                            <property name="valign">center</property>
+                            <property name="margin-end">12</property>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkCheckButton" id="auto_sync_piecewise_radio">
+                            <property name="valign">center</property>
+                            <property name="group">auto_sync_offset_radio</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
                     <child>
                       <object class="GtkListBoxRow">
                         <property name="activatable">false</property>
@@ -1075,19 +1098,6 @@
   </object>
 
   <!-- Menu Model -->
-  <menu id="add_menu">
-    <section>
-      <item>
-        <attribute name="label">Open _Video</attribute>
-        <attribute name="action">win.open-video</attribute>
-      </item>
-      <item>
-        <attribute name="label">Open _Subtitle</attribute>
-        <attribute name="action">win.open-subtitle</attribute>
-      </item>
-    </section>
-  </menu>
-
   <menu id="primary_menu">
     <section>
       <item>

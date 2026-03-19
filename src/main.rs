@@ -1,3 +1,5 @@
+#[macro_use]
+mod log_window;
 mod recent_files;
 mod waveform;
 mod application;

@@ -181,8 +181,9 @@ impl GSubtitlerWindow {
     pub fn load_video(&self, path: &PathBuf) {
         let imp = self.imp();
 
-        // Reset waveform and sync mode to initial state for new video
+        // Reset waveform, sync mode, and auto-sync to initial state for new video
         self.reset_waveform();
+        self.reset_auto_sync();
 
         // Reset volume tracking for new video
         imp.current_volume.set(100.0);
@@ -231,7 +232,7 @@ impl GSubtitlerWindow {
             match player.try_borrow_mut() {
                 Ok(mut p) => {
                     if let Err(e) = p.load_file(&path_str) {
-                        eprintln!("Failed to load video: {:?}", e);
+                        app_log!("Failed to load video: {:?}", e);
                         if let Some(ref overlay) = toast_overlay {
                             let toast = adw::Toast::new(&format!("Failed to load video: {:?}", e));
                             toast.set_timeout(3);
@@ -249,7 +250,7 @@ impl GSubtitlerWindow {
 
                 }
                 Err(_) => {
-                    eprintln!("Could not borrow player for video load");
+                    app_log!("Could not borrow player for video load");
                 }
             }
 
@@ -401,6 +402,44 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Reset auto-sync UI and stored results to initial state.
+    pub(crate) fn reset_auto_sync(&self) {
+        let imp = self.imp();
+        imp.auto_sync_offset_ms.set(None);
+        imp.auto_sync_fps_result.replace(None);
+        imp.auto_sync_piecewise_result.replace(None);
+        imp.vad_analysis_done.set(false);
+        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
+            row.set_subtitle("Click Find to detect offset\n ");
+        }
+        if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
+            lbl.set_label("");
+        }
+        if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
+            row.set_subtitle("FPS detection (23.976↔25)\n ");
+        }
+        if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
+            lbl.set_label("");
+        }
+        if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
+            row.set_subtitle("Auto-detect discontinuities\n ");
+        }
+        if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
+            lbl.set_label("");
+        }
+        // Reset radio to Offset
+        if let Some(ref radio) = *imp.auto_sync_offset_radio.borrow() {
+            radio.set_active(true);
+        }
+        // Disable auto-sync list until next VAD analysis
+        if let Some(ref list) = *imp.auto_sync_list.borrow() {
+            list.set_sensitive(false);
+        }
+    }
+
     pub(crate) fn reset_waveform(&self) {
         use std::sync::atomic::Ordering;
         let imp = self.imp();
@@ -439,16 +478,16 @@ impl GSubtitlerWindow {
             let result = (|| -> anyhow::Result<_> {
                 let n_threads = crate::settings::effective_threads();
                 let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
-                eprintln!("[timing] Starting analysis: threads={}, rnnoise={}", n_threads, use_rnnoise);
+                app_log!("[timing] Starting analysis: threads={}, rnnoise={}", n_threads, use_rnnoise);
 
                 let t0 = std::time::Instant::now();
                 let wav = crate::waveform::extract_audio(&video_path, Some(audio_stream), n_threads)?;
-                eprintln!("[timing] ffmpeg extract:  {:.2}s", t0.elapsed().as_secs_f64());
+                app_log!("[timing] ffmpeg extract:  {:.2}s", t0.elapsed().as_secs_f64());
 
                 let t1 = std::time::Instant::now();
                 let (peaks, vad) = crate::waveform::analyze(&wav, use_rnnoise, n_threads)?;
-                eprintln!("[timing] analyze total:   {:.2}s", t1.elapsed().as_secs_f64());
-                eprintln!("[timing] TOTAL:            {:.2}s", t0.elapsed().as_secs_f64());
+                app_log!("[timing] analyze total:   {:.2}s", t1.elapsed().as_secs_f64());
+                app_log!("[timing] TOTAL:            {:.2}s", t0.elapsed().as_secs_f64());
 
                 Ok((peaks, vad))
             })();
@@ -458,7 +497,7 @@ impl GSubtitlerWindow {
                     *data_arc.lock().unwrap() = Some(data);
                     *vad_arc.lock().unwrap() = Some(vad);
                 }
-                Err(e) => eprintln!("[waveform] Extraction failed: {e}"),
+                Err(e) => app_log!("[waveform] Extraction failed: {e}"),
             }
         });
     }
@@ -477,7 +516,7 @@ impl GSubtitlerWindow {
         let data = match std::fs::read(path) {
             Ok(d) => d,
             Err(e) => {
-                eprintln!("Failed to read subtitle file: {}", e);
+                app_log!("Failed to read subtitle file: {}", e);
                 return;
             }
         };
@@ -494,7 +533,7 @@ impl GSubtitlerWindow {
         let content = match utils::decode_bytes(&data, &encoding) {
             Some(s) => s,
             None => {
-                eprintln!("Failed to decode subtitle file");
+                app_log!("Failed to decode subtitle file");
                 return;
             }
         };
@@ -779,16 +818,16 @@ impl GSubtitlerWindow {
                 if let Ok(mut p) = imp.player.try_borrow_mut() {
                     // Remove previous external subtitle track first
                     if let Some(old_id) = imp.ext_sub_track_id.get() {
-                        eprintln!("[subtitle] removing old track id={}", old_id);
+                        app_log!("[subtitle] removing old track id={}", old_id);
                         p.remove_subtitle_track(old_id);
                         imp.ext_sub_track_id.set(None);
                     }
                     match p.load_subtitle(path_str) {
                         Ok(track_id) => {
-                            eprintln!("[subtitle] loaded track id={}", track_id);
+                            app_log!("[subtitle] loaded track id={}", track_id);
                             imp.ext_sub_track_id.set(Some(track_id));
                         }
-                        Err(e) => eprintln!("[subtitle] load failed: {}", e.0),
+                        Err(e) => app_log!("[subtitle] load failed: {}", e.0),
                     }
                 }
             }
@@ -1459,7 +1498,7 @@ impl GSubtitlerWindow {
 
         // Debug: print sync points
         for (i, pt) in points.iter().enumerate() {
-            eprintln!("[sync] point {}: idx={}, original={}ms, target={}ms (delta={}ms)",
+            app_log!("[sync] point {}: idx={}, original={}ms, target={}ms (delta={}ms)",
                 i, pt.subtitle_index, pt.original_ms, pt.target_ms,
                 pt.target_ms as i64 - pt.original_ms as i64);
         }
@@ -1469,7 +1508,7 @@ impl GSubtitlerWindow {
             let entries = imp.subtitle_entries.borrow();
             for pt in &points {
                 if let Some(e) = entries.get(pt.subtitle_index) {
-                    eprintln!("[sync] BEFORE idx={}: start={}ms end={}ms",
+                    app_log!("[sync] BEFORE idx={}: start={}ms end={}ms",
                         pt.subtitle_index, e.start_ms, e.end_ms);
                 }
             }
@@ -1486,7 +1525,7 @@ impl GSubtitlerWindow {
             let entries = imp.subtitle_entries.borrow();
             for pt in &points {
                 if let Some(e) = entries.get(pt.subtitle_index) {
-                    eprintln!("[sync] AFTER  idx={}: start={}ms end={}ms (expected start={}ms)",
+                    app_log!("[sync] AFTER  idx={}: start={}ms end={}ms (expected start={}ms)",
                         pt.subtitle_index, e.start_ms, e.end_ms, pt.target_ms);
                 }
             }
@@ -1520,7 +1559,7 @@ impl GSubtitlerWindow {
                 }
                 let encoding = imp.subtitle_encoding.borrow().clone();
                 let bytes = utils::encode_string(&content, &encoding);
-                eprintln!("[sync] writing {} bytes ({}, {})", bytes.len(), encoding, line_ending);
+                app_log!("[sync] writing {} bytes ({}, {})", bytes.len(), encoding, line_ending);
                 if let Err(e) = std::fs::write(path, &bytes) {
                     self.show_toast(&format!("Failed to write subtitle: {}", e));
                     return;
@@ -1532,10 +1571,10 @@ impl GSubtitlerWindow {
                         }
                         match p.load_subtitle(path_str) {
                             Ok(track_id) => {
-                                eprintln!("[sync] reloaded subtitle track id={}", track_id);
+                                app_log!("[sync] reloaded subtitle track id={}", track_id);
                                 imp.ext_sub_track_id.set(Some(track_id));
                             }
-                            Err(e) => eprintln!("[sync] reload failed: {}", e.0),
+                            Err(e) => app_log!("[sync] reload failed: {}", e.0),
                         }
                     }
                 }
@@ -1642,7 +1681,7 @@ impl GSubtitlerWindow {
             lbl.set_label(&format!("{}{:.1}s", sign, secs));
         }
 
-        eprintln!("[auto-sync] offset: {}ms, match: {:.1}%", offset_ms, offset_ratio * 100.0);
+        app_log!("[auto-sync] offset: {}ms, match: {:.1}%", offset_ms, offset_ratio * 100.0);
 
         // Store FPS result and show row if it exists
         let mut fps_is_better = false;
@@ -1662,14 +1701,69 @@ impl GSubtitlerWindow {
             }
 
             fps_is_better = fps.match_ratio > offset_ratio + 0.02; // 2% threshold
-            eprintln!("[auto-sync] fps {}: offset={}ms, scale={:.5}, match: {:.1}%",
+            app_log!("[auto-sync] fps {}: offset={}ms, scale={:.5}, match: {:.1}%",
                 fps.fps_label, fps.offset_ms, fps.scale, fps.match_ratio * 100.0);
         } else {
             imp.auto_sync_fps_result.replace(None);
         }
 
-        // Auto-select the better option
-        if fps_is_better {
+        // 3. Piecewise sync — uses global best result as baseline
+        let mut piecewise_is_better = false;
+        let (base_offset, base_scale, base_label, base_match) = if fps_is_better {
+            if let Some(ref fps) = fps_result {
+                (fps.offset_ms, fps.scale, fps.fps_label.as_str(), fps.match_ratio)
+            } else {
+                (offset_ms, 1.0, "", offset_ratio)
+            }
+        } else {
+            (offset_ms, 1.0, "", offset_ratio)
+        };
+        let piecewise_result = utils::find_piecewise_sync(
+            &sub_starts, &vad_starts, base_offset, base_scale, base_label, base_match, 500.0,
+        );
+
+        if let Some(ref pw) = piecewise_result {
+            let pw_pct = (pw.match_ratio * 100.0) as u32;
+            imp.auto_sync_piecewise_result.replace(Some(pw.clone()));
+
+            if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
+                row.set_subtitle(&format!(
+                    "{} discontinuit{} detected\n{}% match",
+                    pw.num_discontinuities,
+                    if pw.num_discontinuities == 1 { "y" } else { "ies" },
+                    pw_pct
+                ));
+            }
+            if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
+                lbl.set_label(&format!("{} seg", pw.segments.len()));
+            }
+
+            let best_other = if fps_is_better {
+                fps_result.as_ref().map_or(offset_ratio, |f| f.match_ratio)
+            } else {
+                offset_ratio
+            };
+            piecewise_is_better = pw.match_ratio > best_other + 0.02;
+
+            app_log!("[auto-sync] piecewise: {} segments, {} discontinuities, match: {:.1}%",
+                pw.segments.len(), pw.num_discontinuities, pw.match_ratio * 100.0);
+            for (i, seg) in pw.segments.iter().enumerate() {
+                app_log!("[auto-sync]   seg {}: subs [{}..{}), offset={}ms, match={:.1}%",
+                    i, seg.sub_start_idx, seg.sub_end_idx, seg.offset_ms, seg.match_ratio * 100.0);
+            }
+        } else {
+            imp.auto_sync_piecewise_result.replace(None);
+            if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
+                row.set_subtitle("No discontinuities found\n ");
+            }
+        }
+
+        // Auto-select the best option
+        if piecewise_is_better {
+            if let Some(ref radio) = *imp.auto_sync_piecewise_radio.borrow() {
+                radio.set_active(true);
+            }
+        } else if fps_is_better {
             if let Some(ref radio) = *imp.auto_sync_fps_radio.borrow() {
                 radio.set_active(true);
             }
@@ -1689,13 +1783,33 @@ impl GSubtitlerWindow {
         let imp = self.imp();
 
         // Determine which option is selected
-        let use_fps = imp.auto_sync_fps_radio.borrow()
+        let use_piecewise = imp.auto_sync_piecewise_radio.borrow()
+            .as_ref()
+            .map_or(false, |r| r.is_active());
+        let use_fps = !use_piecewise && imp.auto_sync_fps_radio.borrow()
             .as_ref()
             .map_or(false, |r| r.is_active());
 
         let toast_msg;
 
-        if use_fps {
+        if use_piecewise {
+            let pw = imp.auto_sync_piecewise_result.borrow().clone();
+            let Some(pw) = pw else {
+                self.show_toast("No piecewise result — click Find first");
+                return;
+            };
+
+            {
+                let mut entries = imp.subtitle_entries.borrow_mut();
+                utils::apply_piecewise_result(&mut entries, &pw);
+            }
+
+            toast_msg = format!(
+                "Piecewise sync applied: {} segments → {} subtitles",
+                pw.segments.len(),
+                imp.subtitle_entries.borrow().len()
+            );
+        } else if use_fps {
             let fps = imp.auto_sync_fps_result.borrow().clone();
             let Some(fps) = fps else {
                 self.show_toast("No FPS result — click Find first");
@@ -1779,7 +1893,7 @@ impl GSubtitlerWindow {
                             Ok(track_id) => {
                                 imp.ext_sub_track_id.set(Some(track_id));
                             }
-                            Err(e) => eprintln!("[auto-sync] reload failed: {}", e.0),
+                            Err(e) => app_log!("[auto-sync] reload failed: {}", e.0),
                         }
                     }
                 }
@@ -1787,23 +1901,7 @@ impl GSubtitlerWindow {
         }
 
         // Reset auto-sync UI
-        imp.auto_sync_offset_ms.set(None);
-        imp.auto_sync_fps_result.replace(None);
-        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
-            row.set_subtitle("Click Find to detect offset\n ");
-        }
-        if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
-            lbl.set_label("");
-        }
-        if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
-            row.set_subtitle("FPS detection (23.976↔25)\n ");
-        }
-        if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
-            lbl.set_label("");
-        }
+        self.reset_auto_sync();
 
         self.update_sync_ui();
         self.compute_vad_scores();

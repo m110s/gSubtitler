@@ -13,6 +13,8 @@ use crate::mpv_engine::player_wrapper::PlayerWrapper;
 #[derive(Debug)]
 pub struct GSubtitlerWindow {
     // Layout
+    pub log_split_view: RefCell<Option<adw::OverlaySplitView>>,
+    pub log_text_view: RefCell<Option<gtk::TextView>>,
     pub overlay_split_view: RefCell<Option<adw::OverlaySplitView>>,
     pub inner_split_view: RefCell<Option<adw::NavigationSplitView>>,
     pub toast_overlay: RefCell<Option<adw::ToastOverlay>>,
@@ -22,7 +24,7 @@ pub struct GSubtitlerWindow {
     pub subtitle_header: RefCell<Option<adw::HeaderBar>>,
 
     // Sidebar
-    pub add_button: RefCell<Option<gtk::MenuButton>>,
+    pub log_button: RefCell<Option<gtk::Button>>,
     pub menu_button: RefCell<Option<gtk::MenuButton>>,
     pub toggle_sidebar_button: RefCell<Option<gtk::Button>>,
     pub encoding_combo_row: RefCell<Option<adw::ComboRow>>,
@@ -151,22 +153,28 @@ pub struct GSubtitlerWindow {
     pub auto_sync_fps_row: RefCell<Option<adw::ActionRow>>,
     pub auto_sync_fps_radio: RefCell<Option<gtk::CheckButton>>,
     pub auto_sync_fps_value: RefCell<Option<gtk::Label>>,
+    pub auto_sync_piecewise_row: RefCell<Option<adw::ActionRow>>,
+    pub auto_sync_piecewise_radio: RefCell<Option<gtk::CheckButton>>,
+    pub auto_sync_piecewise_value: RefCell<Option<gtk::Label>>,
     pub auto_sync_find_btn: RefCell<Option<gtk::Button>>,
     pub auto_sync_apply_btn: RefCell<Option<gtk::Button>>,
     // Detected results (stored for Apply)
     pub auto_sync_offset_ms: Cell<Option<i64>>,
     pub auto_sync_fps_result: RefCell<Option<crate::utils::FpsSyncResult>>,
+    pub auto_sync_piecewise_result: RefCell<Option<crate::utils::PiecewiseResult>>,
 }
 
 impl Default for GSubtitlerWindow {
     fn default() -> Self {
         Self {
+            log_split_view: RefCell::new(None),
+            log_text_view: RefCell::new(None),
             overlay_split_view: RefCell::new(None),
             inner_split_view: RefCell::new(None),
             toast_overlay: RefCell::new(None),
             content_header: RefCell::new(None),
             subtitle_header: RefCell::new(None),
-            add_button: RefCell::new(None),
+            log_button: RefCell::new(None),
             menu_button: RefCell::new(None),
             toggle_sidebar_button: RefCell::new(None),
             encoding_combo_row: RefCell::new(None),
@@ -259,10 +267,14 @@ impl Default for GSubtitlerWindow {
             auto_sync_fps_row: RefCell::new(None),
             auto_sync_fps_radio: RefCell::new(None),
             auto_sync_fps_value: RefCell::new(None),
+            auto_sync_piecewise_row: RefCell::new(None),
+            auto_sync_piecewise_radio: RefCell::new(None),
+            auto_sync_piecewise_value: RefCell::new(None),
             auto_sync_find_btn: RefCell::new(None),
             auto_sync_apply_btn: RefCell::new(None),
             auto_sync_offset_ms: Cell::new(None),
             auto_sync_fps_result: RefCell::new(None),
+            auto_sync_piecewise_result: RefCell::new(None),
         }
     }
 }
@@ -283,9 +295,25 @@ impl ObjectImpl for GSubtitlerWindow {
         // Load UI from resource
         let builder = gtk::Builder::from_resource("/com/gsubtitler/GSubtitler/ui/window.ui");
 
-        // Set OverlaySplitView as window content
+        // Build log panel
+        let (log_panel, log_tv) = crate::log_window::build_log_panel();
+        crate::log_window::start_log_polling(&log_tv);
+        self.log_text_view.replace(Some(log_tv));
+
+        // Wrap existing UI in an outer OverlaySplitView for the log panel
         if let Some(split) = builder.object::<adw::OverlaySplitView>("overlay_split_view") {
-            obj.set_content(Some(&split));
+            let log_split = adw::OverlaySplitView::builder()
+                .sidebar_position(gtk::PackType::Start)
+                .show_sidebar(false)
+                .collapsed(true)    // overlay mode — doesn't resize the app
+                .min_sidebar_width(400.0)
+                .max_sidebar_width(500.0)
+                .sidebar(&log_panel)
+                .content(&split)
+                .build();
+
+            obj.set_content(Some(&log_split));
+            self.log_split_view.replace(Some(log_split));
             self.overlay_split_view.replace(Some(split));
         }
 
@@ -739,8 +767,22 @@ impl ObjectImpl for GSubtitlerWindow {
 
         // --- Sidebar widgets ---
 
-        if let Some(btn) = builder.object::<gtk::MenuButton>("add_button") {
-            self.add_button.replace(Some(btn));
+        if let Some(btn) = builder.object::<gtk::Button>("log_button") {
+            let log_split = self.log_split_view.borrow().clone();
+            let log_tv = self.log_text_view.borrow().clone();
+            btn.connect_clicked(move |_| {
+                if let Some(ref split) = log_split {
+                    let showing = split.shows_sidebar();
+                    split.set_show_sidebar(!showing);
+                    // Refresh content when opening
+                    if !showing {
+                        if let Some(ref tv) = log_tv {
+                            crate::log_window::refresh_log_view(tv);
+                        }
+                    }
+                }
+            });
+            self.log_button.replace(Some(btn));
         }
 
         if let Some(btn) = builder.object::<gtk::MenuButton>("menu_button") {
@@ -869,7 +911,7 @@ impl ObjectImpl for GSubtitlerWindow {
                     // Initialize MPV
                     let mut p = player.borrow_mut();
                     if let Err(e) = p.initialize() {
-                        eprintln!("MPV init failed: {:?}", e);
+                        app_log!("MPV init failed: {:?}", e);
                         return;
                     }
 
@@ -881,7 +923,7 @@ impl ObjectImpl for GSubtitlerWindow {
 
                     // Create GL render context
                     if let Err(e) = p.create_render_context() {
-                        eprintln!("GL render context failed: {:?}", e);
+                        app_log!("GL render context failed: {:?}", e);
                         return;
                     }
 
@@ -1181,6 +1223,15 @@ impl ObjectImpl for GSubtitlerWindow {
             }
             if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_fps_value") {
                 self.auto_sync_fps_value.replace(Some(lbl));
+            }
+            if let Some(row) = builder.object::<adw::ActionRow>("auto_sync_piecewise_row") {
+                self.auto_sync_piecewise_row.replace(Some(row));
+            }
+            if let Some(radio) = builder.object::<gtk::CheckButton>("auto_sync_piecewise_radio") {
+                self.auto_sync_piecewise_radio.replace(Some(radio));
+            }
+            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_piecewise_value") {
+                self.auto_sync_piecewise_value.replace(Some(lbl));
             }
             if let Some(btn) = builder.object::<gtk::Button>("auto_sync_find_btn") {
                 let win = obj.downgrade();
@@ -1672,10 +1723,10 @@ impl ObjectImpl for GSubtitlerWindow {
                             if let Ok(mut p) = player.try_borrow_mut() {
                                 match p.load_subtitle(&sub_path) {
                                     Ok(track_id) => {
-                                        eprintln!("[pending] loaded subtitle track id={}", track_id);
+                                        app_log!("[pending] loaded subtitle track id={}", track_id);
                                         window.imp().ext_sub_track_id.set(Some(track_id));
                                     }
-                                    Err(e) => eprintln!("[pending] subtitle load failed: {}", e.0),
+                                    Err(e) => app_log!("[pending] subtitle load failed: {}", e.0),
                                 }
                             }
                         }

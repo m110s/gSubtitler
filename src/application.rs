@@ -87,9 +87,9 @@ mod imp {
                 .store(detected, std::sync::atomic::Ordering::Relaxed);
             let manual = crate::settings::SETTINGS.lock().unwrap().vad_threads;
             if manual == 0 {
-                eprintln!("[startup] CPU threads: {} (auto)", detected);
+                app_log!("[startup] CPU threads: {} (auto)", detected);
             } else {
-                eprintln!("[startup] CPU threads: {} (manual, detected: {})", manual, detected);
+                app_log!("[startup] CPU threads: {} (manual, detected: {})", manual, detected);
             }
         }
     }
