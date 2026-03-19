@@ -1594,7 +1594,7 @@ impl GSubtitlerWindow {
         self.refresh_all_vad_indicators();
     }
 
-    /// Run VAD cross-correlation to find the best global offset.
+    /// Run VAD cross-correlation to find best offset AND best FPS correction.
     pub fn auto_find_offset(&self) {
         let imp = self.imp();
 
@@ -1615,55 +1615,127 @@ impl GSubtitlerWindow {
         drop(entries);
         drop(vad_guard);
 
-        let result = utils::find_best_offset(&sub_starts, &vad_starts, 500.0);
+        // 1. Pure offset
+        let offset_result = utils::find_best_offset(&sub_starts, &vad_starts, 500.0);
 
-        match result {
-            Some((offset_ms, ratio)) => {
-                imp.auto_sync_offset_ms.set(Some(offset_ms));
+        // 2. FPS + offset
+        let fps_result = utils::find_best_fps_sync(&sub_starts, &vad_starts, 500.0);
 
-                let sign = if offset_ms >= 0 { "+" } else { "" };
-                let secs = offset_ms as f64 / 1000.0;
-                let pct = (ratio * 100.0) as u32;
-
-                if let Some(ref lbl) = *imp.auto_sync_offset_label.borrow() {
-                    lbl.set_label(&format!("{}{:.1}s", sign, secs));
-                }
-                if let Some(ref lbl) = *imp.auto_sync_status_label.borrow() {
-                    lbl.set_label("Cross-correlation match");
-                }
-                if let Some(ref lbl) = *imp.auto_sync_match_label.borrow() {
-                    lbl.set_label(&format!("{}%", pct));
-                }
-                if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
-                    btn.set_sensitive(true);
-                }
-
-                eprintln!("[auto-sync] best offset: {}ms, match: {:.1}%",
-                    offset_ms, ratio * 100.0);
-            }
+        let (offset_ms, offset_ratio) = match offset_result {
+            Some(r) => r,
             None => {
                 self.show_toast("Could not find offset");
+                return;
             }
+        };
+
+        // Store offset result
+        imp.auto_sync_offset_ms.set(Some(offset_ms));
+        let sign = if offset_ms >= 0 { "+" } else { "" };
+        let secs = offset_ms as f64 / 1000.0;
+        let pct = (offset_ratio * 100.0) as u32;
+
+        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
+            row.set_subtitle(&format!("Cross-correlation\n{}% match", pct));
+        }
+        if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
+            lbl.set_label(&format!("{}{:.1}s", sign, secs));
+        }
+
+        eprintln!("[auto-sync] offset: {}ms, match: {:.1}%", offset_ms, offset_ratio * 100.0);
+
+        // Store FPS result and show row if it exists
+        let mut fps_is_better = false;
+        if let Some(ref fps) = fps_result {
+            // Only show FPS option if it's meaningfully different from pure offset
+            let fps_pct = (fps.match_ratio * 100.0) as u32;
+            let fps_sign = if fps.offset_ms >= 0 { "+" } else { "" };
+            let fps_secs = fps.offset_ms as f64 / 1000.0;
+
+            imp.auto_sync_fps_result.replace(Some(fps.clone()));
+
+            if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
+                row.set_subtitle(&format!("{}\n{}% match", fps.fps_label, fps_pct));
+            }
+            if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
+                lbl.set_label(&format!("{}{:.1}s", fps_sign, fps_secs));
+            }
+
+            fps_is_better = fps.match_ratio > offset_ratio + 0.02; // 2% threshold
+            eprintln!("[auto-sync] fps {}: offset={}ms, scale={:.5}, match: {:.1}%",
+                fps.fps_label, fps.offset_ms, fps.scale, fps.match_ratio * 100.0);
+        } else {
+            imp.auto_sync_fps_result.replace(None);
+        }
+
+        // Auto-select the better option
+        if fps_is_better {
+            if let Some(ref radio) = *imp.auto_sync_fps_radio.borrow() {
+                radio.set_active(true);
+            }
+        } else {
+            if let Some(ref radio) = *imp.auto_sync_offset_radio.borrow() {
+                radio.set_active(true);
+            }
+        }
+
+        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
+            btn.set_sensitive(true);
         }
     }
 
-    /// Apply the auto-detected offset to all subtitles.
+    /// Apply the selected auto-sync option (offset only or offset+FPS).
     pub fn apply_auto_offset(&self) {
         let imp = self.imp();
-        let Some(offset_ms) = imp.auto_sync_offset_ms.get() else {
-            self.show_toast("No offset found — click Find first");
-            return;
-        };
 
-        if offset_ms == 0 {
-            self.show_toast("Offset is 0 — subtitles already aligned");
-            return;
-        }
+        // Determine which option is selected
+        let use_fps = imp.auto_sync_fps_radio.borrow()
+            .as_ref()
+            .map_or(false, |r| r.is_active());
 
-        // Apply global shift
-        {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            utils::apply_global_offset(&mut entries, offset_ms);
+        let toast_msg;
+
+        if use_fps {
+            let fps = imp.auto_sync_fps_result.borrow().clone();
+            let Some(fps) = fps else {
+                self.show_toast("No FPS result — click Find first");
+                return;
+            };
+
+            {
+                let mut entries = imp.subtitle_entries.borrow_mut();
+                utils::apply_linear_sync(&mut entries, fps.offset_ms, fps.scale);
+            }
+
+            let sign = if fps.offset_ms >= 0 { "+" } else { "" };
+            let secs = fps.offset_ms as f64 / 1000.0;
+            toast_msg = format!(
+                "FPS sync applied: {} {}{:.1}s → {} subtitles",
+                fps.fps_label, sign, secs,
+                imp.subtitle_entries.borrow().len()
+            );
+        } else {
+            let Some(offset_ms) = imp.auto_sync_offset_ms.get() else {
+                self.show_toast("No offset found — click Find first");
+                return;
+            };
+
+            if offset_ms == 0 {
+                toast_msg = "Offset is 0 — subtitles already aligned".to_string();
+            } else {
+                {
+                    let mut entries = imp.subtitle_entries.borrow_mut();
+                    utils::apply_global_offset(&mut entries, offset_ms);
+                }
+
+                let sign = if offset_ms >= 0 { "+" } else { "" };
+                let secs = offset_ms as f64 / 1000.0;
+                toast_msg = format!(
+                    "Offset sync applied: {}{:.1}s → {} subtitles",
+                    sign, secs,
+                    imp.subtitle_entries.borrow().len()
+                );
+            }
         }
 
         // Update waveform markers
@@ -1714,18 +1786,22 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Reset auto-sync state
+        // Reset auto-sync UI
         imp.auto_sync_offset_ms.set(None);
+        imp.auto_sync_fps_result.replace(None);
         if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
             btn.set_sensitive(false);
         }
-        if let Some(ref lbl) = *imp.auto_sync_offset_label.borrow() {
+        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
+            row.set_subtitle("Click Find to detect offset\n ");
+        }
+        if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
             lbl.set_label("");
         }
-        if let Some(ref lbl) = *imp.auto_sync_status_label.borrow() {
-            lbl.set_label("Click Find to detect offset");
+        if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
+            row.set_subtitle("FPS detection (23.976↔25)\n ");
         }
-        if let Some(ref lbl) = *imp.auto_sync_match_label.borrow() {
+        if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
             lbl.set_label("");
         }
 
@@ -1733,12 +1809,7 @@ impl GSubtitlerWindow {
         self.compute_vad_scores();
         self.mark_subtitle_modified();
 
-        let sign = if offset_ms >= 0 { "+" } else { "" };
-        let secs = offset_ms as f64 / 1000.0;
-        self.show_toast(&format!(
-            "Auto sync applied: {}{:.1}s → {} subtitles",
-            sign, secs, entries_len
-        ));
+        self.show_toast(&toast_msg);
     }
 
     fn refresh_all_vad_indicators(&self) {

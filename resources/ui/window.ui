@@ -159,58 +159,48 @@
                     <property name="selection-mode">none</property>
                     <property name="sensitive">false</property>
                     <style><class name="boxed-list" /></style>
+
+                    <!-- Option 1: Offset only -->
                     <child>
-                      <object class="GtkListBoxRow">
-                        <property name="activatable">false</property>
-                        <property name="selectable">false</property>
-                        <child>
-                          <object class="GtkBox">
-                            <property name="orientation">vertical</property>
-                            <property name="spacing">4</property>
-                            <property name="margin-start">12</property>
+                      <object class="AdwActionRow" id="auto_sync_offset_row">
+                        <property name="activatable-widget">auto_sync_offset_radio</property>
+                        <property name="title">Offset only</property>
+                        <property name="subtitle">Requires audio analysis
+ </property>
+                        <child type="suffix">
+                          <object class="GtkLabel" id="auto_sync_offset_value">
+                            <property name="label"></property>
+                            <property name="valign">center</property>
                             <property name="margin-end">12</property>
-                            <property name="margin-top">10</property>
-                            <property name="margin-bottom">10</property>
-                            <!-- Row 1: VAD Correlation ... +16.1s -->
-                            <child>
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label">VAD Correlation</property>
-                                    <property name="xalign">0</property>
-                                    <property name="hexpand">true</property>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkLabel" id="auto_sync_offset_label">
-                                    <property name="label"></property>
-                                    <property name="xalign">1</property>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                            <!-- Row 2: match info ... 85% -->
-                            <child>
-                              <object class="GtkBox">
-                                <property name="orientation">horizontal</property>
-                                <child>
-                                  <object class="GtkLabel" id="auto_sync_status_label">
-                                    <property name="label">Requires audio analysis</property>
-                                    <property name="xalign">0</property>
-                                    <property name="hexpand">true</property>
-                                    <style><class name="dim-label" /></style>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkLabel" id="auto_sync_match_label">
-                                    <property name="label"></property>
-                                    <property name="xalign">1</property>
-                                    <style><class name="dim-label" /></style>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkCheckButton" id="auto_sync_offset_radio">
+                            <property name="valign">center</property>
+                            <property name="active">true</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <!-- Option 2: Offset + FPS correction -->
+                    <child>
+                      <object class="AdwActionRow" id="auto_sync_fps_row">
+                        <property name="activatable-widget">auto_sync_fps_radio</property>
+                        <property name="title">Offset + FPS</property>
+                        <property name="subtitle">FPS detection (23.976↔25)
+ </property>
+                        <child type="suffix">
+                          <object class="GtkLabel" id="auto_sync_fps_value">
+                            <property name="label"></property>
+                            <property name="valign">center</property>
+                            <property name="margin-end">12</property>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkCheckButton" id="auto_sync_fps_radio">
+                            <property name="valign">center</property>
+                            <property name="group">auto_sync_offset_radio</property>
                           </object>
                         </child>
                       </object>

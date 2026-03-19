@@ -811,6 +811,72 @@ pub fn find_best_offset(
     Some((best_offset, ratio))
 }
 
+/// Standard FPS conversion ratios to try when detecting framerate mismatch.
+const FPS_PAIRS: &[(f64, f64, &str)] = &[
+    (23.976, 25.0,   "23.976→25"),
+    (25.0,   23.976, "25→23.976"),
+    (24.0,   25.0,   "24→25"),
+    (25.0,   24.0,   "25→24"),
+    (23.976, 24.0,   "23.976→24"),
+    (24.0,   23.976, "24→23.976"),
+    (25.0,   29.97,  "25→29.97"),
+    (29.97,  25.0,   "29.97→25"),
+];
+
+/// Result of auto-sync with FPS correction.
+#[derive(Debug, Clone)]
+pub struct FpsSyncResult {
+    pub offset_ms: i64,
+    pub scale: f64,
+    pub fps_label: String,
+    pub match_ratio: f64,
+}
+
+/// Find the best (offset, scale) combination across standard FPS conversions.
+/// For each FPS pair, scales all subtitle times then runs offset search.
+/// Returns the best result, or None if no improvement over pure offset.
+pub fn find_best_fps_sync(
+    sub_starts: &[u64],
+    vad_starts: &[u64],
+    tolerance_ms: f64,
+) -> Option<FpsSyncResult> {
+    if sub_starts.is_empty() || vad_starts.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<FpsSyncResult> = None;
+
+    for &(from_fps, to_fps, label) in FPS_PAIRS {
+        let scale = to_fps / from_fps;
+        // Scale subtitle times
+        let scaled: Vec<u64> = sub_starts
+            .iter()
+            .map(|&t| (t as f64 * scale) as u64)
+            .collect();
+
+        if let Some((offset, ratio)) = find_best_offset(&scaled, vad_starts, tolerance_ms) {
+            if best.as_ref().map_or(true, |b| ratio > b.match_ratio) {
+                best = Some(FpsSyncResult {
+                    offset_ms: offset,
+                    scale,
+                    fps_label: label.to_string(),
+                    match_ratio: ratio,
+                });
+            }
+        }
+    }
+
+    best
+}
+
+/// Apply linear time correction: new_time = time * scale + offset.
+pub fn apply_linear_sync(entries: &mut [SubtitleEntry], offset_ms: i64, scale: f64) {
+    for entry in entries.iter_mut() {
+        entry.start_ms = ((entry.start_ms as f64 * scale) as i64 + offset_ms).max(0) as u64;
+        entry.end_ms = ((entry.end_ms as f64 * scale) as i64 + offset_ms).max(0) as u64;
+    }
+}
+
 /// Serialize subtitle entries back to SRT format
 pub fn serialize_srt(entries: &[SubtitleEntry]) -> String {
     let mut output = String::new();

@@ -143,14 +143,19 @@ pub struct GSubtitlerWindow {
     pub ext_sub_track_id: Cell<Option<i64>>,
     // Whether VAD analysis has completed (shows colored indicators in subtitle list)
     pub vad_analysis_done: Rc<Cell<bool>>,
-    // Auto sync (VAD correlation)
+    // Auto sync (VAD correlation + FPS detection)
     pub auto_sync_list: RefCell<Option<gtk::ListBox>>,
-    pub auto_sync_offset_label: RefCell<Option<gtk::Label>>,
-    pub auto_sync_status_label: RefCell<Option<gtk::Label>>,
-    pub auto_sync_match_label: RefCell<Option<gtk::Label>>,
+    pub auto_sync_offset_row: RefCell<Option<adw::ActionRow>>,
+    pub auto_sync_offset_radio: RefCell<Option<gtk::CheckButton>>,
+    pub auto_sync_offset_value: RefCell<Option<gtk::Label>>,
+    pub auto_sync_fps_row: RefCell<Option<adw::ActionRow>>,
+    pub auto_sync_fps_radio: RefCell<Option<gtk::CheckButton>>,
+    pub auto_sync_fps_value: RefCell<Option<gtk::Label>>,
     pub auto_sync_find_btn: RefCell<Option<gtk::Button>>,
     pub auto_sync_apply_btn: RefCell<Option<gtk::Button>>,
+    // Detected results (stored for Apply)
     pub auto_sync_offset_ms: Cell<Option<i64>>,
+    pub auto_sync_fps_result: RefCell<Option<crate::utils::FpsSyncResult>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -248,12 +253,16 @@ impl Default for GSubtitlerWindow {
             ext_sub_track_id: Cell::new(None),
             vad_analysis_done: Rc::new(Cell::new(false)),
             auto_sync_list: RefCell::new(None),
-            auto_sync_offset_label: RefCell::new(None),
-            auto_sync_status_label: RefCell::new(None),
-            auto_sync_match_label: RefCell::new(None),
+            auto_sync_offset_row: RefCell::new(None),
+            auto_sync_offset_radio: RefCell::new(None),
+            auto_sync_offset_value: RefCell::new(None),
+            auto_sync_fps_row: RefCell::new(None),
+            auto_sync_fps_radio: RefCell::new(None),
+            auto_sync_fps_value: RefCell::new(None),
             auto_sync_find_btn: RefCell::new(None),
             auto_sync_apply_btn: RefCell::new(None),
             auto_sync_offset_ms: Cell::new(None),
+            auto_sync_fps_result: RefCell::new(None),
         }
     }
 }
@@ -1155,14 +1164,23 @@ impl ObjectImpl for GSubtitlerWindow {
             if let Some(list) = builder.object::<gtk::ListBox>("auto_sync_list") {
                 self.auto_sync_list.replace(Some(list));
             }
-            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_offset_label") {
-                self.auto_sync_offset_label.replace(Some(lbl));
+            if let Some(row) = builder.object::<adw::ActionRow>("auto_sync_offset_row") {
+                self.auto_sync_offset_row.replace(Some(row));
             }
-            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_status_label") {
-                self.auto_sync_status_label.replace(Some(lbl));
+            if let Some(radio) = builder.object::<gtk::CheckButton>("auto_sync_offset_radio") {
+                self.auto_sync_offset_radio.replace(Some(radio));
             }
-            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_match_label") {
-                self.auto_sync_match_label.replace(Some(lbl));
+            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_offset_value") {
+                self.auto_sync_offset_value.replace(Some(lbl));
+            }
+            if let Some(row) = builder.object::<adw::ActionRow>("auto_sync_fps_row") {
+                self.auto_sync_fps_row.replace(Some(row));
+            }
+            if let Some(radio) = builder.object::<gtk::CheckButton>("auto_sync_fps_radio") {
+                self.auto_sync_fps_radio.replace(Some(radio));
+            }
+            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_fps_value") {
+                self.auto_sync_fps_value.replace(Some(lbl));
             }
             if let Some(btn) = builder.object::<gtk::Button>("auto_sync_find_btn") {
                 let win = obj.downgrade();
