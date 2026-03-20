@@ -80,6 +80,7 @@ pub struct GSubtitlerWindow {
     pub subtitle_entries: RefCell<Vec<crate::utils::SubtitleEntry>>,
     pub subtitle_list_box: RefCell<Option<gtk::ListBox>>,
     pub subtitle_path: RefCell<Option<std::path::PathBuf>>,
+    pub temp_subtitle_path: RefCell<Option<std::path::PathBuf>>,
     pub subtitle_encoding: RefCell<String>,
     pub subtitle_line_ending: RefCell<String>,
 
@@ -214,6 +215,7 @@ impl Default for GSubtitlerWindow {
             subtitle_entries: RefCell::new(Vec::new()),
             subtitle_list_box: RefCell::new(None),
             subtitle_path: RefCell::new(None),
+            temp_subtitle_path: RefCell::new(None),
             subtitle_encoding: RefCell::new("UTF-8".to_string()),
             subtitle_line_ending: RefCell::new("LF".to_string()),
             pending_subtitle_load: RefCell::new(None),
@@ -303,7 +305,7 @@ impl ObjectImpl for GSubtitlerWindow {
         // Wrap existing UI in an outer OverlaySplitView for the log panel
         if let Some(split) = builder.object::<adw::OverlaySplitView>("overlay_split_view") {
             let log_split = adw::OverlaySplitView::builder()
-                .sidebar_position(gtk::PackType::Start)
+                .sidebar_position(gtk::PackType::End)
                 .show_sidebar(false)
                 .collapsed(true)    // overlay mode — doesn't resize the app
                 .min_sidebar_width(400.0)
@@ -1849,6 +1851,8 @@ impl WidgetImpl for GSubtitlerWindow {}
 impl WindowImpl for GSubtitlerWindow {
     fn close_request(&self) -> glib::Propagation {
         let obj = self.obj();
+        // Clean up temp subtitle file
+        obj.cleanup_temp_subtitle();
         let w = obj.width();
         let h = obj.height();
         if let Ok(mut s) = crate::settings::SETTINGS.lock() {

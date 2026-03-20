@@ -39,9 +39,10 @@ pub fn build_log_panel() -> (adw::ToolbarView, gtk::TextView) {
     header.set_title_widget(Some(&adw::WindowTitle::builder().title("Log").build()));
 
     let clear_btn = gtk::Button::builder()
-        .icon_name("edit-clear-all-symbolic")
+        .icon_name("gsubtitler-clear-symbolic")
         .tooltip_text("Clear log")
         .build();
+    clear_btn.add_css_class("flat");
     header.pack_start(&clear_btn);
     toolbar_view.add_top_bar(&header);
 

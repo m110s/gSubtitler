@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16" height="16" version="1.1" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+  <!-- Clear/erase icon: eraser shape -->
+  <path d="M13 3L7 9l2 2 6-6zm-7.5 7.5L3 13h4l2-2z" fill="currentColor"/>
+  <rect x="2" y="13.5" width="12" height="1.5" rx="0.5" fill="currentColor"/>
+</svg>

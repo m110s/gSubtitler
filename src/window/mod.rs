@@ -181,8 +181,10 @@ impl GSubtitlerWindow {
     pub fn load_video(&self, path: &PathBuf) {
         let imp = self.imp();
 
-        // Reset waveform, sync mode, and auto-sync to initial state for new video
+        // Reset waveform, sync mode, auto-sync, and clean up temp files
+        self.cleanup_temp_subtitle();
         self.reset_waveform();
+        imp.vad_analysis_done.set(false);
         self.reset_auto_sync();
 
         // Reset volume tracking for new video
@@ -286,6 +288,9 @@ impl GSubtitlerWindow {
 
     fn close_video(&self) {
         let imp = self.imp();
+
+        // Clean up temp subtitle file
+        self.cleanup_temp_subtitle();
 
         // Stop mpv playback and unload the file
         if let Ok(p) = imp.player.try_borrow() {
@@ -408,7 +413,6 @@ impl GSubtitlerWindow {
         imp.auto_sync_offset_ms.set(None);
         imp.auto_sync_fps_result.replace(None);
         imp.auto_sync_piecewise_result.replace(None);
-        imp.vad_analysis_done.set(false);
         if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
             btn.set_sensitive(false);
         }
@@ -1549,37 +1553,8 @@ impl GSubtitlerWindow {
             self.refresh_subtitle_row(i);
         }
 
-        // Write updated subtitle to disk (same encoding/line-ending as original) and reload in mpv
-        if imp.has_video.get() {
-            if let Some(ref path) = *imp.subtitle_path.borrow() {
-                let mut content = utils::serialize_srt(&imp.subtitle_entries.borrow());
-                let line_ending = imp.subtitle_line_ending.borrow().clone();
-                if line_ending == "CRLF" {
-                    content = content.replace('\n', "\r\n");
-                }
-                let encoding = imp.subtitle_encoding.borrow().clone();
-                let bytes = utils::encode_string(&content, &encoding);
-                app_log!("[sync] writing {} bytes ({}, {})", bytes.len(), encoding, line_ending);
-                if let Err(e) = std::fs::write(path, &bytes) {
-                    self.show_toast(&format!("Failed to write subtitle: {}", e));
-                    return;
-                }
-                if let Some(path_str) = path.to_str() {
-                    if let Ok(mut p) = imp.player.try_borrow_mut() {
-                        if let Some(old_id) = imp.ext_sub_track_id.get() {
-                            p.remove_subtitle_track(old_id);
-                        }
-                        match p.load_subtitle(path_str) {
-                            Ok(track_id) => {
-                                app_log!("[sync] reloaded subtitle track id={}", track_id);
-                                imp.ext_sub_track_id.set(Some(track_id));
-                            }
-                            Err(e) => app_log!("[sync] reload failed: {}", e.0),
-                        }
-                    }
-                }
-            }
-        }
+        // Write to temp file and reload in mpv (original untouched until Save)
+        self.write_temp_and_reload_mpv();
 
         self.update_sync_ui();
         self.compute_vad_scores();
@@ -1590,6 +1565,69 @@ impl GSubtitlerWindow {
             points.len(),
             entries_len
         ));
+    }
+
+    /// Write current subtitle entries to a temp file and reload in mpv.
+    /// Does NOT touch the original file — that only happens on Save.
+    fn write_temp_and_reload_mpv(&self) {
+        let imp = self.imp();
+        if !imp.has_video.get() {
+            return;
+        }
+
+        // Create temp file path (next to original, with .tmp.srt suffix)
+        let original = imp.subtitle_path.borrow().clone();
+        let Some(ref orig_path) = original else { return; };
+
+        let temp_path = {
+            let mut p = orig_path.clone();
+            let stem = p.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            p.set_file_name(format!(".{}.tmp.srt", stem));
+            p
+        };
+
+        let mut content = utils::serialize_srt(&imp.subtitle_entries.borrow());
+        let line_ending = imp.subtitle_line_ending.borrow().clone();
+        if line_ending == "CRLF" {
+            content = content.replace('\n', "\r\n");
+        }
+        let encoding = imp.subtitle_encoding.borrow().clone();
+        let bytes = utils::encode_string(&content, &encoding);
+        app_log!("[sync] writing temp {} bytes ({}, {})", bytes.len(), encoding, line_ending);
+
+        if let Err(e) = std::fs::write(&temp_path, &bytes) {
+            self.show_toast(&format!("Failed to write temp subtitle: {}", e));
+            return;
+        }
+
+        imp.temp_subtitle_path.replace(Some(temp_path.clone()));
+
+        // Reload in mpv from temp file
+        if let Some(path_str) = temp_path.to_str() {
+            if let Ok(mut p) = imp.player.try_borrow_mut() {
+                if let Some(old_id) = imp.ext_sub_track_id.get() {
+                    p.remove_subtitle_track(old_id);
+                }
+                match p.load_subtitle(path_str) {
+                    Ok(track_id) => {
+                        app_log!("[sync] reloaded subtitle track id={} (temp)", track_id);
+                        imp.ext_sub_track_id.set(Some(track_id));
+                    }
+                    Err(e) => app_log!("[sync] reload failed: {}", e.0),
+                }
+            }
+        }
+    }
+
+    /// Delete the temp subtitle file if it exists.
+    pub(crate) fn cleanup_temp_subtitle(&self) {
+        let imp = self.imp();
+        if let Some(ref temp_path) = *imp.temp_subtitle_path.borrow() {
+            let _ = std::fs::remove_file(temp_path);
+        }
+        imp.temp_subtitle_path.replace(None);
     }
 
     /// Compute VAD alignment score for each subtitle.
@@ -1870,38 +1908,14 @@ impl GSubtitlerWindow {
             self.refresh_subtitle_row(i);
         }
 
-        // Write to disk and reload in mpv
-        if imp.has_video.get() {
-            if let Some(ref path) = *imp.subtitle_path.borrow() {
-                let mut content = utils::serialize_srt(&imp.subtitle_entries.borrow());
-                let line_ending = imp.subtitle_line_ending.borrow().clone();
-                if line_ending == "CRLF" {
-                    content = content.replace('\n', "\r\n");
-                }
-                let encoding = imp.subtitle_encoding.borrow().clone();
-                let bytes = utils::encode_string(&content, &encoding);
-                if let Err(e) = std::fs::write(path, &bytes) {
-                    self.show_toast(&format!("Failed to write subtitle: {}", e));
-                    return;
-                }
-                if let Some(path_str) = path.to_str() {
-                    if let Ok(mut p) = imp.player.try_borrow_mut() {
-                        if let Some(old_id) = imp.ext_sub_track_id.get() {
-                            p.remove_subtitle_track(old_id);
-                        }
-                        match p.load_subtitle(path_str) {
-                            Ok(track_id) => {
-                                imp.ext_sub_track_id.set(Some(track_id));
-                            }
-                            Err(e) => app_log!("[auto-sync] reload failed: {}", e.0),
-                        }
-                    }
-                }
-            }
-        }
+        // Write to temp file and reload in mpv (original untouched until Save)
+        self.write_temp_and_reload_mpv();
 
-        // Reset auto-sync UI
+        // Reset auto-sync UI (but keep list enabled since VAD analysis is still valid)
         self.reset_auto_sync();
+        if let Some(ref list) = *imp.auto_sync_list.borrow() {
+            list.set_sensitive(true);
+        }
 
         self.update_sync_ui();
         self.compute_vad_scores();
@@ -1967,11 +1981,12 @@ impl GSubtitlerWindow {
                     "Saved: {} ({}, {}, {})",
                     name, ext, encoding, line_ending
                 ));
-                // Reset modified state
+                // Reset modified state and clean up temp file
                 imp.subtitle_modified.set(false);
                 if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
                     btn.set_sensitive(false);
                 }
+                self.cleanup_temp_subtitle();
             }
             Err(e) => {
                 println!("[SAVE] Write FAILED: {}", e);
