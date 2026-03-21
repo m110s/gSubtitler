@@ -781,10 +781,9 @@
                                     <property name="halign">center</property>
                                     <property name="valign">center</property>
                                     <property name="visible">false</property>
-                                    <style>
-                                      <class name="flat" />
-                                      <class name="dim-label" />
-                                    </style>
+                                    <property name="width-request">250</property>
+                                    <property name="height-request">40</property>
+                                    <style><class name="analyze-audio-btn" /></style>
                                   </object>
                                 </child>
                               </object>

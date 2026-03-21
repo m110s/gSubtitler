@@ -122,7 +122,6 @@ popover.seek-preview-popover label {
     color: white;
 }
 
-
 /* ========== Subtitle File Name Drop Area ========== */
 .subtitle-file-drop {
     border: 3px dashed alpha(currentColor, 0.3);
@@ -148,7 +147,7 @@ popover.seek-preview-popover label {
     color: white;
     font-size: 1.4em;
     font-weight: bold;
-    text-shadow: 1px 1px 4px rgba(0,0,0,0.9);
+    text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.9);
 }
 
 /* ========== Waveform status indicator ========== */
@@ -159,6 +158,20 @@ popover.seek-preview-popover label {
 .waveform-spinner-large {
     min-width: 32px;
     min-height: 32px;
+}
+
+/* ========== Analyze Audio button ========== */
+.analyze-audio-btn label {
+    opacity: 0.6;
+}
+
+.analyze-audio-btn:hover {
+    background-color: alpha(@accent_color, 0.12);
+}
+
+.analyze-audio-btn:hover label {
+    opacity: 1;
+    color: @accent_color;
 }
 
 /* ========== VAD alignment indicators ========== */

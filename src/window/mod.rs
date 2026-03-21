@@ -289,8 +289,9 @@ impl GSubtitlerWindow {
     fn close_video(&self) {
         let imp = self.imp();
 
-        // Clean up temp subtitle file
+        // Clean up temp subtitle and waveform WAV files
         self.cleanup_temp_subtitle();
+        Self::cleanup_waveform_wav();
 
         // Stop mpv playback and unload the file
         if let Ok(p) = imp.player.try_borrow() {
@@ -1618,6 +1619,14 @@ impl GSubtitlerWindow {
                     Err(e) => app_log!("[sync] reload failed: {}", e.0),
                 }
             }
+        }
+    }
+
+    /// Delete the temp WAV file used for audio analysis, if it exists.
+    pub(crate) fn cleanup_waveform_wav() {
+        let wav_path = std::env::temp_dir().join("gsubtitler_waveform.wav");
+        if wav_path.exists() {
+            let _ = std::fs::remove_file(&wav_path);
         }
     }
 

@@ -1629,10 +1629,10 @@ impl ObjectImpl for GSubtitlerWindow {
                     let imp = window.imp();
                     let video_path = imp.current_video_path_thumb.borrow().clone();
                     if let Some(path_str) = video_path {
-                        // Auto-switch to Sync+Waveform mode when analysis starts
+                        // Auto-switch to Sync+VAD Silero mode when analysis starts
                         if imp.sync_mode.get() == 0 {
-                            imp.sync_mode.set(1);
-                            if let Some(ref radio) = *imp.sync_mode_waveform_radio.borrow() {
+                            imp.sync_mode.set(2);
+                            if let Some(ref radio) = *imp.sync_mode_vad_radio.borrow() {
                                 radio.set_active(true);
                             }
                         }
@@ -1851,8 +1851,9 @@ impl WidgetImpl for GSubtitlerWindow {}
 impl WindowImpl for GSubtitlerWindow {
     fn close_request(&self) -> glib::Propagation {
         let obj = self.obj();
-        // Clean up temp subtitle file
+        // Clean up temp subtitle and waveform WAV files
         obj.cleanup_temp_subtitle();
+        crate::window::GSubtitlerWindow::cleanup_waveform_wav();
         let w = obj.width();
         let h = obj.height();
         if let Ok(mut s) = crate::settings::SETTINGS.lock() {
