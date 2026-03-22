@@ -164,6 +164,19 @@ pub struct GSubtitlerWindow {
     pub auto_sync_offset_ms: Cell<Option<i64>>,
     pub auto_sync_fps_result: RefCell<Option<crate::utils::FpsSyncResult>>,
     pub auto_sync_piecewise_result: RefCell<Option<crate::utils::PiecewiseResult>>,
+
+    // OpenSubtitles tab
+    pub osub_search_label: RefCell<Option<gtk::Label>>,
+    pub osub_search_entry: RefCell<Option<gtk::Entry>>,
+    pub osub_search_edit_btn: RefCell<Option<gtk::Button>>,
+    pub sidebar_languages_label: RefCell<Option<gtk::Label>>,
+    pub osub_search_btn: RefCell<Option<gtk::Button>>,
+    pub osub_download_btn: RefCell<Option<gtk::Button>>,
+    pub osub_results_list: RefCell<Option<gtk::ListBox>>,
+    pub osub_status_label: RefCell<Option<gtk::Label>>,
+    pub osub_results: RefCell<Vec<crate::opensubtitles::SubtitleResult>>,
+    pub osub_video_hash: RefCell<Option<String>>,
+    pub osub_token: RefCell<Option<String>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -279,6 +292,17 @@ impl Default for GSubtitlerWindow {
             auto_sync_offset_ms: Cell::new(None),
             auto_sync_fps_result: RefCell::new(None),
             auto_sync_piecewise_result: RefCell::new(None),
+            osub_search_label: RefCell::new(None),
+            osub_search_entry: RefCell::new(None),
+            osub_search_edit_btn: RefCell::new(None),
+            sidebar_languages_label: RefCell::new(None),
+            osub_search_btn: RefCell::new(None),
+            osub_download_btn: RefCell::new(None),
+            osub_results_list: RefCell::new(None),
+            osub_status_label: RefCell::new(None),
+            osub_results: RefCell::new(Vec::new()),
+            osub_video_hash: RefCell::new(None),
+            osub_token: RefCell::new(None),
         }
     }
 }
@@ -1250,12 +1274,6 @@ impl ObjectImpl for GSubtitlerWindow {
             // When user switches auto-sync radio, toggle Apply sensitivity:
             // Piecewise = detection only (Apply disabled), Offset/FPS = Apply enabled (if result exists)
             {
-                let pw_radio = self.auto_sync_piecewise_radio.borrow().clone();
-                let apply_btn = self.auto_sync_apply_btn.borrow().clone();
-                let pw_result = Rc::new(self.auto_sync_piecewise_result.clone());
-                let offset_ms = self.auto_sync_offset_ms.clone();
-
-                // Connect to all three radios — whichever activates triggers the check
                 let radios = [
                     self.auto_sync_offset_radio.borrow().clone(),
                     self.auto_sync_fps_radio.borrow().clone(),
@@ -1263,17 +1281,19 @@ impl ObjectImpl for GSubtitlerWindow {
                 ];
                 for radio_opt in &radios {
                     if let Some(ref radio) = radio_opt {
-                        let pw_radio = pw_radio.clone();
-                        let apply_btn = apply_btn.clone();
-                        let pw_result = pw_result.clone();
-                        let offset_ms = offset_ms.clone();
+                        let win = obj.downgrade();
                         radio.connect_toggled(move |r| {
-                            if !r.is_active() { return; } // only handle activation
-                            let has_any_result = offset_ms.get().is_some();
-                            if !has_any_result { return; }
-                            let pw_selected = pw_radio.as_ref().map_or(false, |p| p.is_active());
-                            let pw_has_disc = pw_result.borrow().as_ref()
-                                .map_or(false, |p| p.num_discontinuities > 0);
+                            if !r.is_active() { return; }
+                            let Some(w) = win.upgrade() else { return; };
+                            let imp = w.imp();
+                            let has_result = imp.auto_sync_offset_ms.get().is_some();
+                            if !has_result { return; }
+                            let pw_selected = imp.auto_sync_piecewise_radio.borrow()
+                                .as_ref().map_or(false, |p| p.is_active());
+                            let pw_has_disc = imp.auto_sync_piecewise_result.borrow()
+                                .as_ref().map_or(false, |p| p.num_discontinuities > 0);
+                            let apply_btn = imp.auto_sync_apply_btn.borrow().clone();
+                            drop(w);
                             if let Some(ref btn) = apply_btn {
                                 btn.set_sensitive(!pw_selected || !pw_has_disc);
                             }
@@ -1886,6 +1906,97 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.save_subtitle_btn.replace(Some(btn));
+        }
+
+        // ── OpenSubtitles tab ──────────────────────────────────
+        if let Some(label) = builder.object::<gtk::Label>("osub_search_label") {
+            self.osub_search_label.replace(Some(label));
+        }
+        if let Some(entry) = builder.object::<gtk::Entry>("osub_search_entry") {
+            // Enter in entry commits edit and hides entry
+            let window_weak = obj.downgrade();
+            entry.connect_activate(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.osub_commit_search_edit();
+                }
+            });
+            self.osub_search_entry.replace(Some(entry));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("osub_search_edit_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.osub_toggle_search_edit();
+                }
+            });
+            self.osub_search_edit_btn.replace(Some(btn));
+        }
+        if let Some(label) = builder.object::<gtk::Label>("sidebar_languages_label") {
+            // Initialize from settings
+            let langs = crate::settings::SETTINGS.lock().unwrap().opensubtitles_languages.clone();
+            label.set_label(&langs);
+            self.sidebar_languages_label.replace(Some(label));
+        }
+        if let Some(label) = builder.object::<gtk::Label>("osub_status_label") {
+            self.osub_status_label.replace(Some(label));
+        }
+        if let Some(list) = builder.object::<gtk::ListBox>("osub_results_list") {
+            // Placeholder when list is empty
+            let placeholder = gtk::Label::builder()
+                .label("Search OpenSubtitles to find subtitles\nfor the current video")
+                .justify(gtk::Justification::Center)
+                .vexpand(true)
+                .valign(gtk::Align::Center)
+                .margin_top(24)
+                .margin_bottom(24)
+                .css_classes(["dim-label"])
+                .build();
+            list.set_placeholder(Some(&placeholder));
+
+            let window_weak = obj.downgrade();
+            list.connect_row_selected(move |_, row| {
+                if let Some(window) = window_weak.upgrade() {
+                    let imp = window.imp();
+                    if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+                        btn.set_sensitive(row.is_some());
+                    }
+                }
+            });
+            self.osub_results_list.replace(Some(list));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("osub_search_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.osub_search();
+                }
+            });
+            self.osub_search_btn.replace(Some(btn));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("osub_download_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.osub_download();
+                }
+            });
+            self.osub_download_btn.replace(Some(btn));
+        }
+
+        // ── Tab switch: swap Save/Download buttons ─────────────
+        if let Some(stack) = builder.object::<adw::ViewStack>("sidebar_view_stack") {
+            let save_btn = self.save_subtitle_btn.borrow().clone();
+            let dl_btn = self.osub_download_btn.borrow().clone();
+            stack.connect_notify_local(Some("visible-child-name"), move |stack, _| {
+                let is_subtitles = stack.visible_child_name()
+                    .map_or(false, |n| n == "subtitles");
+                if let Some(ref btn) = save_btn {
+                    btn.set_visible(!is_subtitles);
+                }
+                if let Some(ref btn) = dl_btn {
+                    btn.set_visible(is_subtitles);
+                }
+            });
         }
 
         // Setup actions

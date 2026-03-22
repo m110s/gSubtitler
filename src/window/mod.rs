@@ -5,6 +5,7 @@ use glib::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use crate::utils;
 
@@ -25,7 +26,7 @@ impl GSubtitlerWindow {
             .property("application", app)
             .property("default-width", w)
             .property("default-height", h)
-            .property("width-request", 1400)
+            .property("width-request", 1460)
             .property("height-request", 900)
             .build()
     }
@@ -221,6 +222,9 @@ impl GSubtitlerWindow {
 
         // Store path for seek thumbnail generation
         *imp.current_video_path_thumb.borrow_mut() = Some(path.to_string_lossy().to_string());
+
+        // Auto-fill OpenSubtitles search + compute hash
+        self.osub_on_video_loaded(&path.to_string_lossy());
 
         // Load video into mpv with 500ms delay for VAAPI stability
         let path_str = path.to_string_lossy().to_string();
@@ -857,6 +861,21 @@ impl GSubtitlerWindow {
         // Enable Save/Save As menu actions now that a subtitle is loaded
         if let Some(ref a) = *imp.save_action.borrow() { a.set_enabled(true); }
         if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(true); }
+
+        // Clear stale sync state from previous subtitle
+        imp.sync_points.borrow_mut().clear();
+        imp.double_clicked_row.set(None);
+        self.update_sync_ui();
+        self.reset_auto_sync();
+
+        // If VAD analysis is still valid, keep it active for new subtitle
+        if imp.vad_analysis_done.get() {
+            // Re-enable auto-sync list (reset_auto_sync disabled it)
+            if let Some(ref list) = *imp.auto_sync_list.borrow() {
+                list.set_sensitive(true);
+            }
+            self.compute_vad_scores();
+        }
 
         // Auto-load matching video (guard against recursion)
         if !imp.auto_loading.get() {
@@ -2499,5 +2518,340 @@ impl GSubtitlerWindow {
 
     pub fn load_subtitle_file(&self, path: PathBuf) {
         self.load_subtitle(&path);
+    }
+
+    // ── OpenSubtitles ──────────────────────────────────────────
+
+    /// Auto-fill the search entry and compute hash when video loads.
+    pub fn osub_on_video_loaded(&self, video_path: &str) {
+        let imp = self.imp();
+
+        // Auto-fill search label with video filename (without extension)
+        let name = std::path::Path::new(video_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        if let Some(ref label) = *imp.osub_search_label.borrow() {
+            label.set_text(&name);
+            label.set_tooltip_text(Some(&name));
+            label.remove_css_class("dim-label");
+        }
+        if let Some(ref entry) = *imp.osub_search_entry.borrow() {
+            entry.set_text(&name);
+            entry.set_visible(false);
+        }
+
+        // Compute hash in background
+        let path = video_path.to_string();
+        let hash_result: Arc<Mutex<Option<Option<String>>>> = Arc::new(Mutex::new(None));
+        let hash_result2 = hash_result.clone();
+        std::thread::spawn(move || {
+            let hash = crate::opensubtitles::compute_hash(&path).ok();
+            *hash_result2.lock().unwrap() = Some(hash);
+        });
+        // Poll for result every 200ms
+        let window_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+            let ready = hash_result.lock().unwrap().is_some();
+            if !ready { return glib::ControlFlow::Continue; }
+            let hash = hash_result.lock().unwrap().take().unwrap();
+            if let Some(window) = window_weak.upgrade() {
+                let imp = window.imp();
+                if let Some(h) = &hash {
+                    app_log!("[OpenSub] Video hash: {}", h);
+                }
+                *imp.osub_video_hash.borrow_mut() = hash;
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Toggle between label display and entry edit mode for search query.
+    pub fn osub_toggle_search_edit(&self) {
+        let imp = self.imp();
+        let entry_visible = imp.osub_search_entry.borrow().as_ref()
+            .map_or(false, |e| gtk::prelude::WidgetExt::is_visible(e));
+
+        if entry_visible {
+            // Commit edit
+            self.osub_commit_search_edit();
+        } else {
+            // Enter edit mode: copy label text to entry, show entry, hide label box
+            let text = imp.osub_search_label.borrow().as_ref()
+                .map(|l| l.text().to_string()).unwrap_or_default();
+            if let Some(ref entry) = *imp.osub_search_entry.borrow() {
+                entry.set_text(&text);
+                entry.set_visible(true);
+                entry.grab_focus();
+                // Select all text
+                entry.select_region(0, -1);
+            }
+            if let Some(ref btn) = *imp.osub_search_edit_btn.borrow() {
+                btn.set_icon_name("object-select-symbolic");
+                btn.set_tooltip_text(Some("Confirm search query"));
+            }
+        }
+    }
+
+    /// Commit the search entry edit back to the label.
+    pub fn osub_commit_search_edit(&self) {
+        let imp = self.imp();
+        let text = imp.osub_search_entry.borrow().as_ref()
+            .map(|e| e.text().to_string()).unwrap_or_default();
+        if let Some(ref label) = *imp.osub_search_label.borrow() {
+            label.set_text(&text);
+            label.set_tooltip_text(Some(&text));
+            if !text.is_empty() {
+                label.remove_css_class("dim-label");
+            }
+        }
+        if let Some(ref entry) = *imp.osub_search_entry.borrow() {
+            entry.set_visible(false);
+        }
+        if let Some(ref btn) = *imp.osub_search_edit_btn.borrow() {
+            btn.set_icon_name("gsubtitler-edit-symbolic");
+            btn.set_tooltip_text(Some("Edit search query"));
+        }
+    }
+
+    /// Search OpenSubtitles for subtitles.
+    pub fn osub_search(&self) {
+        let imp = self.imp();
+
+        let api_key = crate::settings::SETTINGS.lock().unwrap().opensubtitles_api_key.clone();
+        if api_key.is_empty() {
+            self.show_toast("Set OpenSubtitles API key in Preferences");
+            if let Some(ref label) = *imp.osub_status_label.borrow() {
+                label.set_text("API key not set. Go to Preferences → Subtitles.");
+            }
+            return;
+        }
+
+        // Use entry text if visible (editing), otherwise use label text
+        let query = {
+            let entry_visible = imp.osub_search_entry.borrow().as_ref()
+                .map_or(false, |e| gtk::prelude::WidgetExt::is_visible(e));
+            if entry_visible {
+                imp.osub_search_entry.borrow().as_ref()
+                    .map(|e| e.text().to_string()).unwrap_or_default()
+            } else {
+                imp.osub_search_label.borrow().as_ref()
+                    .map(|l| l.text().to_string()).unwrap_or_default()
+            }
+        };
+        let languages = crate::settings::SETTINGS.lock().unwrap().opensubtitles_languages.clone();
+        let moviehash = imp.osub_video_hash.borrow().clone().unwrap_or_default();
+
+        if query.is_empty() && moviehash.is_empty() {
+            self.show_toast("Enter a search query or load a video first");
+            return;
+        }
+
+        // Update UI
+        if let Some(ref label) = *imp.osub_status_label.borrow() {
+            label.set_text("Searching…");
+        }
+        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+
+        let params = crate::opensubtitles::SearchParams {
+            query,
+            moviehash,
+            languages,
+        };
+
+        let search_result: Arc<Mutex<Option<Result<Vec<crate::opensubtitles::SubtitleResult>, String>>>> = Arc::new(Mutex::new(None));
+        let search_result2 = search_result.clone();
+        std::thread::spawn(move || {
+            let result = crate::opensubtitles::search(&api_key, &params)
+                .map_err(|e| e.to_string());
+            *search_result2.lock().unwrap() = Some(result);
+        });
+        let window_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            let ready = search_result.lock().unwrap().is_some();
+            if !ready { return glib::ControlFlow::Continue; }
+            let result = search_result.lock().unwrap().take().unwrap();
+            if let Some(window) = window_weak.upgrade() {
+                window.osub_on_search_result(result.map_err(|e| anyhow::anyhow!(e)));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn osub_on_search_result(&self, result: Result<Vec<crate::opensubtitles::SubtitleResult>, anyhow::Error>) {
+        let imp = self.imp();
+
+        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
+            btn.set_sensitive(true);
+        }
+
+        match result {
+            Ok(results) => {
+                if let Some(ref label) = *imp.osub_status_label.borrow() {
+                    label.set_text(&format!("{} results found", results.len()));
+                }
+                self.osub_populate_results(&results);
+                *imp.osub_results.borrow_mut() = results;
+            }
+            Err(e) => {
+                app_log!("[OpenSub] Search error: {}", e);
+                if let Some(ref label) = *imp.osub_status_label.borrow() {
+                    label.set_text(&format!("Error: {}", e));
+                }
+            }
+        }
+    }
+
+    fn osub_populate_results(&self, results: &[crate::opensubtitles::SubtitleResult]) {
+        let imp = self.imp();
+        let list = match *imp.osub_results_list.borrow() {
+            Some(ref l) => l.clone(),
+            None => return,
+        };
+
+        // Clear existing rows
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
+        }
+
+        // Disable download button (no selection yet)
+        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+
+        for (i, sub) in results.iter().enumerate() {
+            let row = adw::ActionRow::new();
+            row.set_title(&sub.release);
+
+            let lang_upper = sub.language.to_uppercase();
+            let subtitle_info = format!(
+                "{} · {} · {} downloads{}",
+                lang_upper,
+                sub.format.to_uppercase(),
+                sub.download_count,
+                if sub.hearing_impaired { " · HI" } else { "" },
+            );
+            row.set_subtitle(&subtitle_info);
+
+            // Store index for retrieval on selection
+            unsafe { row.set_data("osub_index", i); }
+
+            list.append(&row);
+        }
+    }
+
+    /// Download selected subtitle from OpenSubtitles.
+    pub fn osub_download(&self) {
+        let imp = self.imp();
+
+        let api_key = crate::settings::SETTINGS.lock().unwrap().opensubtitles_api_key.clone();
+        if api_key.is_empty() {
+            self.show_toast("Set OpenSubtitles API key in Preferences");
+            return;
+        }
+
+        // Get selected row index
+        let list = match *imp.osub_results_list.borrow() {
+            Some(ref l) => l.clone(),
+            None => return,
+        };
+        let selected = match list.selected_row() {
+            Some(row) => row,
+            None => {
+                self.show_toast("Select a subtitle first");
+                return;
+            }
+        };
+        let index = unsafe { selected.data::<usize>("osub_index") }
+            .map(|p| unsafe { *p.as_ref() })
+            .unwrap_or(0);
+
+        let results = imp.osub_results.borrow();
+        let sub = match results.get(index) {
+            Some(s) => s.clone(),
+            None => return,
+        };
+        drop(results);
+
+        // Token is optional — anonymous downloads work with "Under dev" API keys
+        let token = imp.osub_token.borrow().clone().unwrap_or_default();
+
+        if let Some(ref label) = *imp.osub_status_label.borrow() {
+            label.set_text("Downloading…");
+        }
+        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+
+        let file_id = sub.file_id;
+        let dl_result: Arc<Mutex<Option<Result<(String, String), String>>>> = Arc::new(Mutex::new(None));
+        let dl_result2 = dl_result.clone();
+        std::thread::spawn(move || {
+            let result = crate::opensubtitles::download(&api_key, &token, file_id)
+                .map_err(|e| e.to_string());
+            *dl_result2.lock().unwrap() = Some(result);
+        });
+        let window_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            let ready = dl_result.lock().unwrap().is_some();
+            if !ready { return glib::ControlFlow::Continue; }
+            let result = dl_result.lock().unwrap().take().unwrap();
+            if let Some(window) = window_weak.upgrade() {
+                window.osub_on_download_result(result.map_err(|e| anyhow::anyhow!(e)));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn osub_on_download_result(&self, result: Result<(String, String), anyhow::Error>) {
+        let imp = self.imp();
+
+        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+            btn.set_sensitive(true);
+        }
+
+        match result {
+            Ok((content, filename)) => {
+                // Save to video's folder, named after the video file (fallback to original name in temp dir)
+                let video_path = imp.current_video_path_thumb.borrow().clone();
+                let (save_dir, save_name) = if let Some(ref vp) = video_path {
+                    let vp = std::path::Path::new(vp);
+                    let dir = vp.parent().map(|d| d.to_path_buf()).unwrap_or_else(std::env::temp_dir);
+                    // Use video stem + subtitle extension (e.g. .srt)
+                    let ext = std::path::Path::new(&filename)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("srt");
+                    let name = format!("{}.{}", vp.file_stem().and_then(|s| s.to_str()).unwrap_or("subtitle"), ext);
+                    (dir, name)
+                } else {
+                    (std::env::temp_dir(), filename.clone())
+                };
+                let temp_path = save_dir.join(&save_name);
+                if let Err(e) = std::fs::write(&temp_path, &content) {
+                    app_log!("[OpenSub] Failed to write temp file: {}", e);
+                    self.show_toast("Failed to save subtitle file");
+                    return;
+                }
+
+                app_log!("[OpenSub] Downloaded: {} → {}", filename, temp_path.display());
+                if let Some(ref label) = *imp.osub_status_label.borrow() {
+                    label.set_text(&format!("Downloaded: {}", filename));
+                }
+
+                self.load_subtitle(&temp_path);
+                self.show_toast(&format!("Loaded: {}", filename));
+            }
+            Err(e) => {
+                app_log!("[OpenSub] Download error: {}", e);
+                if let Some(ref label) = *imp.osub_status_label.borrow() {
+                    label.set_text(&format!("Error: {}", e));
+                }
+                self.show_toast("Download failed");
+            }
+        }
     }
 }

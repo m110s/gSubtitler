@@ -588,6 +588,44 @@ fn build_subtitle_page(
     style_group.add(&margin_row);
     page.add(&style_group);
 
+    // ── OpenSubtitles ──────────────────────────────────────────────────────
+    let osub_group = adw::PreferencesGroup::builder()
+        .title("OpenSubtitles")
+        .description("API key for searching and downloading subtitles from opensubtitles.com")
+        .build();
+
+    let api_key_row = adw::EntryRow::builder()
+        .title("API Key")
+        .text(&settings.opensubtitles_api_key)
+        .show_apply_button(true)
+        .build();
+
+    api_key_row.connect_apply(|row| {
+        let key = row.text().to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.opensubtitles_api_key = key;
+            s.save();
+        }
+    });
+
+    let lang_row = adw::EntryRow::builder()
+        .title("Default languages")
+        .text(&settings.opensubtitles_languages)
+        .show_apply_button(true)
+        .build();
+
+    lang_row.connect_apply(|row| {
+        let langs = row.text().to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.opensubtitles_languages = langs;
+            s.save();
+        }
+    });
+
+    osub_group.add(&api_key_row);
+    osub_group.add(&lang_row);
+    page.add(&osub_group);
+
     page
 }
 

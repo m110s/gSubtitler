@@ -201,6 +201,20 @@ popover.seek-preview-popover label {
     padding: 6px 16px;
 }
 
+/* ========== OpenSubtitles search box ========== */
+.osub-search-box {
+    min-height: 56px;
+    border-radius: 12px;
+}
+
+/* ========== Tooltip styling ========== */
+tooltip > box,
+tooltip {
+    border-radius: 10px;
+    padding: 10px 10px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
 /* ========== VAD alignment indicators ========== */
 .vad-indicator {
     min-width: 4px;

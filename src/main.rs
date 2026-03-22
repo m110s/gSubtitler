@@ -5,6 +5,7 @@ mod waveform;
 mod application;
 mod mpv_engine;
 mod preferences;
+mod opensubtitles;
 mod settings;
 mod utils;
 mod window;

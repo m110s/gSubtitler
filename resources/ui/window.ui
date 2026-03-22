@@ -7,8 +7,8 @@
   <object class="AdwOverlaySplitView" id="overlay_split_view">
     <property name="sidebar-position">start</property>
     <property name="show-sidebar">true</property>
-    <property name="min-sidebar-width">280</property>
-    <property name="max-sidebar-width">280</property>
+    <property name="min-sidebar-width">340</property>
+    <property name="max-sidebar-width">340</property>
 
     <!-- ========== LEFT SIDEBAR ========== -->
     <property name="sidebar">
@@ -65,6 +65,7 @@
                   <object class="AdwViewSwitcher" id="sidebar_view_switcher">
                     <property name="stack">sidebar_view_stack</property>
                     <property name="policy">wide</property>
+                    <property name="hexpand">true</property>
                     <property name="margin-start">4</property>
                     <property name="margin-end">4</property>
                   </object>
@@ -83,7 +84,9 @@
                   <object class="AdwViewStackPage">
                     <property name="name">sync</property>
                     <property name="title">Sync</property>
-                    <property name="icon-name">gsubtitler-sync-symbolic</property>
+                    <property
+                                            name="icon-name"
+                                        >gsubtitler-sync-symbolic</property>
                     <property name="child">
           <object class="GtkScrolledWindow">
             <property name="hscrollbar-policy">never</property>
@@ -148,13 +151,13 @@
                         <property name="title">Simple Sync</property>
                         <property name="subtitle">Sync points only</property>
                         <property
-                                                    name="activatable-widget"
-                                                >sync_mode_simple_radio</property>
+                                                                            name="activatable-widget"
+                                                                        >sync_mode_simple_radio</property>
                         <child type="suffix">
                           <object
-                                                        class="GtkCheckButton"
-                                                        id="sync_mode_simple_radio"
-                                                    >
+                                                                                class="GtkCheckButton"
+                                                                                id="sync_mode_simple_radio"
+                                                                            >
                             <property name="valign">center</property>
                             <property name="active">true</property>
                           </object>
@@ -165,20 +168,20 @@
                       <object class="AdwActionRow" id="sync_mode_waveform_row">
                         <property name="title">Sync + Waveform</property>
                         <property
-                                                    name="subtitle"
-                                                >Waveform with subtitles</property>
+                                                                            name="subtitle"
+                                                                        >Waveform with subtitles</property>
                         <property
-                                                    name="activatable-widget"
-                                                >sync_mode_waveform_radio</property>
+                                                                            name="activatable-widget"
+                                                                        >sync_mode_waveform_radio</property>
                         <child type="suffix">
                           <object
-                                                        class="GtkCheckButton"
-                                                        id="sync_mode_waveform_radio"
-                                                    >
+                                                                                class="GtkCheckButton"
+                                                                                id="sync_mode_waveform_radio"
+                                                                            >
                             <property name="valign">center</property>
                             <property
-                                                            name="group"
-                                                        >sync_mode_simple_radio</property>
+                                                                                    name="group"
+                                                                                >sync_mode_simple_radio</property>
                           </object>
                         </child>
                       </object>
@@ -187,20 +190,20 @@
                       <object class="AdwActionRow" id="sync_mode_vad_row">
                         <property name="title">Sync + VAD Silero</property>
                         <property
-                                                    name="subtitle"
-                                                >Waveform with VAD segments</property>
+                                                                            name="subtitle"
+                                                                        >Waveform with VAD segments</property>
                         <property
-                                                    name="activatable-widget"
-                                                >sync_mode_vad_radio</property>
+                                                                            name="activatable-widget"
+                                                                        >sync_mode_vad_radio</property>
                         <child type="suffix">
                           <object
-                                                        class="GtkCheckButton"
-                                                        id="sync_mode_vad_radio"
-                                                    >
+                                                                                class="GtkCheckButton"
+                                                                                id="sync_mode_vad_radio"
+                                                                            >
                             <property name="valign">center</property>
                             <property
-                                                            name="group"
-                                                        >sync_mode_simple_radio</property>
+                                                                                    name="group"
+                                                                                >sync_mode_simple_radio</property>
                           </object>
                         </child>
                       </object>
@@ -227,8 +230,8 @@
                     <child>
                       <object class="AdwActionRow" id="auto_sync_offset_row">
                         <property
-                                                    name="activatable-widget"
-                                                >auto_sync_offset_radio</property>
+                                                                            name="activatable-widget"
+                                                                        >auto_sync_offset_radio</property>
                         <property name="title">Offset only</property>
                         <property name="subtitle">Requires audio analysis
  </property>
@@ -241,9 +244,9 @@
                         </child>
                         <child type="suffix">
                           <object
-                                                        class="GtkCheckButton"
-                                                        id="auto_sync_offset_radio"
-                                                    >
+                                                                                class="GtkCheckButton"
+                                                                                id="auto_sync_offset_radio"
+                                                                            >
                             <property name="valign">center</property>
                             <property name="active">true</property>
                           </object>
@@ -255,8 +258,8 @@
                     <child>
                       <object class="AdwActionRow" id="auto_sync_fps_row">
                         <property
-                                                    name="activatable-widget"
-                                                >auto_sync_fps_radio</property>
+                                                                            name="activatable-widget"
+                                                                        >auto_sync_fps_radio</property>
                         <property name="title">Offset + FPS</property>
                         <property name="subtitle">FPS detection (23.976↔25)
  </property>
@@ -269,13 +272,13 @@
                         </child>
                         <child type="suffix">
                           <object
-                                                        class="GtkCheckButton"
-                                                        id="auto_sync_fps_radio"
-                                                    >
+                                                                                class="GtkCheckButton"
+                                                                                id="auto_sync_fps_radio"
+                                                                            >
                             <property name="valign">center</property>
                             <property
-                                                            name="group"
-                                                        >auto_sync_offset_radio</property>
+                                                                                    name="group"
+                                                                                >auto_sync_offset_radio</property>
                           </object>
                         </child>
                       </object>
@@ -285,16 +288,16 @@
                     <child>
                       <object class="AdwActionRow" id="auto_sync_piecewise_row">
                         <property
-                                                    name="activatable-widget"
-                                                >auto_sync_piecewise_radio</property>
+                                                                            name="activatable-widget"
+                                                                        >auto_sync_piecewise_radio</property>
                         <property name="title">Piecewise</property>
                         <property name="subtitle">Auto-detect discontinuities
  </property>
                         <child type="suffix">
                           <object
-                                                        class="GtkLabel"
-                                                        id="auto_sync_piecewise_value"
-                                                    >
+                                                                                class="GtkLabel"
+                                                                                id="auto_sync_piecewise_value"
+                                                                            >
                             <property name="label" />
                             <property name="valign">center</property>
                             <property name="margin-end">12</property>
@@ -302,13 +305,13 @@
                         </child>
                         <child type="suffix">
                           <object
-                                                        class="GtkCheckButton"
-                                                        id="auto_sync_piecewise_radio"
-                                                    >
+                                                                                class="GtkCheckButton"
+                                                                                id="auto_sync_piecewise_radio"
+                                                                            >
                             <property name="valign">center</property>
                             <property
-                                                            name="group"
-                                                        >auto_sync_offset_radio</property>
+                                                                                    name="group"
+                                                                                >auto_sync_offset_radio</property>
                           </object>
                         </child>
                       </object>
@@ -334,9 +337,9 @@
                             </child>
                             <child>
                               <object
-                                                                class="GtkButton"
-                                                                id="auto_sync_apply_btn"
-                                                            >
+                                                                                        class="GtkButton"
+                                                                                        id="auto_sync_apply_btn"
+                                                                                    >
                                 <property name="label">Apply</property>
                                 <property name="sensitive">false</property>
                                 <style><class name="suggested-action" /></style>
@@ -398,23 +401,133 @@
                   <object class="AdwViewStackPage">
                     <property name="name">subtitles</property>
                     <property name="title">Subtitles</property>
-                    <property name="icon-name">gsubtitler-subtitles-symbolic</property>
+                    <property
+                                            name="icon-name"
+                                        >gsubtitler-subtitles-symbolic</property>
                     <property name="child">
                       <object class="GtkBox" id="subtitles_tab_content">
                         <property name="orientation">vertical</property>
-                        <property name="spacing">12</property>
-                        <property name="margin-top">24</property>
+                        <property name="spacing">8</property>
+                        <property name="margin-top">12</property>
+                        <property name="margin-bottom">12</property>
                         <property name="margin-start">12</property>
                         <property name="margin-end">12</property>
-                        <property name="valign">start</property>
+
+                        <!-- Title -->
                         <child>
-                          <object class="AdwStatusPage">
-                            <property name="icon-name">gsubtitler-subtitles-symbolic</property>
-                            <property name="title">Subtitle Download</property>
-                            <property name="description">Download subtitles from online sources.
-Coming soon.</property>
+                          <object class="GtkLabel">
+                            <property name="label">Title</property>
+                            <property name="xalign">0</property>
+                            <style><class name="heading" /></style>
                           </object>
                         </child>
+
+                        <!-- Search name box (label + edit button) -->
+                        <child>
+                          <object class="GtkBox" id="osub_search_box">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">0</property>
+                            <style>
+                              <class name="card" />
+                              <class name="osub-search-box" />
+                            </style>
+                            <child>
+                              <object class="GtkLabel" id="osub_search_label">
+                                <property
+                                                                    name="label"
+                                                                >No video loaded</property>
+                                <property name="hexpand">true</property>
+                                <property name="xalign">0</property>
+                                <property name="ellipsize">end</property>
+                                <property name="margin-start">12</property>
+                                <property name="margin-top">10</property>
+                                <property name="margin-bottom">10</property>
+                                <style><class name="dim-label" /></style>
+                              </object>
+                            </child>
+                            <child>
+                              <object
+                                                                class="GtkButton"
+                                                                id="osub_search_edit_btn"
+                                                            >
+                                <property
+                                                                    name="icon-name"
+                                                                >gsubtitler-edit-symbolic</property>
+                                <property
+                                                                    name="tooltip-text"
+                                                                >Edit search query</property>
+                                <property name="valign">center</property>
+                                <property name="margin-end">4</property>
+                                <style>
+                                  <class name="flat" />
+                                </style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
+                        <!-- Hidden search entry (shown on edit) -->
+                        <child>
+                          <object class="GtkEntry" id="osub_search_entry">
+                            <property
+                                                            name="placeholder-text"
+                                                        >Movie or series name…</property>
+                            <property name="visible">false</property>
+                          </object>
+                        </child>
+
+                        <!-- Search button -->
+                        <child>
+                          <object class="GtkButton" id="osub_search_btn">
+                            <property
+                                                            name="label"
+                                                        >Search OpenSubtitles</property>
+                            <property name="hexpand">true</property>
+                            <property name="height-request">40</property>
+                            <property name="margin-top">20</property>
+                            <style><class name="suggested-action" /></style>
+                          </object>
+                        </child>
+
+                        <!-- Status label -->
+                        <child>
+                          <object class="GtkLabel" id="osub_status_label">
+                            <property
+                                                            name="label"
+                                                        >Press Search button to get results.</property>
+                            <property name="xalign">0</property>
+                            <property name="wrap">true</property>
+                            <style>
+                              <class name="dim-label" />
+                              <class name="caption" />
+                            </style>
+                          </object>
+                        </child>
+
+                        <!-- Results list -->
+                        <child>
+                          <object class="GtkFrame">
+                            <property name="vexpand">true</property>
+                            <property name="hexpand">true</property>
+                            <property name="margin-top">4</property>
+                            <style>
+                              <class name="view" />
+                              <class name="card" />
+                            </style>
+                            <child>
+                              <object class="GtkScrolledWindow">
+                                <property name="hscrollbar-policy">never</property>
+                                <property name="vexpand">true</property>
+                                <child>
+                                  <object class="GtkListBox" id="osub_results_list">
+                                    <property name="selection-mode">single</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
                       </object>
                     </property>
                   </object>
@@ -442,6 +555,16 @@ Coming soon.</property>
                 <style><class name="suggested-action" /></style>
               </object>
             </child>
+            <child>
+              <object class="GtkButton" id="osub_download_btn">
+                <property name="label">Download &amp; Load</property>
+                <property name="hexpand">true</property>
+                <property name="height-request">40</property>
+                <property name="sensitive">false</property>
+                <property name="visible">false</property>
+                <style><class name="suggested-action" /></style>
+              </object>
+            </child>
           </object>
         </child>
 
@@ -463,6 +586,20 @@ Coming soon.</property>
                 <property name="hexpand">true</property>
                 <property name="xalign">0</property>
                 <property name="valign">center</property>
+                <style>
+                  <class name="dim-label" />
+                  <class name="caption" />
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="sidebar_languages_label">
+                <property name="label">sr,hr,en</property>
+                <property name="xalign">1</property>
+                <property name="valign">center</property>
+                <property
+                                    name="tooltip-text"
+                                >OpenSubtitles search languages</property>
                 <style>
                   <class name="dim-label" />
                   <class name="caption" />

@@ -31,6 +31,10 @@ pub struct AppSettings {
     pub scale: String,
     pub seek_preview_delay_ms: u32,
 
+    // OpenSubtitles
+    pub opensubtitles_api_key: String,
+    pub opensubtitles_languages: String,
+
     // Subtitle rendering (via mpv)
     pub sub_font: String,
     pub sub_font_size: u32,
@@ -54,6 +58,8 @@ impl Default for AppSettings {
             window_height: 900,
             use_rnnoise: false,
             vad_threads: 0,
+            opensubtitles_api_key: String::new(),
+            opensubtitles_languages: "sr,hr,en".to_string(),
             hwdec: "auto".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
