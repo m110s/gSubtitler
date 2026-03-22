@@ -912,13 +912,18 @@ impl GSubtitlerWindow {
             self.compute_vad_scores();
         }
 
-        // Auto-load matching video (guard against recursion)
+        // Auto-load matching video (guard against recursion, skip if same video already loaded)
         if !imp.auto_loading.get() {
             if let Some(video_path) = Self::find_matching_video(path) {
-                println!("Auto-loading matching video: {}", video_path.display());
-                imp.auto_loading.set(true);
-                self.load_video(&video_path);
-                imp.auto_loading.set(false);
+                let already_loaded = imp.current_video_path_thumb.borrow()
+                    .as_ref()
+                    .map_or(false, |p| p == &video_path.to_string_lossy().to_string());
+                if !already_loaded {
+                    println!("Auto-loading matching video: {}", video_path.display());
+                    imp.auto_loading.set(true);
+                    self.load_video(&video_path);
+                    imp.auto_loading.set(false);
+                }
             }
         }
     }
