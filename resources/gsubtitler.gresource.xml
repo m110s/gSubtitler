@@ -19,5 +19,6 @@
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/mpvg-audio-symbolic.svg">icons/scalable/actions/mpvg-audio-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-log-symbolic.svg">icons/scalable/actions/gsubtitler-log-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-clear-symbolic.svg">icons/scalable/actions/gsubtitler-clear-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-sync-symbolic.svg">icons/scalable/actions/gsubtitler-sync-symbolic.svg</file>
   </gresource>
 </gresources>

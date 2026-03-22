@@ -1,5 +1,14 @@
 /* gSubtitler Custom Styles */
 
+/* ========== Accent color for non-headerbar icons ========== */
+button image {
+    color: @accent_color;
+}
+
+headerbar button image {
+    color: inherit;
+}
+
 /* ========== Video Area ========== */
 .video-area {
     background-color: #000000;
@@ -179,6 +188,17 @@ popover.seek-preview-popover label {
 
 .guided-sync-btn:disabled label {
     opacity: 0.4;
+}
+
+/* ========== Sidebar Tab Switcher ========== */
+.tabs-background {
+    background: @card_bg_color;
+    border-radius: 8px;
+    padding: 8px;
+}
+
+#sidebar_view_switcher button {
+    padding: 6px 16px;
 }
 
 /* ========== VAD alignment indicators ========== */

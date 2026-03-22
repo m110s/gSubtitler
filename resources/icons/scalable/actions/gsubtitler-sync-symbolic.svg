@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16" height="16" version="1.1" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+ <!-- Top arrow: clockwise arc 195°→345° through top, r_outer=6 r_inner=4 -->
+ <path fill="currentColor" d="M 2.2 6.4 A 6 6 0 0 1 13.8 6.4 L 11.9 7.0 A 4 4 0 0 0 4.1 7.0 Z"/>
+ <path fill="currentColor" d="M 13.8 6.4 L 11.9 7.0 L 13.4 8.6 Z"/>
+ <!-- Bottom arrow: clockwise arc 15°→165° through bottom, r_outer=6 r_inner=4 -->
+ <path fill="currentColor" d="M 13.8 9.6 A 6 6 0 0 1 2.2 9.6 L 4.1 9.0 A 4 4 0 0 0 11.9 9.0 Z"/>
+ <path fill="currentColor" d="M 2.2 9.6 L 4.1 9.0 L 2.6 7.4 Z"/>
+</svg>
