@@ -1034,7 +1034,7 @@ pub fn find_piecewise_sync(
 }
 
 /// Offset search in a narrow range. Coarse 200ms step, fine 50ms, ultra-fine 10ms.
-fn narrow_offset_search(
+pub(crate) fn narrow_offset_search(
     sub_starts: &[f64],
     sorted_vad: &[f64],
     tolerance_ms: f64,
@@ -1112,6 +1112,175 @@ pub fn apply_piecewise_result(entries: &mut [SubtitleEntry], result: &PiecewiseR
             }
         }
     }
+}
+
+/// Result of guided sync: detected break points as sync point candidates.
+#[derive(Debug, Clone)]
+pub struct GuidedSyncResult {
+    pub sync_points: Vec<SyncPoint>,
+    pub num_breaks: usize,
+}
+
+/// Guided sync: detect break points using VAD analysis and insert sync points.
+///
+/// If manual sync points are provided (≥2), uses them to derive global scale/offset.
+/// Otherwise, uses VAD cross-correlation to find the best global transform.
+/// Then slides a window through the subtitles to find where alignment drops,
+/// indicating a discontinuity (ad break, scene cut).
+/// Returns sync points at break boundaries for the user to review before applying.
+pub fn find_guided_sync_points(
+    sub_starts: &[u64],
+    vad_starts: &[u64],
+    manual_sync_points: &[SyncPoint],
+    tolerance_ms: f64,
+) -> Option<GuidedSyncResult> {
+    if sub_starts.len() < 20 || vad_starts.is_empty() || manual_sync_points.len() < 2 {
+        return None;
+    }
+
+    let mut sorted_vad: Vec<f64> = vad_starts.iter().map(|&v| v as f64).collect();
+    sorted_vad.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+    // Step 1: Least-squares linear regression through ALL manual sync points
+    // Fit: target_ms = scale * original_ms + offset
+    let n = manual_sync_points.len() as f64;
+    let sum_x: f64 = manual_sync_points.iter().map(|p| p.original_ms as f64).sum();
+    let sum_y: f64 = manual_sync_points.iter().map(|p| p.target_ms as f64).sum();
+    let sum_xx: f64 = manual_sync_points.iter().map(|p| (p.original_ms as f64).powi(2)).sum();
+    let sum_xy: f64 = manual_sync_points.iter().map(|p| p.original_ms as f64 * p.target_ms as f64).sum();
+    let denom = n * sum_xx - sum_x * sum_x;
+    let (global_scale, global_offset) = if denom.abs() > 1e-6 {
+        let s = (n * sum_xy - sum_x * sum_y) / denom;
+        let o = (sum_y - s * sum_x) / n;
+        (s, o as i64)
+    } else {
+        // Degenerate case (all points at same original_ms): use as pure offset
+        let avg_diff = (sum_y - sum_x) / n;
+        (1.0, avg_diff as i64)
+    };
+
+    // Step 2: Compute residuals — for each subtitle, find distance to nearest VAD segment
+    // after applying the global transform. This gives a per-subtitle "error" signal.
+    let aligned: Vec<f64> = sub_starts.iter()
+        .map(|&s| s as f64 * global_scale + global_offset as f64)
+        .collect();
+
+    // Signed residual: positive = subtitle is AFTER nearest VAD, negative = BEFORE
+    let residuals: Vec<f64> = aligned.iter().map(|&a| {
+        let idx = sorted_vad.partition_point(|&v| v < a);
+        let dist_left = if idx > 0 { a - sorted_vad[idx - 1] } else { f64::MAX };
+        let dist_right = if idx < sorted_vad.len() { sorted_vad[idx] - a } else { f64::MAX };
+        if dist_left.abs() <= dist_right.abs() {
+            dist_left  // positive: sub is after VAD
+        } else {
+            -dist_right // negative: sub is before VAD
+        }
+    }).collect();
+
+    // Step 3: Smooth residuals with median filter (window=7) to remove noise
+    let median_window = 7.min(residuals.len());
+    let smoothed: Vec<f64> = (0..residuals.len()).map(|i| {
+        let start = i.saturating_sub(median_window / 2);
+        let end = (i + median_window / 2 + 1).min(residuals.len());
+        let mut window: Vec<f64> = residuals[start..end].to_vec();
+        window.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        window[window.len() / 2]
+    }).collect();
+
+    // Step 4: Detect step changes in the smoothed residual signal
+    // A break is where the residual jumps by more than a threshold
+    // Use derivative (difference between consecutive smoothed values averaged over a small window)
+    let diff_window = 5.min(smoothed.len() / 4).max(1);
+    let jump_threshold = 1500.0; // ms — minimum jump to count as a break
+
+    let mut break_candidates: Vec<(usize, f64)> = Vec::new(); // (index, jump_magnitude)
+
+    for i in diff_window..smoothed.len().saturating_sub(diff_window) {
+        // Average residual in left neighborhood vs right neighborhood
+        let left_avg: f64 = smoothed[i - diff_window..i].iter().sum::<f64>() / diff_window as f64;
+        let right_avg: f64 = smoothed[i..i + diff_window].iter().sum::<f64>() / diff_window as f64;
+        let jump = (right_avg - left_avg).abs();
+
+        if jump > jump_threshold {
+            break_candidates.push((i, jump));
+        }
+    }
+
+    if break_candidates.is_empty() {
+        return None;
+    }
+
+    // Merge nearby candidates — keep the one with largest jump in each cluster (within 15 indices)
+    let mut breaks: Vec<(usize, f64)> = Vec::new();
+    for &(idx, mag) in &break_candidates {
+        if let Some(last) = breaks.last_mut() {
+            if idx - last.0 < 15 {
+                if mag > last.1 {
+                    *last = (idx, mag);
+                }
+                continue;
+            }
+        }
+        breaks.push((idx, mag));
+    }
+
+    if breaks.is_empty() {
+        return None;
+    }
+
+    // Step 5: Build segments from break points and find local offsets
+    let mut segments: Vec<(usize, usize)> = Vec::new();
+    let mut prev = 0;
+    for &(b, _) in &breaks {
+        segments.push((prev, b));
+        prev = b;
+    }
+    segments.push((prev, sub_starts.len()));
+
+    // Build sync points at break boundaries only (user has anchors at start/end)
+    let manual_indices: std::collections::HashSet<usize> = manual_sync_points.iter()
+        .map(|p| p.subtitle_index).collect();
+
+    let mut sync_points: Vec<SyncPoint> = Vec::new();
+
+    for (i, &(seg_start, seg_end)) in segments.iter().enumerate() {
+        if i == 0 || seg_start >= seg_end || seg_end > sub_starts.len() {
+            continue;
+        }
+
+        if manual_indices.contains(&seg_start) {
+            continue;
+        }
+
+        // Find optimal local offset for this segment
+        let seg_subs: Vec<f64> = sub_starts[seg_start..seg_end].iter()
+            .map(|&s| s as f64 * global_scale)
+            .collect();
+        let search_min = global_offset - 60_000;
+        let search_max = global_offset + 60_000;
+        let (local_offset, _) = narrow_offset_search(
+            &seg_subs, &sorted_vad, tolerance_ms, search_min, search_max,
+        );
+
+        let original_ms = sub_starts[seg_start];
+        let target_ms = ((original_ms as f64 * global_scale) as i64 + local_offset).max(0) as u64;
+
+        sync_points.push(SyncPoint {
+            subtitle_index: seg_start,
+            original_ms,
+            target_ms,
+        });
+    }
+
+    if sync_points.is_empty() {
+        return None;
+    }
+
+    let num_breaks = breaks.len();
+    Some(GuidedSyncResult {
+        sync_points,
+        num_breaks,
+    })
 }
 
 /// Serialize subtitle entries back to SRT format

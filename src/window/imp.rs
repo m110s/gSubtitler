@@ -105,6 +105,7 @@ pub struct GSubtitlerWindow {
     pub sync_points: RefCell<Vec<crate::utils::SyncPoint>>,
     pub double_clicked_row: Cell<Option<usize>>,
     pub remove_all_sync_btn: RefCell<Option<gtk::Button>>,
+    pub guided_sync_btn: RefCell<Option<gtk::Button>>,
     pub apply_sync_btn: RefCell<Option<gtk::Button>>,
     pub sync_count_label: RefCell<Option<gtk::Label>>,
     pub sidebar_status_label: RefCell<Option<gtk::Label>>,
@@ -230,6 +231,7 @@ impl Default for GSubtitlerWindow {
             sync_points: RefCell::new(Vec::new()),
             double_clicked_row: Cell::new(None),
             remove_all_sync_btn: RefCell::new(None),
+            guided_sync_btn: RefCell::new(None),
             apply_sync_btn: RefCell::new(None),
             sync_count_label: RefCell::new(None),
             sidebar_status_label: RefCell::new(None),
@@ -277,6 +279,16 @@ impl Default for GSubtitlerWindow {
             auto_sync_offset_ms: Cell::new(None),
             auto_sync_fps_result: RefCell::new(None),
             auto_sync_piecewise_result: RefCell::new(None),
+        }
+    }
+}
+
+impl GSubtitlerWindow {
+    /// Enable/disable guided sync button based on VAD analysis state.
+    /// Called from timer and update_sync_ui where the button reference is live.
+    pub fn update_guided_sync_sensitivity(&self) {
+        if let Some(ref btn) = *self.guided_sync_btn.borrow() {
+            btn.set_sensitive(self.vad_analysis_done.get());
         }
     }
 }
@@ -1235,6 +1247,41 @@ impl ObjectImpl for GSubtitlerWindow {
             if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_piecewise_value") {
                 self.auto_sync_piecewise_value.replace(Some(lbl));
             }
+            // When user switches auto-sync radio, toggle Apply sensitivity:
+            // Piecewise = detection only (Apply disabled), Offset/FPS = Apply enabled (if result exists)
+            {
+                let pw_radio = self.auto_sync_piecewise_radio.borrow().clone();
+                let apply_btn = self.auto_sync_apply_btn.borrow().clone();
+                let pw_result = Rc::new(self.auto_sync_piecewise_result.clone());
+                let offset_ms = self.auto_sync_offset_ms.clone();
+
+                // Connect to all three radios — whichever activates triggers the check
+                let radios = [
+                    self.auto_sync_offset_radio.borrow().clone(),
+                    self.auto_sync_fps_radio.borrow().clone(),
+                    self.auto_sync_piecewise_radio.borrow().clone(),
+                ];
+                for radio_opt in &radios {
+                    if let Some(ref radio) = radio_opt {
+                        let pw_radio = pw_radio.clone();
+                        let apply_btn = apply_btn.clone();
+                        let pw_result = pw_result.clone();
+                        let offset_ms = offset_ms.clone();
+                        radio.connect_toggled(move |r| {
+                            if !r.is_active() { return; } // only handle activation
+                            let has_any_result = offset_ms.get().is_some();
+                            if !has_any_result { return; }
+                            let pw_selected = pw_radio.as_ref().map_or(false, |p| p.is_active());
+                            let pw_has_disc = pw_result.borrow().as_ref()
+                                .map_or(false, |p| p.num_discontinuities > 0);
+                            if let Some(ref btn) = apply_btn {
+                                btn.set_sensitive(!pw_selected || !pw_has_disc);
+                            }
+                        });
+                    }
+                }
+            }
+
             if let Some(btn) = builder.object::<gtk::Button>("auto_sync_find_btn") {
                 let win = obj.downgrade();
                 btn.connect_clicked(move |_| {
@@ -1761,6 +1808,7 @@ impl ObjectImpl for GSubtitlerWindow {
                             }
                             if let Some(w) = window_weak.upgrade() {
                                 w.compute_vad_scores();
+                                w.imp().update_guided_sync_sensitivity();
                             }
                         }
                         if let Some(ref s) = waveform_spinner {
@@ -1797,6 +1845,16 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.remove_all_sync_btn.replace(Some(btn));
+        }
+
+        if let Some(btn) = builder.object::<gtk::Button>("guided_sync_btn") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.guided_sync();
+                }
+            });
+            self.guided_sync_btn.replace(Some(btn));
         }
 
         if let Some(btn) = builder.object::<gtk::Button>("apply_sync_btn") {

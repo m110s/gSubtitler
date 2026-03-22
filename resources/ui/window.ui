@@ -106,9 +106,14 @@
                       <object class="AdwActionRow" id="sync_mode_simple_row">
                         <property name="title">Simple Sync</property>
                         <property name="subtitle">Sync points only</property>
-                        <property name="activatable-widget">sync_mode_simple_radio</property>
+                        <property
+                                                    name="activatable-widget"
+                                                >sync_mode_simple_radio</property>
                         <child type="suffix">
-                          <object class="GtkCheckButton" id="sync_mode_simple_radio">
+                          <object
+                                                        class="GtkCheckButton"
+                                                        id="sync_mode_simple_radio"
+                                                    >
                             <property name="valign">center</property>
                             <property name="active">true</property>
                           </object>
@@ -118,12 +123,21 @@
                     <child>
                       <object class="AdwActionRow" id="sync_mode_waveform_row">
                         <property name="title">Sync + Waveform</property>
-                        <property name="subtitle">Waveform with subtitles</property>
-                        <property name="activatable-widget">sync_mode_waveform_radio</property>
+                        <property
+                                                    name="subtitle"
+                                                >Waveform with subtitles</property>
+                        <property
+                                                    name="activatable-widget"
+                                                >sync_mode_waveform_radio</property>
                         <child type="suffix">
-                          <object class="GtkCheckButton" id="sync_mode_waveform_radio">
+                          <object
+                                                        class="GtkCheckButton"
+                                                        id="sync_mode_waveform_radio"
+                                                    >
                             <property name="valign">center</property>
-                            <property name="group">sync_mode_simple_radio</property>
+                            <property
+                                                            name="group"
+                                                        >sync_mode_simple_radio</property>
                           </object>
                         </child>
                       </object>
@@ -131,12 +145,21 @@
                     <child>
                       <object class="AdwActionRow" id="sync_mode_vad_row">
                         <property name="title">Sync + VAD Silero</property>
-                        <property name="subtitle">Waveform with VAD segments</property>
-                        <property name="activatable-widget">sync_mode_vad_radio</property>
+                        <property
+                                                    name="subtitle"
+                                                >Waveform with VAD segments</property>
+                        <property
+                                                    name="activatable-widget"
+                                                >sync_mode_vad_radio</property>
                         <child type="suffix">
-                          <object class="GtkCheckButton" id="sync_mode_vad_radio">
+                          <object
+                                                        class="GtkCheckButton"
+                                                        id="sync_mode_vad_radio"
+                                                    >
                             <property name="valign">center</property>
-                            <property name="group">sync_mode_simple_radio</property>
+                            <property
+                                                            name="group"
+                                                        >sync_mode_simple_radio</property>
                           </object>
                         </child>
                       </object>
@@ -162,19 +185,24 @@
                     <!-- Option 1: Offset only -->
                     <child>
                       <object class="AdwActionRow" id="auto_sync_offset_row">
-                        <property name="activatable-widget">auto_sync_offset_radio</property>
+                        <property
+                                                    name="activatable-widget"
+                                                >auto_sync_offset_radio</property>
                         <property name="title">Offset only</property>
                         <property name="subtitle">Requires audio analysis
  </property>
                         <child type="suffix">
                           <object class="GtkLabel" id="auto_sync_offset_value">
-                            <property name="label"></property>
+                            <property name="label" />
                             <property name="valign">center</property>
                             <property name="margin-end">12</property>
                           </object>
                         </child>
                         <child type="suffix">
-                          <object class="GtkCheckButton" id="auto_sync_offset_radio">
+                          <object
+                                                        class="GtkCheckButton"
+                                                        id="auto_sync_offset_radio"
+                                                    >
                             <property name="valign">center</property>
                             <property name="active">true</property>
                           </object>
@@ -185,21 +213,28 @@
                     <!-- Option 2: Offset + FPS correction -->
                     <child>
                       <object class="AdwActionRow" id="auto_sync_fps_row">
-                        <property name="activatable-widget">auto_sync_fps_radio</property>
+                        <property
+                                                    name="activatable-widget"
+                                                >auto_sync_fps_radio</property>
                         <property name="title">Offset + FPS</property>
                         <property name="subtitle">FPS detection (23.976↔25)
  </property>
                         <child type="suffix">
                           <object class="GtkLabel" id="auto_sync_fps_value">
-                            <property name="label"></property>
+                            <property name="label" />
                             <property name="valign">center</property>
                             <property name="margin-end">12</property>
                           </object>
                         </child>
                         <child type="suffix">
-                          <object class="GtkCheckButton" id="auto_sync_fps_radio">
+                          <object
+                                                        class="GtkCheckButton"
+                                                        id="auto_sync_fps_radio"
+                                                    >
                             <property name="valign">center</property>
-                            <property name="group">auto_sync_offset_radio</property>
+                            <property
+                                                            name="group"
+                                                        >auto_sync_offset_radio</property>
                           </object>
                         </child>
                       </object>
@@ -208,21 +243,31 @@
                     <!-- Option 3: Piecewise (multi-segment) -->
                     <child>
                       <object class="AdwActionRow" id="auto_sync_piecewise_row">
-                        <property name="activatable-widget">auto_sync_piecewise_radio</property>
+                        <property
+                                                    name="activatable-widget"
+                                                >auto_sync_piecewise_radio</property>
                         <property name="title">Piecewise</property>
                         <property name="subtitle">Auto-detect discontinuities
  </property>
                         <child type="suffix">
-                          <object class="GtkLabel" id="auto_sync_piecewise_value">
-                            <property name="label"></property>
+                          <object
+                                                        class="GtkLabel"
+                                                        id="auto_sync_piecewise_value"
+                                                    >
+                            <property name="label" />
                             <property name="valign">center</property>
                             <property name="margin-end">12</property>
                           </object>
                         </child>
                         <child type="suffix">
-                          <object class="GtkCheckButton" id="auto_sync_piecewise_radio">
+                          <object
+                                                        class="GtkCheckButton"
+                                                        id="auto_sync_piecewise_radio"
+                                                    >
                             <property name="valign">center</property>
-                            <property name="group">auto_sync_offset_radio</property>
+                            <property
+                                                            name="group"
+                                                        >auto_sync_offset_radio</property>
                           </object>
                         </child>
                       </object>
@@ -247,7 +292,10 @@
                               </object>
                             </child>
                             <child>
-                              <object class="GtkButton" id="auto_sync_apply_btn">
+                              <object
+                                                                class="GtkButton"
+                                                                id="auto_sync_apply_btn"
+                                                            >
                                 <property name="label">Apply</property>
                                 <property name="sensitive">false</property>
                                 <style><class name="suggested-action" /></style>
@@ -781,9 +829,15 @@
                                     <property name="halign">center</property>
                                     <property name="valign">center</property>
                                     <property name="visible">false</property>
-                                    <property name="width-request">250</property>
-                                    <property name="height-request">40</property>
-                                    <style><class name="analyze-audio-btn" /></style>
+                                    <property
+                                                                            name="width-request"
+                                                                        >220</property>
+                                    <property
+                                                                            name="height-request"
+                                                                        >40</property>
+                                    <style><class
+                                                                                name="analyze-audio-btn"
+                                                                            /></style>
                                   </object>
                                 </child>
                               </object>
@@ -810,17 +864,30 @@
                                                             name="tooltip-text"
                                                         >Remove all sync points</property>
                         <property name="sensitive">false</property>
-                        <property name="width-request">250</property>
+                        <property name="width-request">220</property>
                         <property name="height-request">40</property>
                         <property name="hexpand">true</property>
                         <style><class name="destructive-action" /></style>
                       </object>
                     </child>
                     <child>
+                      <object class="GtkButton" id="guided_sync_btn">
+                        <property name="label">Guided sync</property>
+                        <property
+                                                            name="tooltip-text"
+                                                        >Auto-detect break points from VAD analysis</property>
+                        <property name="sensitive">false</property>
+                        <property name="width-request">220</property>
+                        <property name="height-request">40</property>
+                        <property name="hexpand">true</property>
+                        <style><class name="guided-sync-btn" /></style>
+                      </object>
+                    </child>
+                    <child>
                       <object class="GtkButton" id="apply_sync_btn">
                         <property name="label">Apply sync</property>
                         <property name="sensitive">false</property>
-                        <property name="width-request">250</property>
+                        <property name="width-request">220</property>
                         <property name="height-request">40</property>
                         <property name="hexpand">true</property>
                         <style><class name="suggested-action" /></style>

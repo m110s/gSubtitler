@@ -161,17 +161,24 @@ popover.seek-preview-popover label {
 }
 
 /* ========== Analyze Audio button ========== */
-.analyze-audio-btn label {
+.analyze-audio-btn label,
+.guided-sync-btn label {
     opacity: 0.6;
 }
 
-.analyze-audio-btn:hover {
+.analyze-audio-btn:hover,
+.guided-sync-btn:hover {
     background-color: alpha(@accent_color, 0.12);
 }
 
-.analyze-audio-btn:hover label {
+.analyze-audio-btn:hover label,
+.guided-sync-btn:hover label {
     opacity: 1;
     color: @accent_color;
+}
+
+.guided-sync-btn:disabled label {
+    opacity: 0.4;
 }
 
 /* ========== VAD alignment indicators ========== */
