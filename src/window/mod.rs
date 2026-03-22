@@ -220,6 +220,41 @@ impl GSubtitlerWindow {
             }
         }
 
+        // Clear previous subtitle data and restore empty state
+        imp.subtitle_entries.replace(Vec::new());
+        imp.subtitle_path.replace(None);
+        imp.subtitle_modified.set(false);
+        imp.sync_points.borrow_mut().clear();
+        *imp.waveform_subtitles.borrow_mut() = Vec::new();
+        imp.ext_sub_track_id.set(None);
+        if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
+            while let Some(child) = content_box.first_child() {
+                content_box.remove(&child);
+            }
+            if let Some(ref empty_state) = *imp.subtitle_empty_state.borrow() {
+                content_box.append(empty_state);
+            }
+        }
+        if let Some(ref frame) = *imp.subtitle_frame.borrow() {
+            frame.remove_css_class("view");
+            frame.remove_css_class("card");
+            frame.add_css_class("subtitle-drop-area");
+        }
+        if let Some(ref bar) = *imp.subtitle_file_bar.borrow() {
+            bar.set_visible(false);
+        }
+        if let Some(ref label) = *imp.subtitle_count_label.borrow() {
+            label.set_text("");
+        }
+        if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref a) = *imp.save_action.borrow() { a.set_enabled(false); }
+        if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(false); }
+
+        // Clear OpenSubtitles search results
+        self.osub_clear_results();
+
         // Store path for seek thumbnail generation
         *imp.current_video_path_thumb.borrow_mut() = Some(path.to_string_lossy().to_string());
 
@@ -2521,6 +2556,23 @@ impl GSubtitlerWindow {
     }
 
     // ── OpenSubtitles ──────────────────────────────────────────
+
+    /// Clear OpenSubtitles search results and restore placeholder.
+    fn osub_clear_results(&self) {
+        let imp = self.imp();
+        imp.osub_results.replace(Vec::new());
+        if let Some(ref list) = *imp.osub_results_list.borrow() {
+            while let Some(child) = list.first_child() {
+                list.remove(&child);
+            }
+        }
+        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref label) = *imp.osub_status_label.borrow() {
+            label.set_text("Press Search button to get results.");
+        }
+    }
 
     /// Auto-fill the search entry and compute hash when video loads.
     pub fn osub_on_video_loaded(&self, video_path: &str) {
