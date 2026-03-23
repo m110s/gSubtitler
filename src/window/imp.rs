@@ -70,6 +70,7 @@ pub struct GSubtitlerWindow {
     pub subtitle_content_box: RefCell<Option<gtk::Box>>,
     pub subtitle_empty_state: RefCell<Option<gtk::Box>>,
     pub subtitle_count_label: RefCell<Option<gtk::Label>>,
+    pub subtitle_line_ending_label: RefCell<Option<gtk::Label>>,
     pub subtitle_encoding_label: RefCell<Option<gtk::Label>>,
 
     // Subtitle file bar
@@ -222,6 +223,7 @@ impl Default for GSubtitlerWindow {
             subtitle_content_box: RefCell::new(None),
             subtitle_empty_state: RefCell::new(None),
             subtitle_count_label: RefCell::new(None),
+            subtitle_line_ending_label: RefCell::new(None),
             subtitle_encoding_label: RefCell::new(None),
             subtitle_file_bar: RefCell::new(None),
             subtitle_file_name_label: RefCell::new(None),
@@ -795,6 +797,10 @@ impl ObjectImpl for GSubtitlerWindow {
 
         if let Some(label) = builder.object::<gtk::Label>("subtitle_count_label") {
             self.subtitle_count_label.replace(Some(label));
+        }
+
+        if let Some(label) = builder.object::<gtk::Label>("subtitle_line_ending_label") {
+            self.subtitle_line_ending_label.replace(Some(label));
         }
 
         if let Some(label) = builder.object::<gtk::Label>("subtitle_encoding_label") {

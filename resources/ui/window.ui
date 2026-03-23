@@ -1344,6 +1344,17 @@
                       </object>
                     </child>
                     <child>
+                      <object class="GtkLabel" id="subtitle_line_ending_label">
+                        <property name="label" />
+                        <property name="valign">center</property>
+                        <style>
+                          <class name="dim-label" />
+                          <class name="caption" />
+                          <class name="monospace" />
+                        </style>
+                      </object>
+                    </child>
+                    <child>
                       <object class="GtkLabel" id="subtitle_encoding_label">
                         <property name="label" />
                         <property name="valign">center</property>
