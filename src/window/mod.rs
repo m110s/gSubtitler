@@ -2589,6 +2589,7 @@ impl GSubtitlerWindow {
         }
         if let Some(ref label) = *imp.osub_status_label.borrow() {
             label.set_text("Press Search button to get results.");
+            label.set_tooltip_text(None::<&str>);
         }
     }
 
@@ -2787,7 +2788,9 @@ impl GSubtitlerWindow {
             Err(e) => {
                 app_log!("[OpenSub] Search error: {}", e);
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    label.set_text(&format!("Error: {}", e));
+                    let err_text = format!("Error: {}", e);
+                    label.set_text(&err_text);
+                    label.set_tooltip_text(Some(&err_text));
                 }
             }
         }
@@ -2924,7 +2927,9 @@ impl GSubtitlerWindow {
 
                 app_log!("[OpenSub] Downloaded: {} → {}", filename, temp_path.display());
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    label.set_text(&format!("Downloaded: {}", filename));
+                    let dl_text = format!("Downloaded: {}", filename);
+                    label.set_text(&dl_text);
+                    label.set_tooltip_text(Some(&dl_text));
                 }
 
                 self.load_subtitle(&temp_path);
@@ -2933,7 +2938,9 @@ impl GSubtitlerWindow {
             Err(e) => {
                 app_log!("[OpenSub] Download error: {}", e);
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    label.set_text(&format!("Error: {}", e));
+                    let err_text = format!("Error: {}", e);
+                    label.set_text(&err_text);
+                    label.set_tooltip_text(Some(&err_text));
                 }
                 self.show_toast("Download failed");
             }
