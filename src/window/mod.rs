@@ -2637,11 +2637,13 @@ impl GSubtitlerWindow {
             // Enter edit mode: copy label text to entry, show entry, hide label box
             let text = imp.osub_search_label.borrow().as_ref()
                 .map(|l| l.text().to_string()).unwrap_or_default();
+            if let Some(ref label) = *imp.osub_search_label.borrow() {
+                label.set_visible(false);
+            }
             if let Some(ref entry) = *imp.osub_search_entry.borrow() {
                 entry.set_text(&text);
                 entry.set_visible(true);
                 entry.grab_focus();
-                // Select all text
                 entry.select_region(0, -1);
             }
             if let Some(ref btn) = *imp.osub_search_edit_btn.borrow() {
@@ -2659,6 +2661,7 @@ impl GSubtitlerWindow {
         if let Some(ref label) = *imp.osub_search_label.borrow() {
             label.set_text(&text);
             label.set_tooltip_text(Some(&text));
+            label.set_visible(true);
             if !text.is_empty() {
                 label.remove_css_class("dim-label");
             }

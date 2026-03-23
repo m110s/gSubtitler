@@ -433,9 +433,7 @@
                             </style>
                             <child>
                               <object class="GtkLabel" id="osub_search_label">
-                                <property
-                                                                    name="label"
-                                                                >No video loaded</property>
+                                <property name="label">No video loaded</property>
                                 <property name="hexpand">true</property>
                                 <property name="xalign">0</property>
                                 <property name="ellipsize">end</property>
@@ -446,16 +444,16 @@
                               </object>
                             </child>
                             <child>
-                              <object
-                                                                class="GtkButton"
-                                                                id="osub_search_edit_btn"
-                                                            >
-                                <property
-                                                                    name="icon-name"
-                                                                >gsubtitler-edit-symbolic</property>
-                                <property
-                                                                    name="tooltip-text"
-                                                                >Edit search query</property>
+                              <object class="GtkEntry" id="osub_search_entry">
+                                <property name="placeholder-text">Movie or series name…</property>
+                                <property name="hexpand">true</property>
+                                <property name="visible">false</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="osub_search_edit_btn">
+                                <property name="icon-name">gsubtitler-edit-symbolic</property>
+                                <property name="tooltip-text">Edit search query</property>
                                 <property name="valign">center</property>
                                 <property name="margin-end">4</property>
                                 <style>
@@ -463,16 +461,6 @@
                                 </style>
                               </object>
                             </child>
-                          </object>
-                        </child>
-
-                        <!-- Hidden search entry (shown on edit) -->
-                        <child>
-                          <object class="GtkEntry" id="osub_search_entry">
-                            <property
-                                                            name="placeholder-text"
-                                                        >Movie or series name…</property>
-                            <property name="visible">false</property>
                           </object>
                         </child>
 
