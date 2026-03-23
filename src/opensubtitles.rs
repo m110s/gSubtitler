@@ -110,38 +110,8 @@ pub fn search(api_key: &str, params: &SearchParams) -> Result<Vec<SubtitleResult
     Ok(results)
 }
 
-/// Login to OpenSubtitles. Returns bearer token.
-pub fn login(api_key: &str, username: &str, password: &str) -> Result<String> {
-    if api_key.is_empty() {
-        return Err(anyhow!("OpenSubtitles API key not set."));
-    }
-
-    let url = format!("{}/login", BASE_URL);
-    let body = serde_json::json!({
-        "username": username,
-        "password": password,
-    });
-
-    app_log!("[OpenSub] POST /login for user: {}", username);
-
-    let resp = ureq::post(&url)
-        .set("Api-Key", api_key)
-        .set("User-Agent", USER_AGENT)
-        .set("Content-Type", "application/json")
-        .send_json(body)
-        .map_err(|e| anyhow!("Login failed: {}", e))?;
-
-    let json: serde_json::Value = resp.into_json()
-        .map_err(|e| anyhow!("Failed to parse login response: {}", e))?;
-
-    json.get("token")
-        .and_then(|t| t.as_str())
-        .map(|s| s.to_string())
-        .ok_or_else(|| anyhow!("No token in login response"))
-}
-
 /// Download a subtitle file. Returns the file content as string.
-pub fn download(api_key: &str, token: &str, file_id: i64) -> Result<(String, String)> {
+pub fn download(api_key: &str, file_id: i64) -> Result<(String, String)> {
     let url = format!("{}/download", BASE_URL);
     let body = serde_json::json!({
         "file_id": file_id,
@@ -149,17 +119,11 @@ pub fn download(api_key: &str, token: &str, file_id: i64) -> Result<(String, Str
 
     app_log!("[OpenSub] POST /download file_id={}", file_id);
 
-    let mut req = ureq::post(&url)
+    let resp = ureq::post(&url)
         .set("Api-Key", api_key)
         .set("User-Agent", USER_AGENT)
-        .set("Content-Type", "application/json");
-
-    // Add auth token if available (not required for "Under dev" API keys)
-    if !token.is_empty() {
-        req = req.set("Authorization", &format!("Bearer {}", token));
-    }
-
-    let resp = req.send_json(body)
+        .set("Content-Type", "application/json")
+        .send_json(body)
         .map_err(|e| anyhow!("Download request failed: {}", e))?;
 
     let json: serde_json::Value = resp.into_json()

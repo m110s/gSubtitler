@@ -448,6 +448,9 @@
                                 <property name="placeholder-text">Movie or series name…</property>
                                 <property name="hexpand">true</property>
                                 <property name="visible">false</property>
+                                <property name="margin-start">10</property>
+                                <property name="margin-top">8</property>
+                                <property name="margin-bottom">8</property>
                               </object>
                             </child>
                             <child>
@@ -582,7 +585,7 @@
             </child>
             <child>
               <object class="GtkLabel" id="sidebar_languages_label">
-                <property name="label">sr,hr,en</property>
+                <property name="label">SR, HR, EN</property>
                 <property name="xalign">1</property>
                 <property name="valign">center</property>
                 <property

@@ -176,7 +176,6 @@ pub struct GSubtitlerWindow {
     pub osub_status_label: RefCell<Option<gtk::Label>>,
     pub osub_results: RefCell<Vec<crate::opensubtitles::SubtitleResult>>,
     pub osub_video_hash: RefCell<Option<String>>,
-    pub osub_token: RefCell<Option<String>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -302,7 +301,6 @@ impl Default for GSubtitlerWindow {
             osub_status_label: RefCell::new(None),
             osub_results: RefCell::new(Vec::new()),
             osub_video_hash: RefCell::new(None),
-            osub_token: RefCell::new(None),
         }
     }
 }
@@ -1913,13 +1911,26 @@ impl ObjectImpl for GSubtitlerWindow {
             self.osub_search_label.replace(Some(label));
         }
         if let Some(entry) = builder.object::<gtk::Entry>("osub_search_entry") {
-            // Enter in entry commits edit and hides entry
+            // Enter commits edit
             let window_weak = obj.downgrade();
             entry.connect_activate(move |_| {
                 if let Some(window) = window_weak.upgrade() {
                     window.osub_commit_search_edit();
                 }
             });
+            // Escape cancels edit
+            let key_ctrl = gtk::EventControllerKey::new();
+            let window_weak = obj.downgrade();
+            key_ctrl.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    if let Some(window) = window_weak.upgrade() {
+                        window.osub_cancel_search_edit();
+                    }
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            entry.add_controller(key_ctrl);
             self.osub_search_entry.replace(Some(entry));
         }
         if let Some(btn) = builder.object::<gtk::Button>("osub_search_edit_btn") {
@@ -1934,7 +1945,8 @@ impl ObjectImpl for GSubtitlerWindow {
         if let Some(label) = builder.object::<gtk::Label>("sidebar_languages_label") {
             // Initialize from settings
             let langs = crate::settings::SETTINGS.lock().unwrap().opensubtitles_languages.clone();
-            label.set_label(&langs);
+            let display = langs.split(',').map(|s| s.trim().to_uppercase()).collect::<Vec<_>>().join(", ");
+            label.set_label(&display);
             self.sidebar_languages_label.replace(Some(label));
         }
         if let Some(label) = builder.object::<gtk::Label>("osub_status_label") {

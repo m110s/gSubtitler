@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg width="16" height="16" version="1.1" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
- <!-- window border (outline ring via evenodd) -->
- <path fill-rule="evenodd" d="M1 2h14v12H1V2zm1 1v10h12V3H2z" fill="currentColor"/>
+ <!-- window border (thicker 1.5px outline via evenodd) -->
+ <path fill-rule="evenodd" d="M0.5 1.5h15v13H0.5V1.5zm1.5 1.5v10h12V3H2z" fill="currentColor"/>
  <!-- sidebar fill -->
  <rect x="2" y="3" width="4" height="10" fill="currentColor"/>
 </svg>

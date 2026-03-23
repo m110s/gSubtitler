@@ -2675,15 +2675,30 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Cancel search edit — hide entry, restore label, discard changes.
+    pub fn osub_cancel_search_edit(&self) {
+        let imp = self.imp();
+        if let Some(ref label) = *imp.osub_search_label.borrow() {
+            label.set_visible(true);
+        }
+        if let Some(ref entry) = *imp.osub_search_entry.borrow() {
+            entry.set_visible(false);
+        }
+        if let Some(ref btn) = *imp.osub_search_edit_btn.borrow() {
+            btn.set_icon_name("gsubtitler-edit-symbolic");
+            btn.set_tooltip_text(Some("Edit search query"));
+        }
+    }
+
     /// Search OpenSubtitles for subtitles.
     pub fn osub_search(&self) {
         let imp = self.imp();
 
         let api_key = crate::settings::SETTINGS.lock().unwrap().opensubtitles_api_key.clone();
         if api_key.is_empty() {
-            self.show_toast("Set OpenSubtitles API key in Preferences");
+            self.show_toast("API key required. Register at opensubtitles.com → API consumers → Under dev");
             if let Some(ref label) = *imp.osub_status_label.borrow() {
-                label.set_text("API key not set. Go to Preferences → Subtitles.");
+                label.set_text("API key not set. Get one at opensubtitles.com, then add it in Preferences → Subtitles.");
             }
             return;
         }
@@ -2809,7 +2824,7 @@ impl GSubtitlerWindow {
 
         let api_key = crate::settings::SETTINGS.lock().unwrap().opensubtitles_api_key.clone();
         if api_key.is_empty() {
-            self.show_toast("Set OpenSubtitles API key in Preferences");
+            self.show_toast("API key required. Register at opensubtitles.com → API consumers → Under dev");
             return;
         }
 
@@ -2836,9 +2851,6 @@ impl GSubtitlerWindow {
         };
         drop(results);
 
-        // Token is optional — anonymous downloads work with "Under dev" API keys
-        let token = imp.osub_token.borrow().clone().unwrap_or_default();
-
         if let Some(ref label) = *imp.osub_status_label.borrow() {
             label.set_text("Downloading…");
         }
@@ -2850,7 +2862,7 @@ impl GSubtitlerWindow {
         let dl_result: Arc<Mutex<Option<Result<(String, String), String>>>> = Arc::new(Mutex::new(None));
         let dl_result2 = dl_result.clone();
         std::thread::spawn(move || {
-            let result = crate::opensubtitles::download(&api_key, &token, file_id)
+            let result = crate::opensubtitles::download(&api_key, file_id)
                 .map_err(|e| e.to_string());
             *dl_result2.lock().unwrap() = Some(result);
         });
