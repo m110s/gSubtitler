@@ -190,6 +190,14 @@ popover.seek-preview-popover label {
     opacity: 0.4;
 }
 
+/* ========== Overlap row highlight ========== */
+.overlap-row {
+    background-color: alpha(@error_color, 0.08);
+}
+.overlap-row:selected {
+    background-color: alpha(@accent_color, 0.15);
+}
+
 /* ========== Sidebar Tab Switcher ========== */
 .tabs-background {
     background: @card_bg_color;

@@ -2278,9 +2278,18 @@ impl GSubtitlerWindow {
         let count = if entries.len() < 2 {
             0
         } else {
-            (0..entries.len() - 1)
-                .filter(|&i| entries[i].end_ms > entries[i + 1].start_ms)
-                .count()
+            let mut flags = vec![false; entries.len()];
+            for i in 0..entries.len() {
+                for j in (i + 1)..entries.len() {
+                    if entries[i].end_ms > entries[j].start_ms {
+                        flags[i] = true;
+                        flags[j] = true;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            flags.iter().filter(|&&f| f).count()
         };
 
         if let Some(ref row) = *imp.overlap_status_row.borrow() {
@@ -2316,6 +2325,31 @@ impl GSubtitlerWindow {
         if let Some(ref btn) = *imp.fix_overlap_button.borrow() {
             btn.set_sensitive(count > 0);
         }
+
+        // Mark overlapping rows with red tint
+        if let Some(ref list_box) = *imp.subtitle_list_box.borrow() {
+            let len = entries.len();
+            let mut overlap_flags = vec![false; len];
+            for i in 0..len {
+                for j in (i + 1)..len {
+                    if entries[i].end_ms > entries[j].start_ms {
+                        overlap_flags[i] = true;
+                        overlap_flags[j] = true;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            for i in 0..len {
+                if let Some(row) = list_box.row_at_index(i as i32) {
+                    if overlap_flags[i] {
+                        row.add_css_class("overlap-row");
+                    } else {
+                        row.remove_css_class("overlap-row");
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn fix_overlaps(&self) {
@@ -2325,9 +2359,15 @@ impl GSubtitlerWindow {
             if entries.len() < 2 {
                 return;
             }
+            let max_duration_ms: u64 = 4000;
             for i in 0..entries.len() - 1 {
                 if entries[i].end_ms > entries[i + 1].start_ms {
                     entries[i].end_ms = entries[i + 1].start_ms.saturating_sub(50);
+                    // Cap at 4s only for entries that had overlap
+                    let duration = entries[i].end_ms.saturating_sub(entries[i].start_ms);
+                    if duration > max_duration_ms {
+                        entries[i].end_ms = entries[i].start_ms + max_duration_ms;
+                    }
                 }
             }
         }
