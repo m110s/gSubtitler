@@ -122,7 +122,6 @@ pub struct GSubtitlerWindow {
     // Sync mode: 0=simple, 1=waveform, 2=vad
     pub sync_mode: Rc<Cell<u8>>,
     pub sync_mode_simple_radio: RefCell<Option<gtk::CheckButton>>,
-    pub sync_mode_waveform_radio: RefCell<Option<gtk::CheckButton>>,
     pub sync_mode_vad_radio: RefCell<Option<gtk::CheckButton>>,
 
     // Waveform
@@ -177,6 +176,11 @@ pub struct GSubtitlerWindow {
     pub osub_status_label: RefCell<Option<gtk::Label>>,
     pub osub_results: RefCell<Vec<crate::opensubtitles::SubtitleResult>>,
     pub osub_video_hash: RefCell<Option<String>>,
+
+    // Overlap check
+    pub overlap_status_row: RefCell<Option<adw::ActionRow>>,
+    pub overlap_status_icon: RefCell<Option<gtk::Image>>,
+    pub fix_overlap_button: RefCell<Option<gtk::Button>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -257,7 +261,6 @@ impl Default for GSubtitlerWindow {
             close_video_action: RefCell::new(None),
             sync_mode: Rc::new(Cell::new(0u8)),
             sync_mode_simple_radio: RefCell::new(None),
-            sync_mode_waveform_radio: RefCell::new(None),
             sync_mode_vad_radio: RefCell::new(None),
             waveform_drawing_area: RefCell::new(None),
             waveform_data: Arc::new(Mutex::new(None)),
@@ -303,6 +306,9 @@ impl Default for GSubtitlerWindow {
             osub_status_label: RefCell::new(None),
             osub_results: RefCell::new(Vec::new()),
             osub_video_hash: RefCell::new(None),
+            overlap_status_row: RefCell::new(None),
+            overlap_status_icon: RefCell::new(None),
+            fix_overlap_button: RefCell::new(None),
         }
     }
 }
@@ -1192,7 +1198,6 @@ impl ObjectImpl for GSubtitlerWindow {
             let sync_mode = Rc::clone(&self.sync_mode);
 
             let simple = builder.object::<gtk::CheckButton>("sync_mode_simple_radio");
-            let waveform = builder.object::<gtk::CheckButton>("sync_mode_waveform_radio");
             let vad = builder.object::<gtk::CheckButton>("sync_mode_vad_radio");
 
             if let Some(ref btn) = simple {
@@ -1201,20 +1206,6 @@ impl ObjectImpl for GSubtitlerWindow {
                 btn.connect_toggled(move |b| {
                     if b.is_active() {
                         sm.set(0);
-                        if let Some(w) = win.upgrade() {
-                            if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
-                                da.queue_draw();
-                            }
-                        }
-                    }
-                });
-            }
-            if let Some(ref btn) = waveform {
-                let sm = Rc::clone(&sync_mode);
-                let win = obj.downgrade();
-                btn.connect_toggled(move |b| {
-                    if b.is_active() {
-                        sm.set(1);
                         if let Some(w) = win.upgrade() {
                             if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
                                 da.queue_draw();
@@ -1239,7 +1230,6 @@ impl ObjectImpl for GSubtitlerWindow {
             }
 
             self.sync_mode_simple_radio.replace(simple);
-            self.sync_mode_waveform_radio.replace(waveform);
             self.sync_mode_vad_radio.replace(vad);
         }
 
@@ -2015,6 +2005,23 @@ impl ObjectImpl for GSubtitlerWindow {
                     btn.set_visible(is_subtitles);
                 }
             });
+        }
+
+        // ── Overlap check ──────────────────────────────────────
+        if let Some(row) = builder.object::<adw::ActionRow>("overlap_status_row") {
+            self.overlap_status_row.replace(Some(row));
+        }
+        if let Some(icon) = builder.object::<gtk::Image>("overlap_status_icon") {
+            self.overlap_status_icon.replace(Some(icon));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("fix_overlap_button") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.fix_overlaps();
+                }
+            });
+            self.fix_overlap_button.replace(Some(btn));
         }
 
         // Setup actions

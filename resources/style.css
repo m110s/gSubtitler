@@ -172,7 +172,7 @@ popover.seek-preview-popover label {
 /* ========== Analyze Audio button ========== */
 .analyze-audio-btn label,
 .guided-sync-btn label {
-    opacity: 0.6;
+    opacity: 0.8;
 }
 
 .analyze-audio-btn:hover,

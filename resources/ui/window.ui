@@ -165,30 +165,8 @@
                       </object>
                     </child>
                     <child>
-                      <object class="AdwActionRow" id="sync_mode_waveform_row">
-                        <property name="title">Sync + Waveform</property>
-                        <property
-                                                                            name="subtitle"
-                                                                        >Waveform with subtitles</property>
-                        <property
-                                                                            name="activatable-widget"
-                                                                        >sync_mode_waveform_radio</property>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkCheckButton"
-                                                                                id="sync_mode_waveform_radio"
-                                                                            >
-                            <property name="valign">center</property>
-                            <property
-                                                                                    name="group"
-                                                                                >sync_mode_simple_radio</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
                       <object class="AdwActionRow" id="sync_mode_vad_row">
-                        <property name="title">Sync + VAD Silero</property>
+                        <property name="title">Waveform + VAD Silero</property>
                         <property
                                                                             name="subtitle"
                                                                         >Waveform with VAD segments</property>
@@ -333,6 +311,9 @@
                             <child>
                               <object class="GtkButton" id="auto_sync_find_btn">
                                 <property name="label">Find</property>
+                                <style><class
+                                                                                                name="analyze-audio-btn"
+                                                                                            /></style>
                               </object>
                             </child>
                             <child>
@@ -345,6 +326,42 @@
                                 <style><class name="suggested-action" /></style>
                               </object>
                             </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <!-- Overlap Check Section -->
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Overlap check</property>
+                    <property name="xalign">0</property>
+                    <property name="margin-top">16</property>
+                    <style><class name="heading" /></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkListBox" id="overlap_check_list">
+                    <property name="selection-mode">none</property>
+                    <style><class name="boxed-list" /></style>
+                    <child>
+                      <object class="AdwActionRow" id="overlap_status_row">
+                        <property name="title">No subtitle loaded</property>
+                        <child type="prefix">
+                          <object class="GtkImage" id="overlap_status_icon">
+                            <property name="valign">center</property>
+                            <property name="visible">false</property>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkButton" id="fix_overlap_button">
+                            <property name="label">Fix overlaps</property>
+                            <property name="sensitive">false</property>
+                            <property name="valign">center</property>
+                            <property name="width-request">140</property>
+                            <style><class name="analyze-audio-btn" /></style>
                           </object>
                         </child>
                       </object>
@@ -433,7 +450,9 @@
                             </style>
                             <child>
                               <object class="GtkLabel" id="osub_search_label">
-                                <property name="label">No video loaded</property>
+                                <property
+                                                                    name="label"
+                                                                >No video loaded</property>
                                 <property name="hexpand">true</property>
                                 <property name="xalign">0</property>
                                 <property name="ellipsize">end</property>
@@ -445,7 +464,9 @@
                             </child>
                             <child>
                               <object class="GtkEntry" id="osub_search_entry">
-                                <property name="placeholder-text">Movie or series name…</property>
+                                <property
+                                                                    name="placeholder-text"
+                                                                >Movie or series name…</property>
                                 <property name="hexpand">true</property>
                                 <property name="visible">false</property>
                                 <property name="margin-start">10</property>
@@ -454,9 +475,16 @@
                               </object>
                             </child>
                             <child>
-                              <object class="GtkButton" id="osub_search_edit_btn">
-                                <property name="icon-name">gsubtitler-edit-symbolic</property>
-                                <property name="tooltip-text">Edit search query</property>
+                              <object
+                                                                class="GtkButton"
+                                                                id="osub_search_edit_btn"
+                                                            >
+                                <property
+                                                                    name="icon-name"
+                                                                >gsubtitler-edit-symbolic</property>
+                                <property
+                                                                    name="tooltip-text"
+                                                                >Edit search query</property>
                                 <property name="valign">center</property>
                                 <property name="margin-end">4</property>
                                 <style>
@@ -508,11 +536,18 @@
                             </style>
                             <child>
                               <object class="GtkScrolledWindow">
-                                <property name="hscrollbar-policy">never</property>
+                                <property
+                                                                    name="hscrollbar-policy"
+                                                                >never</property>
                                 <property name="vexpand">true</property>
                                 <child>
-                                  <object class="GtkListBox" id="osub_results_list">
-                                    <property name="selection-mode">single</property>
+                                  <object
+                                                                        class="GtkListBox"
+                                                                        id="osub_results_list"
+                                                                    >
+                                    <property
+                                                                            name="selection-mode"
+                                                                        >single</property>
                                   </object>
                                 </child>
                               </object>

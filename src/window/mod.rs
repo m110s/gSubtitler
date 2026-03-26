@@ -9,6 +9,37 @@ use std::sync::{Arc, Mutex};
 
 use crate::utils;
 
+/// Wrap content_box in a ScrolledWindow inside the popover when there are many children.
+/// If already wrapped, re-wraps cleanly. Threshold: > 8 items.
+fn wrap_popover_content(popover: &gtk::Popover, content_box: &gtk::Box, max_height: i32) {
+    let mut count = 0;
+    let mut child = content_box.first_child();
+    while let Some(c) = child {
+        count += 1;
+        child = c.next_sibling();
+    }
+    // Detach content_box from its current parent
+    if let Some(parent) = content_box.parent() {
+        if let Ok(scroll) = parent.clone().downcast::<gtk::ScrolledWindow>() {
+            scroll.set_child(None::<&gtk::Widget>);
+            popover.set_child(None::<&gtk::Widget>);
+        } else {
+            popover.set_child(None::<&gtk::Widget>);
+        }
+    }
+    if count > 8 {
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroll.set_propagate_natural_width(true);
+        scroll.set_propagate_natural_height(true);
+        scroll.set_max_content_height(max_height);
+        scroll.set_child(Some(content_box));
+        popover.set_child(Some(&scroll));
+    } else {
+        popover.set_child(Some(content_box));
+    }
+}
+
 glib::wrapper! {
     pub struct GSubtitlerWindow(ObjectSubclass<imp::GSubtitlerWindow>)
         @extends adw::ApplicationWindow, gtk::ApplicationWindow, gtk::Window, gtk::Widget,
@@ -781,6 +812,14 @@ impl GSubtitlerWindow {
                     .margin_end(12)
                     .build();
 
+                // VAD indicator — always 4px wide (matches refresh_subtitle_row)
+                let vad_indicator = gtk::Box::builder()
+                    .width_request(4)
+                    .css_classes(["vad-indicator"])
+                    .valign(gtk::Align::Fill)
+                    .build();
+                row_box.append(&vad_indicator);
+
                 // Index
                 let index_label = gtk::Label::builder()
                     .label(&entry.index.to_string())
@@ -1236,7 +1275,7 @@ impl GSubtitlerWindow {
             .spacing(8)
             .margin_top(8)
             .margin_bottom(8)
-            .margin_start(8)
+            .margin_start(12)
             .margin_end(12)
             .build();
 
@@ -1854,6 +1893,7 @@ impl GSubtitlerWindow {
         drop(entries);
         drop(vad_guard);
         self.refresh_all_vad_indicators();
+        self.check_overlaps();
     }
 
     /// Run VAD cross-correlation to find best offset AND best FPS correction.
@@ -2227,6 +2267,78 @@ impl GSubtitlerWindow {
                 label.set_text(&duration_str);
             }
         }
+        drop(entries);
+        self.check_overlaps();
+    }
+
+    fn check_overlaps(&self) {
+        let imp = self.imp();
+        let entries = imp.subtitle_entries.borrow();
+
+        let count = if entries.len() < 2 {
+            0
+        } else {
+            (0..entries.len() - 1)
+                .filter(|&i| entries[i].end_ms > entries[i + 1].start_ms)
+                .count()
+        };
+
+        if let Some(ref row) = *imp.overlap_status_row.borrow() {
+            if entries.is_empty() {
+                row.set_title("No subtitle loaded");
+            } else if count == 0 {
+                row.set_title("No overlaps");
+            } else {
+                row.set_title(&format!(
+                    "{} overlap{}",
+                    count,
+                    if count == 1 { "" } else { "s" }
+                ));
+            }
+        }
+        if let Some(ref icon) = *imp.overlap_status_icon.borrow() {
+            if entries.is_empty() {
+                icon.set_visible(false);
+            } else if count == 0 {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-check-symbolic"));
+                icon.remove_css_class("error");
+                icon.remove_css_class("dim-label");
+                icon.add_css_class("success");
+            } else {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-error-symbolic"));
+                icon.remove_css_class("success");
+                icon.remove_css_class("dim-label");
+                icon.add_css_class("error");
+            }
+        }
+        if let Some(ref btn) = *imp.fix_overlap_button.borrow() {
+            btn.set_sensitive(count > 0);
+        }
+    }
+
+    pub(crate) fn fix_overlaps(&self) {
+        let imp = self.imp();
+        {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            if entries.len() < 2 {
+                return;
+            }
+            for i in 0..entries.len() - 1 {
+                if entries[i].end_ms > entries[i + 1].start_ms {
+                    entries[i].end_ms = entries[i + 1].start_ms.saturating_sub(50);
+                }
+            }
+        }
+        let entries_len = imp.subtitle_entries.borrow().len();
+        for i in 0..entries_len {
+            self.refresh_subtitle_row(i);
+        }
+        self.write_temp_and_reload_mpv();
+        self.mark_subtitle_modified();
+        self.check_overlaps();
+        self.show_toast("Overlaps fixed");
     }
 
     pub fn update_subtitle_title(&self) {
@@ -2458,6 +2570,9 @@ impl GSubtitlerWindow {
 
         if let Some(ref btn) = *imp.subtitle_track_button.borrow() {
             btn.set_sensitive(!tracks.is_empty());
+            if let Some(popover) = btn.popover().and_then(|p| p.downcast::<gtk::Popover>().ok()) {
+                wrap_popover_content(&popover, track_box, 450);
+            }
         }
 
         imp.subtitle_tracks.replace(tracks);
@@ -2555,6 +2670,9 @@ impl GSubtitlerWindow {
 
         if let Some(ref btn) = *imp.audio_track_button.borrow() {
             btn.set_sensitive(!tracks.is_empty());
+            if let Some(popover) = btn.popover().and_then(|p| p.downcast::<gtk::Popover>().ok()) {
+                wrap_popover_content(&popover, track_box, 450);
+            }
         }
 
         imp.audio_tracks.replace(tracks);
