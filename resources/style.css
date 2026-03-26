@@ -190,12 +190,32 @@ popover.seek-preview-popover label {
     opacity: 0.4;
 }
 
-/* ========== Overlap row highlight ========== */
-.overlap-row {
-    background-color: alpha(@error_color, 0.08);
+/* ========== QC issue row highlight ========== */
+.qc-issue-row label {
+    color: @error_color;
 }
-.overlap-row:selected {
-    background-color: alpha(@accent_color, 0.15);
+.qc-issue-row:selected label {
+    color: unset;
+}
+
+/* ========== QC badge indicator ========== */
+.qc-badge,
+.qc-badge-ok {
+    font-size: 1em;
+    font-weight: 500;
+    min-width: 82px;
+    min-height: 34px;
+    border-radius: 4px;
+}
+.qc-badge {
+    border: 1px solid alpha(@error_color, 0.3);
+    color: @error_color;
+    background-color: alpha(@error_color, 0.12);
+}
+.qc-badge-ok {
+    border: 1px solid alpha(@success_color, 0.3);
+    color: @success_color;
+    background-color: alpha(@success_color, 0.12);
 }
 
 /* ========== Sidebar Tab Switcher ========== */

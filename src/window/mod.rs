@@ -1116,7 +1116,9 @@ impl GSubtitlerWindow {
 
                 // Refresh the row in the list
                 window.refresh_subtitle_row(idx);
+                window.write_temp_and_reload_mpv();
                 window.mark_subtitle_modified();
+                window.check_overlaps();
             }
             if let Some(d) = dialog_weak.upgrade() {
                 d.close();
@@ -2326,7 +2328,7 @@ impl GSubtitlerWindow {
             btn.set_sensitive(count > 0);
         }
 
-        // Mark overlapping rows with red tint
+        // Mark overlapping rows with red text
         if let Some(ref list_box) = *imp.subtitle_list_box.borrow() {
             let len = entries.len();
             let mut overlap_flags = vec![false; len];
@@ -2343,11 +2345,28 @@ impl GSubtitlerWindow {
             for i in 0..len {
                 if let Some(row) = list_box.row_at_index(i as i32) {
                     if overlap_flags[i] {
-                        row.add_css_class("overlap-row");
+                        row.add_css_class("qc-issue-row");
                     } else {
-                        row.remove_css_class("overlap-row");
+                        row.remove_css_class("qc-issue-row");
                     }
                 }
+            }
+        }
+
+        // Update QC badge in subtitle header
+        if let Some(ref badge) = *imp.qc_badge_label.borrow() {
+            if count > 0 {
+                badge.set_text(&format!("QC  {}", count));
+                badge.remove_css_class("qc-badge-ok");
+                badge.add_css_class("qc-badge");
+                badge.set_visible(true);
+            } else if !entries.is_empty() {
+                badge.set_text("QC  \u{2713}");
+                badge.remove_css_class("qc-badge");
+                badge.add_css_class("qc-badge-ok");
+                badge.set_visible(true);
+            } else {
+                badge.set_visible(false);
             }
         }
     }
