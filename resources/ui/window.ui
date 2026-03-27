@@ -1376,9 +1376,40 @@
                         <property name="visible">false</property>
                         <property name="valign">center</property>
                         <property name="margin-end">4</property>
-                        <property
-                                                    name="tooltip-text"
-                                                >QC issues found — go to QC tab to fix</property>
+                        <property name="tooltip-text">QC issues — click to filter by type</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <!-- QC filter revealer (slides down below header) -->
+                <child type="top">
+                  <object class="GtkRevealer" id="qc_filter_revealer">
+                    <property name="transition-type">slide-down</property>
+                    <property name="transition-duration">300</property>
+                    <property name="reveal-child">false</property>
+                    <child>
+                      <object class="GtkBox" id="qc_filter_box">
+                        <property name="orientation">vertical</property>
+                        <property name="spacing">8</property>
+                        <property name="margin-top">8</property>
+                        <property name="margin-bottom">8</property>
+                        <property name="margin-start">12</property>
+                        <property name="margin-end">12</property>
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label">QC Filter</property>
+                            <property name="xalign">0</property>
+                            <style><class name="heading" /></style>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkBox" id="qc_filter_buttons">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">6</property>
+                            <property name="homogeneous">true</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>

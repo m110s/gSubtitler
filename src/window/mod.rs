@@ -2388,17 +2388,16 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
         let len = entries.len();
+        let filter = imp.qc_filter_mode.get();
 
-        // Build combined issue flags for row marking
-        let mut issue_flags = vec![false; len];
-
-        // Overlap flags
+        // Build per-check flags
+        let mut overlap_flags = vec![false; len];
         if len >= 2 {
             for i in 0..len {
                 for j in (i + 1)..len {
                     if entries[i].end_ms > entries[j].start_ms {
-                        issue_flags[i] = true;
-                        issue_flags[j] = true;
+                        overlap_flags[i] = true;
+                        overlap_flags[j] = true;
                     } else {
                         break;
                     }
@@ -2406,18 +2405,23 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Line count flags
+        let mut line_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
             if entry.text.lines().count() > 2 {
-                issue_flags[i] = true;
+                line_flags[i] = true;
             }
         }
 
-        // Apply row CSS classes
+        // Apply row CSS classes based on filter mode
         if let Some(ref list_box) = *imp.subtitle_list_box.borrow() {
             for i in 0..len {
                 if let Some(row) = list_box.row_at_index(i as i32) {
-                    if issue_flags[i] {
+                    let flagged = match filter {
+                        1 => overlap_flags[i],
+                        2 => line_flags[i],
+                        _ => overlap_flags[i] || line_flags[i],
+                    };
+                    if flagged {
                         row.add_css_class("qc-issue-row");
                     } else {
                         row.remove_css_class("qc-issue-row");
@@ -2426,8 +2430,17 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Update QC badge with total issue count
-        let total = issue_flags.iter().filter(|&&f| f).count();
+        // Count totals for badge (always show total, not filtered)
+        let total = {
+            // Count unique rows with any issue
+            let mut any = vec![false; len];
+            for i in 0..len {
+                any[i] = overlap_flags[i] || line_flags[i];
+            }
+            any.iter().filter(|&&f| f).count()
+        };
+
+        // Update QC badge label
         if let Some(ref badge) = *imp.qc_badge_label.borrow() {
             if total > 0 {
                 badge.set_text(&format!("QC  {}", total));

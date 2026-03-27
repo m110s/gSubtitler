@@ -180,6 +180,9 @@ pub struct GSubtitlerWindow {
 
     // QC badge in subtitle header
     pub qc_badge_label: RefCell<Option<gtk::Label>>,
+    pub qc_filter_revealer: RefCell<Option<gtk::Revealer>>,
+    // 0 = show all, 1 = overlaps only, 2 = line count only
+    pub qc_filter_mode: Cell<u8>,
 
     // Overlap check
     pub overlap_status_row: RefCell<Option<adw::ActionRow>>,
@@ -317,6 +320,8 @@ impl Default for GSubtitlerWindow {
             osub_results: RefCell::new(Vec::new()),
             osub_video_hash: RefCell::new(None),
             qc_badge_label: RefCell::new(None),
+            qc_filter_revealer: RefCell::new(None),
+            qc_filter_mode: Cell::new(0),
             overlap_status_row: RefCell::new(None),
             overlap_status_icon: RefCell::new(None),
             fix_overlap_button: RefCell::new(None),
@@ -2037,9 +2042,82 @@ impl ObjectImpl for GSubtitlerWindow {
             });
         }
 
-        // ── QC badge ──────────────────────────────────────────
+        // ── QC badge (Label with click gesture + Revealer) ────
         if let Some(label) = builder.object::<gtk::Label>("qc_badge_label") {
+            let rev_weak: std::rc::Rc<RefCell<Option<gtk::Revealer>>> = std::rc::Rc::new(RefCell::new(None));
+            let rev_weak2 = rev_weak.clone();
+
+            let gesture = gtk::GestureClick::new();
+            gesture.connect_released(move |_, _, _, _| {
+                if let Some(ref rev) = *rev_weak2.borrow() {
+                    rev.set_reveal_child(!rev.reveals_child());
+                }
+            });
+            label.add_controller(gesture);
             self.qc_badge_label.replace(Some(label));
+
+            if let Some(revealer) = builder.object::<gtk::Revealer>("qc_filter_revealer") {
+                rev_weak.replace(Some(revealer.clone()));
+                self.qc_filter_revealer.replace(Some(revealer));
+            }
+
+            // Build filter buttons — click to select, click again to deselect (back to All)
+            if let Some(btn_box) = builder.object::<gtk::Box>("qc_filter_buttons") {
+                let btn_overlap = gtk::Button::with_label("Overlaps");
+                btn_overlap.set_hexpand(true);
+                btn_overlap.add_css_class("qc-filter-inactive");
+                let btn_lines = gtk::Button::with_label("Lines");
+                btn_lines.set_hexpand(true);
+                btn_lines.add_css_class("qc-filter-inactive");
+
+                btn_box.append(&btn_overlap);
+                btn_box.append(&btn_lines);
+
+                let all_buttons = vec![btn_overlap.clone(), btn_lines.clone()];
+
+                let buttons = all_buttons.clone();
+                let window_weak = obj.downgrade();
+                btn_overlap.connect_clicked(move |clicked| {
+                    if let Some(w) = window_weak.upgrade() {
+                        if clicked.has_css_class("qc-filter-active") {
+                            // Deselect — back to All
+                            clicked.remove_css_class("qc-filter-active");
+                            clicked.add_css_class("qc-filter-inactive");
+                            w.imp().qc_filter_mode.set(0);
+                        } else {
+                            // Select this, deselect others
+                            for b in &buttons {
+                                b.remove_css_class("qc-filter-active");
+                                b.add_css_class("qc-filter-inactive");
+                            }
+                            clicked.remove_css_class("qc-filter-inactive");
+                            clicked.add_css_class("qc-filter-active");
+                            w.imp().qc_filter_mode.set(1);
+                        }
+                        w.run_qc_checks();
+                    }
+                });
+                let buttons = all_buttons;
+                let window_weak = obj.downgrade();
+                btn_lines.connect_clicked(move |clicked| {
+                    if let Some(w) = window_weak.upgrade() {
+                        if clicked.has_css_class("qc-filter-active") {
+                            clicked.remove_css_class("qc-filter-active");
+                            clicked.add_css_class("qc-filter-inactive");
+                            w.imp().qc_filter_mode.set(0);
+                        } else {
+                            for b in &buttons {
+                                b.remove_css_class("qc-filter-active");
+                                b.add_css_class("qc-filter-inactive");
+                            }
+                            clicked.remove_css_class("qc-filter-inactive");
+                            clicked.add_css_class("qc-filter-active");
+                            w.imp().qc_filter_mode.set(2);
+                        }
+                        w.run_qc_checks();
+                    }
+                });
+            }
         }
 
         // ── Overlap check ──────────────────────────────────────
