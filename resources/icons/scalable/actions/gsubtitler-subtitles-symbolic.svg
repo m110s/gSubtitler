@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg width="16" height="16" version="1.1" xmlns="http://www.w3.org/2000/svg">
- <path d="m3 1c-1.645 0-3 1.355-3 3v8c0 1.645 1.355 3 3 3h10c1.645 0 3-1.355 3-3v-8c0-1.645-1.355-3-3-3h-10zm0 8h4v0.5 0.5h-4v-0.5-0.5zm5 0h3v0.5 0.5h-3v-0.5-0.5zm4 0h1v0.5 0.5h-1v-0.5-0.5zm-9 2h2v0.5 0.5h-2v-0.5-0.5zm3 0h3v0.5 0.5h-3v-0.5-0.5zm4 0h3v0.5 0.5h-3v-0.5-0.5z" fill="currentColor"/>
+ <rect x="0.75" y="1.75" width="14.5" height="12.5" rx="2.25" ry="2.25" fill="none" stroke="currentColor" stroke-width="1.5"/>
+ <rect x="3" y="9" width="4" height="1" rx="0.5" fill="currentColor"/>
+ <rect x="8" y="9" width="3" height="1" rx="0.5" fill="currentColor"/>
+ <rect x="12" y="9" width="1" height="1" rx="0.5" fill="currentColor"/>
+ <rect x="3" y="11" width="2" height="1" rx="0.5" fill="currentColor"/>
+ <rect x="6" y="11" width="3" height="1" rx="0.5" fill="currentColor"/>
+ <rect x="10" y="11" width="3" height="1" rx="0.5" fill="currentColor"/>
 </svg>

@@ -181,7 +181,7 @@ pub struct GSubtitlerWindow {
     // QC badge in subtitle header
     pub qc_badge_label: RefCell<Option<gtk::Label>>,
     pub qc_filter_revealer: RefCell<Option<gtk::Revealer>>,
-    // 0 = show all, 1 = overlaps only, 2 = line count only
+    // 0 = show all, 1 = overlaps only, 2 = line count only, 3 = char count only
     pub qc_filter_mode: Cell<u8>,
 
     // Overlap check
@@ -193,6 +193,11 @@ pub struct GSubtitlerWindow {
     pub line_count_status_row: RefCell<Option<adw::ActionRow>>,
     pub line_count_status_icon: RefCell<Option<gtk::Image>>,
     pub fix_line_count_button: RefCell<Option<gtk::Button>>,
+
+    // Char count check
+    pub char_count_status_row: RefCell<Option<adw::ActionRow>>,
+    pub char_count_status_icon: RefCell<Option<gtk::Image>>,
+    pub fix_char_count_button: RefCell<Option<gtk::Button>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -328,6 +333,9 @@ impl Default for GSubtitlerWindow {
             line_count_status_row: RefCell::new(None),
             line_count_status_icon: RefCell::new(None),
             fix_line_count_button: RefCell::new(None),
+            char_count_status_row: RefCell::new(None),
+            char_count_status_icon: RefCell::new(None),
+            fix_char_count_button: RefCell::new(None),
         }
     }
 }
@@ -2069,23 +2077,25 @@ impl ObjectImpl for GSubtitlerWindow {
                 let btn_lines = gtk::Button::with_label("Lines");
                 btn_lines.set_hexpand(true);
                 btn_lines.add_css_class("qc-filter-inactive");
+                let btn_chars = gtk::Button::with_label("Chars");
+                btn_chars.set_hexpand(true);
+                btn_chars.add_css_class("qc-filter-inactive");
 
                 btn_box.append(&btn_overlap);
                 btn_box.append(&btn_lines);
+                btn_box.append(&btn_chars);
 
-                let all_buttons = vec![btn_overlap.clone(), btn_lines.clone()];
+                let all_buttons = vec![btn_overlap.clone(), btn_lines.clone(), btn_chars.clone()];
 
                 let buttons = all_buttons.clone();
                 let window_weak = obj.downgrade();
                 btn_overlap.connect_clicked(move |clicked| {
                     if let Some(w) = window_weak.upgrade() {
                         if clicked.has_css_class("qc-filter-active") {
-                            // Deselect — back to All
                             clicked.remove_css_class("qc-filter-active");
                             clicked.add_css_class("qc-filter-inactive");
                             w.imp().qc_filter_mode.set(0);
                         } else {
-                            // Select this, deselect others
                             for b in &buttons {
                                 b.remove_css_class("qc-filter-active");
                                 b.add_css_class("qc-filter-inactive");
@@ -2097,7 +2107,7 @@ impl ObjectImpl for GSubtitlerWindow {
                         w.run_qc_checks();
                     }
                 });
-                let buttons = all_buttons;
+                let buttons = all_buttons.clone();
                 let window_weak = obj.downgrade();
                 btn_lines.connect_clicked(move |clicked| {
                     if let Some(w) = window_weak.upgrade() {
@@ -2113,6 +2123,26 @@ impl ObjectImpl for GSubtitlerWindow {
                             clicked.remove_css_class("qc-filter-inactive");
                             clicked.add_css_class("qc-filter-active");
                             w.imp().qc_filter_mode.set(2);
+                        }
+                        w.run_qc_checks();
+                    }
+                });
+                let buttons = all_buttons;
+                let window_weak = obj.downgrade();
+                btn_chars.connect_clicked(move |clicked| {
+                    if let Some(w) = window_weak.upgrade() {
+                        if clicked.has_css_class("qc-filter-active") {
+                            clicked.remove_css_class("qc-filter-active");
+                            clicked.add_css_class("qc-filter-inactive");
+                            w.imp().qc_filter_mode.set(0);
+                        } else {
+                            for b in &buttons {
+                                b.remove_css_class("qc-filter-active");
+                                b.add_css_class("qc-filter-inactive");
+                            }
+                            clicked.remove_css_class("qc-filter-inactive");
+                            clicked.add_css_class("qc-filter-active");
+                            w.imp().qc_filter_mode.set(3);
                         }
                         w.run_qc_checks();
                     }
@@ -2152,6 +2182,23 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.fix_line_count_button.replace(Some(btn));
+        }
+
+        // ── Char count check ─────────────────────────────────────
+        if let Some(row) = builder.object::<adw::ActionRow>("char_count_status_row") {
+            self.char_count_status_row.replace(Some(row));
+        }
+        if let Some(icon) = builder.object::<gtk::Image>("char_count_status_icon") {
+            self.char_count_status_icon.replace(Some(icon));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("fix_char_count_button") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.fix_char_counts();
+                }
+            });
+            self.fix_char_count_button.replace(Some(btn));
         }
 
         // Setup actions

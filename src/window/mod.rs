@@ -2330,6 +2330,52 @@ impl GSubtitlerWindow {
 
     }
 
+    fn check_char_counts(&self) {
+        let imp = self.imp();
+        let entries = imp.subtitle_entries.borrow();
+
+        let mut count = 0usize;
+        for entry in entries.iter() {
+            if entry.text.lines().any(|l| l.len() > 42) {
+                count += 1;
+            }
+        }
+
+        if let Some(ref row) = *imp.char_count_status_row.borrow() {
+            if entries.is_empty() {
+                row.set_title("No subtitle loaded");
+            } else if count == 0 {
+                row.set_title("All lines \u{2264} 42 chars");
+            } else {
+                row.set_title(&format!(
+                    "{} sub{} with long lines",
+                    count,
+                    if count == 1 { "" } else { "s" }
+                ));
+            }
+        }
+        if let Some(ref icon) = *imp.char_count_status_icon.borrow() {
+            if entries.is_empty() {
+                icon.set_visible(false);
+            } else if count == 0 {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-check-symbolic"));
+                icon.remove_css_class("error");
+                icon.remove_css_class("dim-label");
+                icon.add_css_class("success");
+            } else {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-error-symbolic"));
+                icon.remove_css_class("success");
+                icon.remove_css_class("dim-label");
+                icon.add_css_class("error");
+            }
+        }
+        if let Some(ref btn) = *imp.fix_char_count_button.borrow() {
+            btn.set_sensitive(count > 0);
+        }
+    }
+
     fn check_line_counts(&self) {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
@@ -2382,6 +2428,7 @@ impl GSubtitlerWindow {
 
     pub(crate) fn run_qc_checks(&self) {
         // Run individual checks (update their status rows/icons)
+        self.check_char_counts();
         self.check_overlaps();
         self.check_line_counts();
 
@@ -2412,6 +2459,13 @@ impl GSubtitlerWindow {
             }
         }
 
+        let mut char_flags = vec![false; len];
+        for (i, entry) in entries.iter().enumerate() {
+            if entry.text.lines().any(|l| l.len() > 42) {
+                char_flags[i] = true;
+            }
+        }
+
         // Apply row CSS classes based on filter mode
         if let Some(ref list_box) = *imp.subtitle_list_box.borrow() {
             for i in 0..len {
@@ -2419,7 +2473,8 @@ impl GSubtitlerWindow {
                     let flagged = match filter {
                         1 => overlap_flags[i],
                         2 => line_flags[i],
-                        _ => overlap_flags[i] || line_flags[i],
+                        3 => char_flags[i],
+                        _ => overlap_flags[i] || line_flags[i] || char_flags[i],
                     };
                     if flagged {
                         row.add_css_class("qc-issue-row");
@@ -2432,10 +2487,9 @@ impl GSubtitlerWindow {
 
         // Count totals for badge (always show total, not filtered)
         let total = {
-            // Count unique rows with any issue
             let mut any = vec![false; len];
             for i in 0..len {
-                any[i] = overlap_flags[i] || line_flags[i];
+                any[i] = overlap_flags[i] || line_flags[i] || char_flags[i];
             }
             any.iter().filter(|&&f| f).count()
         };
@@ -2485,6 +2539,70 @@ impl GSubtitlerWindow {
         self.mark_subtitle_modified();
         self.run_qc_checks();
         self.show_toast("Overlaps fixed");
+    }
+
+    pub(crate) fn fix_char_counts(&self) {
+        let imp = self.imp();
+        let hard_max: usize = 45;
+        let mut fixed = 0usize;
+        let mut unfixable = 0usize;
+        {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            for entry in entries.iter_mut() {
+                if !entry.text.lines().any(|l| l.len() > 42) {
+                    continue;
+                }
+                // Join all lines into one, then split balanced
+                let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
+                let total_len = full_text.len();
+
+                if total_len <= 42 {
+                    entry.text = full_text;
+                    fixed += 1;
+                    continue;
+                }
+
+                // Find split at space closest to midpoint where both halves <= hard_max
+                let mut best_split = None;
+                let mut best_diff = usize::MAX;
+                for (i, ch) in full_text.char_indices() {
+                    if ch == ' ' {
+                        let line1_len = i;
+                        let line2_len = total_len - i - 1;
+                        let diff = if line1_len > line2_len {
+                            line1_len - line2_len
+                        } else {
+                            line2_len - line1_len
+                        };
+                        if line1_len <= hard_max && line2_len <= hard_max && diff < best_diff {
+                            best_diff = diff;
+                            best_split = Some(i);
+                        }
+                    }
+                }
+
+                if let Some(split_pos) = best_split {
+                    entry.text = format!("{}\n{}", &full_text[..split_pos], &full_text[split_pos + 1..]);
+                    fixed += 1;
+                } else {
+                    unfixable += 1;
+                }
+            }
+        }
+        if fixed > 0 {
+            let entries_len = imp.subtitle_entries.borrow().len();
+            for i in 0..entries_len {
+                self.refresh_subtitle_row(i);
+            }
+            self.write_temp_and_reload_mpv();
+            self.mark_subtitle_modified();
+        }
+        self.run_qc_checks();
+        if unfixable > 0 {
+            self.show_toast(&format!("Fixed {} lines, {} too long to auto-fix", fixed, unfixable));
+        } else {
+            self.show_toast(&format!("Fixed {} line{}", fixed, if fixed == 1 { "" } else { "s" }));
+        }
     }
 
     pub(crate) fn fix_line_counts(&self) {
