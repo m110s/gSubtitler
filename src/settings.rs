@@ -54,7 +54,7 @@ impl Default for AppSettings {
             show_subtitle_colors: true,
             stats_font_size: 20,
             max_recent_files: 10,
-            window_width: 1400,
+            window_width: 1430,
             window_height: 900,
             use_rnnoise: false,
             vad_threads: 0,

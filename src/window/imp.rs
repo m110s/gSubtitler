@@ -185,6 +185,11 @@ pub struct GSubtitlerWindow {
     pub overlap_status_row: RefCell<Option<adw::ActionRow>>,
     pub overlap_status_icon: RefCell<Option<gtk::Image>>,
     pub fix_overlap_button: RefCell<Option<gtk::Button>>,
+
+    // Line count check
+    pub line_count_status_row: RefCell<Option<adw::ActionRow>>,
+    pub line_count_status_icon: RefCell<Option<gtk::Image>>,
+    pub fix_line_count_button: RefCell<Option<gtk::Button>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -315,6 +320,9 @@ impl Default for GSubtitlerWindow {
             overlap_status_row: RefCell::new(None),
             overlap_status_icon: RefCell::new(None),
             fix_overlap_button: RefCell::new(None),
+            line_count_status_row: RefCell::new(None),
+            line_count_status_icon: RefCell::new(None),
+            fix_line_count_button: RefCell::new(None),
         }
     }
 }
@@ -2049,6 +2057,23 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.fix_overlap_button.replace(Some(btn));
+        }
+
+        // ── Line count check ─────────────────────────────────────
+        if let Some(row) = builder.object::<adw::ActionRow>("line_count_status_row") {
+            self.line_count_status_row.replace(Some(row));
+        }
+        if let Some(icon) = builder.object::<gtk::Image>("line_count_status_icon") {
+            self.line_count_status_icon.replace(Some(icon));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("fix_line_count_button") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.fix_line_counts();
+                }
+            });
+            self.fix_line_count_button.replace(Some(btn));
         }
 
         // Setup actions

@@ -38,7 +38,7 @@ headerbar button image {
 
 /* ========== Subtitle Panel ========== */
 #subtitle_list row {
-    padding: 6px 8px;
+    padding: 6px 6px;
 }
 
 #subtitle_list row:selected {
