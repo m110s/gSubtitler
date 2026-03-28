@@ -199,6 +199,16 @@ pub struct GSubtitlerWindow {
     pub char_count_status_icon: RefCell<Option<gtk::Image>>,
     pub fix_char_count_button: RefCell<Option<gtk::Button>>,
     pub char_fix_applied: Cell<bool>,
+
+    // Min duration check
+    pub min_duration_status_row: RefCell<Option<adw::ActionRow>>,
+    pub min_duration_status_icon: RefCell<Option<gtk::Image>>,
+    pub fix_min_duration_button: RefCell<Option<gtk::Button>>,
+
+    // Max duration check
+    pub max_duration_status_row: RefCell<Option<adw::ActionRow>>,
+    pub max_duration_status_icon: RefCell<Option<gtk::Image>>,
+    pub fix_max_duration_button: RefCell<Option<gtk::Button>>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -338,6 +348,12 @@ impl Default for GSubtitlerWindow {
             char_count_status_icon: RefCell::new(None),
             fix_char_count_button: RefCell::new(None),
             char_fix_applied: Cell::new(false),
+            min_duration_status_row: RefCell::new(None),
+            min_duration_status_icon: RefCell::new(None),
+            fix_min_duration_button: RefCell::new(None),
+            max_duration_status_row: RefCell::new(None),
+            max_duration_status_icon: RefCell::new(None),
+            fix_max_duration_button: RefCell::new(None),
         }
     }
 }
@@ -2072,83 +2088,58 @@ impl ObjectImpl for GSubtitlerWindow {
             }
 
             // Build filter buttons — click to select, click again to deselect (back to All)
+            // Filter modes: 0=all, 1=overlaps, 2=lines, 3=chars, 4=min_dur, 5=max_dur
             if let Some(btn_box) = builder.object::<gtk::Box>("qc_filter_buttons") {
-                let btn_overlap = gtk::Button::with_label("Overlaps");
-                btn_overlap.set_hexpand(true);
-                btn_overlap.add_css_class("qc-filter-inactive");
-                let btn_lines = gtk::Button::with_label("Lines");
-                btn_lines.set_hexpand(true);
-                btn_lines.add_css_class("qc-filter-inactive");
-                let btn_chars = gtk::Button::with_label("Chars");
-                btn_chars.set_hexpand(true);
-                btn_chars.add_css_class("qc-filter-inactive");
+                let make_btn = |label: &str| {
+                    let b = gtk::Button::with_label(label);
+                    b.set_hexpand(true);
+                    b.add_css_class("qc-filter-inactive");
+                    b
+                };
+                let btn_overlap = make_btn("Overlaps");
+                let btn_chars   = make_btn("Chars");
+                let btn_lines   = make_btn("Lines");
+                let btn_min_dur = make_btn("Min dur");
+                let btn_max_dur = make_btn("Max dur");
 
                 btn_box.append(&btn_overlap);
                 btn_box.append(&btn_chars);
                 btn_box.append(&btn_lines);
+                btn_box.append(&btn_min_dur);
+                btn_box.append(&btn_max_dur);
 
-                let all_buttons = vec![btn_overlap.clone(), btn_chars.clone(), btn_lines.clone()];
+                let all_buttons = vec![
+                    btn_overlap.clone(), btn_chars.clone(), btn_lines.clone(),
+                    btn_min_dur.clone(), btn_max_dur.clone(),
+                ];
 
-                let buttons = all_buttons.clone();
-                let window_weak = obj.downgrade();
-                btn_overlap.connect_clicked(move |clicked| {
-                    if let Some(w) = window_weak.upgrade() {
-                        if clicked.has_css_class("qc-filter-active") {
-                            clicked.remove_css_class("qc-filter-active");
-                            clicked.add_css_class("qc-filter-inactive");
-                            w.imp().qc_filter_mode.set(0);
-                        } else {
-                            for b in &buttons {
-                                b.remove_css_class("qc-filter-active");
-                                b.add_css_class("qc-filter-inactive");
+                let pairs: &[(gtk::Button, u8)] = &[
+                    (btn_overlap, 1), (btn_chars, 3), (btn_lines, 2),
+                    (btn_min_dur, 4), (btn_max_dur, 5),
+                ];
+                for (btn, mode) in pairs {
+                    let buttons = all_buttons.clone();
+                    let window_weak = obj.downgrade();
+                    let mode = *mode;
+                    btn.connect_clicked(move |clicked| {
+                        if let Some(w) = window_weak.upgrade() {
+                            if clicked.has_css_class("qc-filter-active") {
+                                clicked.remove_css_class("qc-filter-active");
+                                clicked.add_css_class("qc-filter-inactive");
+                                w.imp().qc_filter_mode.set(0);
+                            } else {
+                                for b in &buttons {
+                                    b.remove_css_class("qc-filter-active");
+                                    b.add_css_class("qc-filter-inactive");
+                                }
+                                clicked.remove_css_class("qc-filter-inactive");
+                                clicked.add_css_class("qc-filter-active");
+                                w.imp().qc_filter_mode.set(mode);
                             }
-                            clicked.remove_css_class("qc-filter-inactive");
-                            clicked.add_css_class("qc-filter-active");
-                            w.imp().qc_filter_mode.set(1);
+                            w.run_qc_checks();
                         }
-                        w.run_qc_checks();
-                    }
-                });
-                let buttons = all_buttons.clone();
-                let window_weak = obj.downgrade();
-                btn_chars.connect_clicked(move |clicked| {
-                    if let Some(w) = window_weak.upgrade() {
-                        if clicked.has_css_class("qc-filter-active") {
-                            clicked.remove_css_class("qc-filter-active");
-                            clicked.add_css_class("qc-filter-inactive");
-                            w.imp().qc_filter_mode.set(0);
-                        } else {
-                            for b in &buttons {
-                                b.remove_css_class("qc-filter-active");
-                                b.add_css_class("qc-filter-inactive");
-                            }
-                            clicked.remove_css_class("qc-filter-inactive");
-                            clicked.add_css_class("qc-filter-active");
-                            w.imp().qc_filter_mode.set(3);
-                        }
-                        w.run_qc_checks();
-                    }
-                });
-                let buttons = all_buttons;
-                let window_weak = obj.downgrade();
-                btn_lines.connect_clicked(move |clicked| {
-                    if let Some(w) = window_weak.upgrade() {
-                        if clicked.has_css_class("qc-filter-active") {
-                            clicked.remove_css_class("qc-filter-active");
-                            clicked.add_css_class("qc-filter-inactive");
-                            w.imp().qc_filter_mode.set(0);
-                        } else {
-                            for b in &buttons {
-                                b.remove_css_class("qc-filter-active");
-                                b.add_css_class("qc-filter-inactive");
-                            }
-                            clicked.remove_css_class("qc-filter-inactive");
-                            clicked.add_css_class("qc-filter-active");
-                            w.imp().qc_filter_mode.set(2);
-                        }
-                        w.run_qc_checks();
-                    }
-                });
+                    });
+                }
             }
         }
 
@@ -2201,6 +2192,40 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.fix_char_count_button.replace(Some(btn));
+        }
+
+        // ── Min duration check ───────────────────────────────────
+        if let Some(row) = builder.object::<adw::ActionRow>("min_duration_status_row") {
+            self.min_duration_status_row.replace(Some(row));
+        }
+        if let Some(icon) = builder.object::<gtk::Image>("min_duration_status_icon") {
+            self.min_duration_status_icon.replace(Some(icon));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("fix_min_duration_button") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.fix_min_duration();
+                }
+            });
+            self.fix_min_duration_button.replace(Some(btn));
+        }
+
+        // ── Max duration check ───────────────────────────────────
+        if let Some(row) = builder.object::<adw::ActionRow>("max_duration_status_row") {
+            self.max_duration_status_row.replace(Some(row));
+        }
+        if let Some(icon) = builder.object::<gtk::Image>("max_duration_status_icon") {
+            self.max_duration_status_icon.replace(Some(icon));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("fix_max_duration_button") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.fix_max_duration();
+                }
+            });
+            self.fix_max_duration_button.replace(Some(btn));
         }
 
         // Setup actions

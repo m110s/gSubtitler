@@ -193,6 +193,39 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
     });
 
     qc_group.add(&chars_row);
+
+    let min_dur_adj = gtk::Adjustment::new(settings.min_subtitle_duration_ms as f64, 1000.0, 1250.0, 50.0, 50.0, 0.0);
+    let min_dur_row = adw::SpinRow::builder()
+        .title("Min subtitle duration")
+        .subtitle("Subtitles shorter than this are flagged (ms)")
+        .adjustment(&min_dur_adj)
+        .digits(0)
+        .build();
+    min_dur_row.connect_value_notify(|row| {
+        let val = row.value() as u32;
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.min_subtitle_duration_ms = val;
+            s.save();
+        }
+    });
+    qc_group.add(&min_dur_row);
+
+    let max_dur_adj = gtk::Adjustment::new(settings.max_subtitle_duration_ms as f64, 5000.0, 8000.0, 500.0, 500.0, 0.0);
+    let max_dur_row = adw::SpinRow::builder()
+        .title("Max subtitle duration")
+        .subtitle("Subtitles longer than this are flagged (ms)")
+        .adjustment(&max_dur_adj)
+        .digits(0)
+        .build();
+    max_dur_row.connect_value_notify(|row| {
+        let val = row.value() as u32;
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.max_subtitle_duration_ms = val;
+            s.save();
+        }
+    });
+    qc_group.add(&max_dur_row);
+
     page.add(&qc_group);
 
     page

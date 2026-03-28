@@ -37,6 +37,8 @@ pub struct AppSettings {
 
     // QC
     pub max_chars_per_line: u32,
+    pub min_subtitle_duration_ms: u32,
+    pub max_subtitle_duration_ms: u32,
 
     // Subtitle rendering (via mpv)
     pub sub_font: String,
@@ -68,6 +70,8 @@ impl Default for AppSettings {
             scale: "lanczos".to_string(),
             seek_preview_delay_ms: 500,
             max_chars_per_line: 42,
+            min_subtitle_duration_ms: 1000,
+            max_subtitle_duration_ms: 6000,
             sub_font: "Sans".to_string(),
             sub_font_size: 26,
             sub_bold: false,

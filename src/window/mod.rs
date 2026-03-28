@@ -2580,11 +2580,232 @@ impl GSubtitlerWindow {
         }
     }
 
+    fn check_min_duration(&self) {
+        let imp = self.imp();
+        let entries = imp.subtitle_entries.borrow();
+        let min_ms = crate::settings::SETTINGS.lock().unwrap().min_subtitle_duration_ms as u64;
+
+        let count = entries.iter().enumerate().filter(|(i, entry)| {
+            let dur = entry.end_ms.saturating_sub(entry.start_ms);
+            if dur < min_ms {
+                app_log!("[qc:min-dur] #{} duration={}ms (< {}ms)", i + 1, dur, min_ms);
+                true
+            } else { false }
+        }).count();
+        app_log!("[qc:min-dur] {} subs checked, {} too short", entries.len(), count);
+
+        if let Some(ref row) = *imp.min_duration_status_row.borrow() {
+            if entries.is_empty() {
+                row.set_title("No subtitle loaded");
+            } else if count == 0 {
+                row.set_title(&format!("All subs \u{2265} {}ms", min_ms));
+            } else {
+                row.set_title(&format!("{} sub{} too short", count, if count == 1 { "" } else { "s" }));
+            }
+        }
+        if let Some(ref icon) = *imp.min_duration_status_icon.borrow() {
+            if entries.is_empty() {
+                icon.set_visible(false);
+            } else if count == 0 {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-check-symbolic"));
+                icon.remove_css_class("error");
+                icon.add_css_class("success");
+            } else {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-error-symbolic"));
+                icon.remove_css_class("success");
+                icon.add_css_class("error");
+            }
+        }
+        if let Some(ref btn) = *imp.fix_min_duration_button.borrow() {
+            btn.set_sensitive(count > 0);
+        }
+    }
+
+    fn check_max_duration(&self) {
+        let imp = self.imp();
+        let entries = imp.subtitle_entries.borrow();
+        let max_ms = crate::settings::SETTINGS.lock().unwrap().max_subtitle_duration_ms as u64;
+
+        let count = entries.iter().enumerate().filter(|(i, entry)| {
+            let dur = entry.end_ms.saturating_sub(entry.start_ms);
+            if dur > max_ms {
+                app_log!("[qc:max-dur] #{} duration={}ms (> {}ms)", i + 1, dur, max_ms);
+                true
+            } else { false }
+        }).count();
+        app_log!("[qc:max-dur] {} subs checked, {} too long", entries.len(), count);
+
+        if let Some(ref row) = *imp.max_duration_status_row.borrow() {
+            if entries.is_empty() {
+                row.set_title("No subtitle loaded");
+            } else if count == 0 {
+                row.set_title(&format!("All subs \u{2264} {}s", max_ms / 1000));
+            } else {
+                row.set_title(&format!("{} sub{} too long", count, if count == 1 { "" } else { "s" }));
+            }
+        }
+        if let Some(ref icon) = *imp.max_duration_status_icon.borrow() {
+            if entries.is_empty() {
+                icon.set_visible(false);
+            } else if count == 0 {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-check-symbolic"));
+                icon.remove_css_class("error");
+                icon.add_css_class("success");
+            } else {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-error-symbolic"));
+                icon.remove_css_class("success");
+                icon.add_css_class("error");
+            }
+        }
+        if let Some(ref btn) = *imp.fix_max_duration_button.borrow() {
+            btn.set_sensitive(count > 0);
+        }
+    }
+
+    pub(crate) fn fix_max_duration(&self) {
+        let imp = self.imp();
+        let max_ms = crate::settings::SETTINGS.lock().unwrap().max_subtitle_duration_ms as u64;
+        app_log!("[qc:fix-max-dur] Starting max duration fix (limit={}ms)...", max_ms);
+        let mut fix_count = 0usize;
+        {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            for (i, entry) in entries.iter_mut().enumerate() {
+                let dur = entry.end_ms.saturating_sub(entry.start_ms);
+                if dur > max_ms {
+                    let old_end = entry.end_ms;
+                    entry.end_ms = entry.start_ms + max_ms;
+                    app_log!("[qc:fix-max-dur] #{} {}ms → {}ms (trimmed {}ms)", i + 1, old_end, entry.end_ms, dur - max_ms);
+                    fix_count += 1;
+                }
+            }
+        }
+        app_log!("[qc:fix-max-dur] Fixed {} subs", fix_count);
+        if fix_count > 0 {
+            let entries_len = imp.subtitle_entries.borrow().len();
+            for i in 0..entries_len { self.refresh_subtitle_row(i); }
+            self.write_temp_and_reload_mpv();
+            self.mark_subtitle_modified();
+        }
+        self.run_qc_checks();
+        self.show_toast(&format!("Trimmed {} subtitle{}", fix_count, if fix_count == 1 { "" } else { "s" }));
+    }
+
+    pub(crate) fn fix_min_duration(&self) {
+        let imp = self.imp();
+        let (min_ms, min_gap_ms) = {
+            let s = crate::settings::SETTINGS.lock().unwrap();
+            (s.min_subtitle_duration_ms as u64, 80u64)
+        };
+        app_log!("[qc:fix-min-dur] Starting min duration fix (min={}ms)...", min_ms);
+        let mut extended = 0usize;
+        let mut merged = 0usize;
+        let mut unfixable = 0usize;
+        // Collect merges to apply in reverse (to preserve indices)
+        let mut merges: Vec<usize> = Vec::new();
+
+        {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            let len = entries.len();
+            let mut i = 0;
+            while i < len {
+                let dur = entries[i].end_ms.saturating_sub(entries[i].start_ms);
+                if dur < min_ms {
+                    // Try to extend end_ms forward into gap to next subtitle
+                    let next_start = if i + 1 < len { Some(entries[i + 1].start_ms) } else { None };
+                    let needed = min_ms - dur;
+                    if let Some(ns) = next_start {
+                        let available = ns.saturating_sub(entries[i].end_ms + min_gap_ms);
+                        if available >= needed {
+                            let old_end = entries[i].end_ms;
+                            entries[i].end_ms += needed;
+                            app_log!("[qc:fix-min-dur] #{} extended {}ms → {}ms", i + 1, old_end, entries[i].end_ms);
+                            extended += 1;
+                            i += 1;
+                            continue;
+                        }
+                    }
+                    // Can't extend — queue merge
+                    merges.push(i);
+                }
+                i += 1;
+            }
+        }
+
+        // Apply merges from end to start
+        for &idx in merges.iter().rev() {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            let len = entries.len();
+            // Re-check duration (may have changed from earlier extension)
+            let dur = entries[idx].end_ms.saturating_sub(entries[idx].start_ms);
+            if dur >= min_ms { continue; }
+
+            if idx + 1 < len {
+                // Merge with next
+                let next_text = entries[idx + 1].text.clone();
+                let next_end = entries[idx + 1].end_ms;
+                let combined: String = entries[idx].text.lines()
+                    .chain(next_text.lines())
+                    .collect::<Vec<_>>().join(" ");
+                let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
+                entries[idx].text = Self::rebalance_to_two_lines(&combined, max_chars);
+                entries[idx].end_ms = next_end;
+                entries.remove(idx + 1);
+                app_log!("[qc:fix-min-dur] #{} merged with next → \"{}\"", idx + 1, entries[idx].text.replace('\n', " | "));
+                merged += 1;
+            } else if idx > 0 {
+                // Last subtitle — merge with previous
+                let prev_text = entries[idx - 1].text.clone();
+                let prev_start = entries[idx - 1].start_ms;
+                let combined: String = prev_text.lines()
+                    .chain(entries[idx].text.lines())
+                    .collect::<Vec<_>>().join(" ");
+                let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
+                entries[idx].text = Self::rebalance_to_two_lines(&combined, max_chars);
+                entries[idx].start_ms = prev_start;
+                entries.remove(idx - 1);
+                app_log!("[qc:fix-min-dur] #{} merged with previous → \"{}\"", idx + 1, entries[idx].text.replace('\n', " | "));
+                merged += 1;
+            } else {
+                app_log!("[qc:fix-min-dur] #{} UNFIXABLE (only subtitle)", idx + 1);
+                unfixable += 1;
+            }
+        }
+
+        // Re-index
+        {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            for (i, entry) in entries.iter_mut().enumerate() {
+                entry.index = i as u32 + 1;
+            }
+        }
+
+        app_log!("[qc:fix-min-dur] Done: {} extended, {} merged, {} unfixable", extended, merged, unfixable);
+        let changed = extended > 0 || merged > 0;
+        if changed {
+            if merged > 0 {
+                self.rebuild_subtitle_list();
+            } else {
+                let entries_len = imp.subtitle_entries.borrow().len();
+                for i in 0..entries_len { self.refresh_subtitle_row(i); }
+            }
+            self.write_temp_and_reload_mpv();
+            self.mark_subtitle_modified();
+        }
+        self.run_qc_checks();
+        self.show_toast(&format!("Min dur: {} extended, {} merged", extended, merged));
+    }
+
     pub(crate) fn run_qc_checks(&self) {
         // Run individual checks (update their status rows/icons)
         self.check_char_counts();
         self.check_overlaps();
         self.check_line_counts();
+        self.check_min_duration();
+        self.check_max_duration();
 
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
@@ -2592,11 +2813,13 @@ impl GSubtitlerWindow {
         let filter = imp.qc_filter_mode.get();
 
         // Build per-check flags
+        const MIN_GAP_MS: u64 = 80;
         let mut overlap_flags = vec![false; len];
         if len >= 2 {
             for i in 0..len {
                 for j in (i + 1)..len {
-                    if entries[i].end_ms > entries[j].start_ms {
+                    let gap = entries[j].start_ms.saturating_sub(entries[i].end_ms);
+                    if entries[i].end_ms > entries[j].start_ms || gap < MIN_GAP_MS {
                         overlap_flags[i] = true;
                         overlap_flags[j] = true;
                     } else {
@@ -2622,6 +2845,18 @@ impl GSubtitlerWindow {
             }
         }
 
+        let (min_dur_ms, max_dur_ms) = {
+            let s = crate::settings::SETTINGS.lock().unwrap();
+            (s.min_subtitle_duration_ms as u64, s.max_subtitle_duration_ms as u64)
+        };
+        let mut min_dur_flags = vec![false; len];
+        let mut max_dur_flags = vec![false; len];
+        for (i, entry) in entries.iter().enumerate() {
+            let dur = entry.end_ms.saturating_sub(entry.start_ms);
+            if dur < min_dur_ms { min_dur_flags[i] = true; }
+            if dur > max_dur_ms { max_dur_flags[i] = true; }
+        }
+
         // Apply row CSS classes based on filter mode
         if let Some(ref list_box) = *imp.subtitle_list_box.borrow() {
             for i in 0..len {
@@ -2630,7 +2865,9 @@ impl GSubtitlerWindow {
                         1 => overlap_flags[i],
                         2 => line_flags[i],
                         3 => char_flags[i],
-                        _ => overlap_flags[i] || line_flags[i] || char_flags[i],
+                        4 => min_dur_flags[i],
+                        5 => max_dur_flags[i],
+                        _ => overlap_flags[i] || line_flags[i] || char_flags[i] || min_dur_flags[i] || max_dur_flags[i],
                     };
                     if flagged {
                         row.add_css_class("qc-issue-row");
@@ -2645,7 +2882,7 @@ impl GSubtitlerWindow {
         let total = {
             let mut any = vec![false; len];
             for i in 0..len {
-                any[i] = overlap_flags[i] || line_flags[i] || char_flags[i];
+                any[i] = overlap_flags[i] || line_flags[i] || char_flags[i] || min_dur_flags[i] || max_dur_flags[i];
             }
             any.iter().filter(|&&f| f).count()
         };
