@@ -2284,6 +2284,9 @@ impl GSubtitlerWindow {
             for i in 0..entries.len() {
                 for j in (i + 1)..entries.len() {
                     if entries[i].end_ms > entries[j].start_ms {
+                        if !flags[i] || !flags[j] {
+                            app_log!("[qc:overlap] #{} end={}ms overlaps #{} start={}ms", i + 1, entries[i].end_ms, j + 1, entries[j].start_ms);
+                        }
                         flags[i] = true;
                         flags[j] = true;
                     } else {
@@ -2293,6 +2296,7 @@ impl GSubtitlerWindow {
             }
             flags.iter().filter(|&&f| f).count()
         };
+        app_log!("[qc:overlap] {} subs checked, {} overlaps found", entries.len(), count);
 
         if let Some(ref row) = *imp.overlap_status_row.borrow() {
             if entries.is_empty() {
@@ -2336,11 +2340,17 @@ impl GSubtitlerWindow {
         let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
 
         let mut count = 0usize;
-        for entry in entries.iter() {
+        for (i, entry) in entries.iter().enumerate() {
+            for line in entry.text.lines() {
+                if line.len() > max_chars {
+                    app_log!("[qc:chars] #{} line has {} chars (max {}): \"{}\"", i + 1, line.len(), max_chars, line);
+                }
+            }
             if entry.text.lines().any(|l| l.len() > max_chars) {
                 count += 1;
             }
         }
+        app_log!("[qc:chars] {} subs checked (limit={}), {} with long lines", entries.len(), max_chars, count);
 
         if let Some(ref row) = *imp.char_count_status_row.borrow() {
             if entries.is_empty() {
@@ -2386,10 +2396,12 @@ impl GSubtitlerWindow {
         for (i, entry) in entries.iter().enumerate() {
             let line_count = entry.text.lines().count();
             if line_count > 2 {
+                app_log!("[qc:lines] #{} has {} lines", i + 1, line_count);
                 flags[i] = true;
                 count += 1;
             }
         }
+        app_log!("[qc:lines] {} subs checked, {} with 3+ lines", entries.len(), count);
 
         // Update status row
         if let Some(ref row) = *imp.line_count_status_row.borrow() {
@@ -2515,6 +2527,7 @@ impl GSubtitlerWindow {
     }
 
     pub(crate) fn fix_overlaps(&self) {
+        app_log!("[qc:fix-overlap] Starting overlap fix...");
         let imp = self.imp();
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
@@ -2522,16 +2535,23 @@ impl GSubtitlerWindow {
                 return;
             }
             let max_duration_ms: u64 = 4000;
+            let mut fix_count = 0usize;
             for i in 0..entries.len() - 1 {
                 if entries[i].end_ms > entries[i + 1].start_ms {
+                    let old_end = entries[i].end_ms;
                     entries[i].end_ms = entries[i + 1].start_ms.saturating_sub(50);
                     // Cap at 4s only for entries that had overlap
                     let duration = entries[i].end_ms.saturating_sub(entries[i].start_ms);
                     if duration > max_duration_ms {
                         entries[i].end_ms = entries[i].start_ms + max_duration_ms;
+                        app_log!("[qc:fix-overlap] #{} end {}ms → {}ms (capped at 4s)", i + 1, old_end, entries[i].end_ms);
+                    } else {
+                        app_log!("[qc:fix-overlap] #{} end {}ms → {}ms (next start - 50ms)", i + 1, old_end, entries[i].end_ms);
                     }
+                    fix_count += 1;
                 }
             }
+            app_log!("[qc:fix-overlap] Fixed {} overlaps", fix_count);
         }
         let entries_len = imp.subtitle_entries.borrow().len();
         for i in 0..entries_len {
@@ -2547,20 +2567,23 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
         let hard_max: usize = max_chars + 3;
+        app_log!("[qc:fix-chars] Starting char count fix (limit={}, hard_max={})...", max_chars, hard_max);
         let mut fixed = 0usize;
         let mut unfixable = 0usize;
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
-            for entry in entries.iter_mut() {
+            for (idx, entry) in entries.iter_mut().enumerate() {
                 if !entry.text.lines().any(|l| l.len() > max_chars) {
                     continue;
                 }
+                let old_text = entry.text.clone();
                 // Join all lines into one, then split balanced
                 let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
                 let total_len = full_text.len();
 
                 if total_len <= max_chars {
-                    entry.text = full_text;
+                    entry.text = full_text.clone();
+                    app_log!("[qc:fix-chars] #{} ({}ch) → single line", idx + 1, total_len);
                     fixed += 1;
                     continue;
                 }
@@ -2585,13 +2608,18 @@ impl GSubtitlerWindow {
                 }
 
                 if let Some(split_pos) = best_split {
-                    entry.text = format!("{}\n{}", &full_text[..split_pos], &full_text[split_pos + 1..]);
+                    let line1 = &full_text[..split_pos];
+                    let line2 = &full_text[split_pos + 1..];
+                    entry.text = format!("{}\n{}", line1, line2);
+                    app_log!("[qc:fix-chars] #{} split at {} → L1={}ch L2={}ch", idx + 1, split_pos, line1.len(), line2.len());
                     fixed += 1;
                 } else {
+                    app_log!("[qc:fix-chars] #{} UNFIXABLE ({}ch total, can't fit in 2×{}): \"{}\"", idx + 1, total_len, hard_max, old_text.replace('\n', " | "));
                     unfixable += 1;
                 }
             }
         }
+        app_log!("[qc:fix-chars] Done: {} fixed, {} unfixable", fixed, unfixable);
         if fixed > 0 {
             let entries_len = imp.subtitle_entries.borrow().len();
             for i in 0..entries_len {
@@ -2612,11 +2640,12 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
         let hard_max: usize = max_chars + 3;
+        app_log!("[qc:fix-lines] Starting line count fix (limit={}, hard_max={})...", max_chars, hard_max);
         let mut fixed = 0usize;
         let mut unfixable = 0usize;
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
-            for entry in entries.iter_mut() {
+            for (idx, entry) in entries.iter_mut().enumerate() {
                 let line_count = entry.text.lines().count();
                 if line_count <= 2 {
                     continue;
@@ -2628,6 +2657,7 @@ impl GSubtitlerWindow {
                 if total_len <= max_chars {
                     // Fits in one line
                     entry.text = full_text;
+                    app_log!("[qc:fix-lines] #{} ({} lines, {}ch) → single line", idx + 1, line_count, total_len);
                     fixed += 1;
                     continue;
                 }
@@ -2656,13 +2686,16 @@ impl GSubtitlerWindow {
                     let line1 = &full_text[..split_pos];
                     let line2 = &full_text[split_pos + 1..];
                     entry.text = format!("{}\n{}", line1, line2);
+                    app_log!("[qc:fix-lines] #{} ({} lines) split → L1={}ch L2={}ch", idx + 1, line_count, line1.len(), line2.len());
                     fixed += 1;
                 } else {
                     // Can't fit in 2 lines within hard_max — leave as-is
+                    app_log!("[qc:fix-lines] #{} UNFIXABLE ({} lines, {}ch total)", idx + 1, line_count, total_len);
                     unfixable += 1;
                 }
             }
         }
+        app_log!("[qc:fix-lines] Done: {} fixed, {} unfixable", fixed, unfixable);
         if fixed > 0 {
             let entries_len = imp.subtitle_entries.borrow().len();
             for i in 0..entries_len {
