@@ -1413,7 +1413,7 @@ impl GSubtitlerWindow {
     ) -> (usize, usize) {
         let duration = end_ms - start_ms;
         let mid_ms = start_ms + duration / 2;
-        let gap_ms: u64 = 50;
+        let gap_ms: u64 = 80;
 
         // Find split at space nearest to text midpoint (no char limit — each half becomes its own subtitle)
         let text_mid = full_text.len() / 2;
@@ -2406,6 +2406,7 @@ impl GSubtitlerWindow {
     fn check_overlaps(&self) {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
+        const MIN_GAP_MS: u64 = 80;
 
         let count = if entries.len() < 2 {
             0
@@ -2413,12 +2414,20 @@ impl GSubtitlerWindow {
             let mut flags = vec![false; entries.len()];
             for i in 0..entries.len() {
                 for j in (i + 1)..entries.len() {
+                    let gap = entries[j].start_ms.saturating_sub(entries[i].end_ms);
                     if entries[i].end_ms > entries[j].start_ms {
                         if !flags[i] || !flags[j] {
                             app_log!("[qc:overlap] #{} end={}ms overlaps #{} start={}ms", i + 1, entries[i].end_ms, j + 1, entries[j].start_ms);
                         }
                         flags[i] = true;
                         flags[j] = true;
+                    } else if gap < MIN_GAP_MS {
+                        if !flags[i] || !flags[j] {
+                            app_log!("[qc:overlap] #{} → #{} gap={}ms (< {}ms min)", i + 1, j + 1, gap, MIN_GAP_MS);
+                        }
+                        flags[i] = true;
+                        flags[j] = true;
+                        break;
                     } else {
                         break;
                     }
@@ -2426,18 +2435,19 @@ impl GSubtitlerWindow {
             }
             flags.iter().filter(|&&f| f).count()
         };
-        app_log!("[qc:overlap] {} subs checked, {} overlaps found", entries.len(), count);
+        app_log!("[qc:overlap] {} subs checked, {} overlaps/gaps found", entries.len(), count);
 
         if let Some(ref row) = *imp.overlap_status_row.borrow() {
             if entries.is_empty() {
                 row.set_title("No subtitle loaded");
             } else if count == 0 {
-                row.set_title("No overlaps");
+                row.set_title("No overlaps or short gaps");
             } else {
                 row.set_title(&format!(
-                    "{} overlap{}",
+                    "{} overlap{}/gap{}",
                     count,
-                    if count == 1 { "" } else { "s" }
+                    if count == 1 { "" } else { "s" },
+                    if count == 1 { "" } else { "s" },
                 ));
             }
         }
@@ -2659,31 +2669,33 @@ impl GSubtitlerWindow {
     }
 
     pub(crate) fn fix_overlaps(&self) {
-        app_log!("[qc:fix-overlap] Starting overlap fix...");
+        app_log!("[qc:fix-overlap] Starting overlap & gap fix (min gap=80ms)...");
         let imp = self.imp();
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
             if entries.len() < 2 {
                 return;
             }
+            const MIN_GAP_MS: u64 = 80;
             let max_duration_ms: u64 = 4000;
             let mut fix_count = 0usize;
             for i in 0..entries.len() - 1 {
-                if entries[i].end_ms > entries[i + 1].start_ms {
+                let gap = entries[i + 1].start_ms.saturating_sub(entries[i].end_ms);
+                if entries[i].end_ms > entries[i + 1].start_ms || gap < MIN_GAP_MS {
                     let old_end = entries[i].end_ms;
-                    entries[i].end_ms = entries[i + 1].start_ms.saturating_sub(50);
+                    entries[i].end_ms = entries[i + 1].start_ms.saturating_sub(MIN_GAP_MS);
                     // Cap at 4s only for entries that had overlap
                     let duration = entries[i].end_ms.saturating_sub(entries[i].start_ms);
                     if duration > max_duration_ms {
                         entries[i].end_ms = entries[i].start_ms + max_duration_ms;
                         app_log!("[qc:fix-overlap] #{} end {}ms → {}ms (capped at 4s)", i + 1, old_end, entries[i].end_ms);
                     } else {
-                        app_log!("[qc:fix-overlap] #{} end {}ms → {}ms (next start - 50ms)", i + 1, old_end, entries[i].end_ms);
+                        app_log!("[qc:fix-overlap] #{} end {}ms → {}ms (next start - 80ms)", i + 1, old_end, entries[i].end_ms);
                     }
                     fix_count += 1;
                 }
             }
-            app_log!("[qc:fix-overlap] Fixed {} overlaps", fix_count);
+            app_log!("[qc:fix-overlap] Fixed {} overlaps/gaps", fix_count);
         }
         let entries_len = imp.subtitle_entries.borrow().len();
         for i in 0..entries_len {
@@ -2692,7 +2704,7 @@ impl GSubtitlerWindow {
         self.write_temp_and_reload_mpv();
         self.mark_subtitle_modified();
         self.run_qc_checks();
-        self.show_toast("Overlaps fixed");
+        self.show_toast("Overlaps and gaps fixed");
     }
 
     pub(crate) fn fix_char_counts(&self) {

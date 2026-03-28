@@ -583,11 +583,11 @@
                             <!-- Overlap Check Section -->
                             <child>
                               <object class="GtkLabel">
-                                <property name="label">Overlap check</property>
+                                <property name="label">Overlap &amp; gap check</property>
                                 <property name="xalign">0</property>
                                 <property
                                                                     name="tooltip-text"
-                                                                >Detects subtitles with overlapping time ranges. Fix trims end times to 50ms before the next subtitle starts, with a 4s max duration cap for large overlaps.</property>
+                                                                >Detects overlapping subtitles and subtitles with less than 80ms gap to the next. Fix trims end times to ensure at least 80ms gap, with a 4s max duration cap for large overlaps.</property>
                                 <style><class name="heading" /></style>
                               </object>
                             </child>
