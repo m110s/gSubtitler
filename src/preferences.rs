@@ -164,6 +164,37 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
     interface_group.add(&recent_row);
     page.add(&interface_group);
 
+    // ── QC ─────────────────────────────────────────────────────────────────
+    let qc_group = adw::PreferencesGroup::builder()
+        .title("Quality Check")
+        .build();
+
+    let chars_adj = gtk::Adjustment::new(settings.max_chars_per_line as f64, 39.0, 45.0, 1.0, 1.0, 0.0);
+    let chars_row = adw::SpinRow::builder()
+        .title("Max chars per line")
+        .subtitle(&format!(
+            "Lines exceeding this limit are flagged. Unfixable limit: {} chars",
+            settings.max_chars_per_line + 3
+        ))
+        .adjustment(&chars_adj)
+        .digits(0)
+        .build();
+
+    chars_row.connect_value_notify(|row| {
+        let val = row.value() as u32;
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.max_chars_per_line = val;
+            s.save();
+        }
+        row.set_subtitle(&format!(
+            "Lines exceeding this limit are flagged. Unfixable limit: {} chars",
+            val + 3
+        ));
+    });
+
+    qc_group.add(&chars_row);
+    page.add(&qc_group);
+
     page
 }
 

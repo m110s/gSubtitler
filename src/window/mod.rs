@@ -2333,10 +2333,11 @@ impl GSubtitlerWindow {
     fn check_char_counts(&self) {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
+        let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
 
         let mut count = 0usize;
         for entry in entries.iter() {
-            if entry.text.lines().any(|l| l.len() > 42) {
+            if entry.text.lines().any(|l| l.len() > max_chars) {
                 count += 1;
             }
         }
@@ -2345,7 +2346,7 @@ impl GSubtitlerWindow {
             if entries.is_empty() {
                 row.set_title("No subtitle loaded");
             } else if count == 0 {
-                row.set_title("All lines \u{2264} 42 chars");
+                row.set_title(&format!("All lines \u{2264} {} chars", max_chars));
             } else {
                 row.set_title(&format!(
                     "{} sub{} with long lines",
@@ -2459,9 +2460,10 @@ impl GSubtitlerWindow {
             }
         }
 
+        let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
         let mut char_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
-            if entry.text.lines().any(|l| l.len() > 42) {
+            if entry.text.lines().any(|l| l.len() > max_chars) {
                 char_flags[i] = true;
             }
         }
@@ -2543,20 +2545,21 @@ impl GSubtitlerWindow {
 
     pub(crate) fn fix_char_counts(&self) {
         let imp = self.imp();
-        let hard_max: usize = 45;
+        let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
+        let hard_max: usize = max_chars + 3;
         let mut fixed = 0usize;
         let mut unfixable = 0usize;
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
             for entry in entries.iter_mut() {
-                if !entry.text.lines().any(|l| l.len() > 42) {
+                if !entry.text.lines().any(|l| l.len() > max_chars) {
                     continue;
                 }
                 // Join all lines into one, then split balanced
                 let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
                 let total_len = full_text.len();
 
-                if total_len <= 42 {
+                if total_len <= max_chars {
                     entry.text = full_text;
                     fixed += 1;
                     continue;
@@ -2607,8 +2610,8 @@ impl GSubtitlerWindow {
 
     pub(crate) fn fix_line_counts(&self) {
         let imp = self.imp();
-        let max_chars: usize = 42;
-        let hard_max: usize = 45;
+        let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
+        let hard_max: usize = max_chars + 3;
         let mut fixed = 0usize;
         let mut unfixable = 0usize;
         {

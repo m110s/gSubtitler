@@ -35,6 +35,9 @@ pub struct AppSettings {
     pub opensubtitles_api_key: String,
     pub opensubtitles_languages: String,
 
+    // QC
+    pub max_chars_per_line: u32,
+
     // Subtitle rendering (via mpv)
     pub sub_font: String,
     pub sub_font_size: u32,
@@ -64,6 +67,7 @@ impl Default for AppSettings {
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
             seek_preview_delay_ms: 500,
+            max_chars_per_line: 42,
             sub_font: "Sans".to_string(),
             sub_font_size: 26,
             sub_bold: false,
