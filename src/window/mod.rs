@@ -1399,6 +1399,133 @@ impl GSubtitlerWindow {
         row.set_child(Some(&row_box));
     }
 
+    /// Algo 2: Split a single subtitle entry into 2 separate entries with half duration.
+    /// Reserves 3 chars for ellipsis ("...") on each half when no punctuation ends text1.
+    /// Returns (split_count, unfixable_count).
+    fn algo2_split_entry(
+        entries: &mut Vec<utils::SubtitleEntry>,
+        idx: usize,
+        full_text: &str,
+        start_ms: u64,
+        end_ms: u64,
+        hard_max: usize,
+        log_tag: &str,
+    ) -> (usize, usize) {
+        let duration = end_ms - start_ms;
+        let mid_ms = start_ms + duration / 2;
+        let gap_ms: u64 = 50;
+
+        // Find split at space nearest to text midpoint (no char limit — each half becomes its own subtitle)
+        let text_mid = full_text.len() / 2;
+        let mut best_text_split = None;
+        let mut best_dist = usize::MAX;
+        for (i, ch) in full_text.char_indices() {
+            if ch == ' ' {
+                let dist = if i > text_mid { i - text_mid } else { text_mid - i };
+                if dist < best_dist {
+                    best_dist = dist;
+                    best_text_split = Some(i);
+                }
+            }
+        }
+
+        if let Some(split_pos) = best_text_split {
+            let mut text1 = full_text[..split_pos].to_string();
+            let mut text2 = full_text[split_pos + 1..].to_string();
+
+            // Add ellipsis if text1 doesn't end with punctuation
+            let last_char = text1.trim_end().chars().last().unwrap_or(' ');
+            if !matches!(last_char, '.' | '!' | '?' | ',' | ';' | ':' | '-' | '…') {
+                text1.push_str("...");
+                text2 = format!("...{}", text2);
+            }
+
+            // Rebalance each half into 2 lines if too long for a single line
+            text1 = Self::rebalance_to_two_lines(&text1, hard_max);
+            text2 = Self::rebalance_to_two_lines(&text2, hard_max);
+
+            entries[idx].text = text1.clone();
+            entries[idx].end_ms = mid_ms;
+
+            let new_entry = utils::SubtitleEntry {
+                index: 0,
+                start_ms: mid_ms + gap_ms,
+                end_ms,
+                text: text2.clone(),
+            };
+            entries.insert(idx + 1, new_entry);
+
+            app_log!("[{}] #{} Algo2 → split into 2 subs: \"{}\" ({}ch, {}ms) + \"{}\" ({}ch, {}ms)",
+                log_tag, idx + 1,
+                text1.replace('\n', " | "), text1.len(), mid_ms - start_ms,
+                text2.replace('\n', " | "), text2.len(), end_ms - mid_ms - gap_ms);
+            (1, 0)
+        } else {
+            app_log!("[{}] #{} UNFIXABLE (no space found in text)", log_tag, idx + 1);
+            (0, 1)
+        }
+    }
+
+    /// If text exceeds max_chars, try to split into 2 balanced lines within max_chars each.
+    fn rebalance_to_two_lines(text: &str, max_chars: usize) -> String {
+        if text.len() <= max_chars {
+            return text.to_string();
+        }
+        let total_len = text.len();
+        let mut best_split = None;
+        let mut best_diff = usize::MAX;
+        for (i, ch) in text.char_indices() {
+            if ch == ' ' {
+                let l1 = i;
+                let l2 = total_len - i - 1;
+                let diff = if l1 > l2 { l1 - l2 } else { l2 - l1 };
+                if l1 <= max_chars && l2 <= max_chars && diff < best_diff {
+                    best_diff = diff;
+                    best_split = Some(i);
+                }
+            }
+        }
+        if let Some(pos) = best_split {
+            format!("{}\n{}", &text[..pos], &text[pos + 1..])
+        } else {
+            text.to_string()
+        }
+    }
+
+    /// Rebuild subtitle list UI after entry count changes (e.g. split into 2 subs).
+    /// Removes all rows and re-adds them, then refreshes content via refresh_subtitle_row.
+    fn rebuild_subtitle_list(&self) {
+        let imp = self.imp();
+        let list_box = imp.subtitle_list_box.borrow();
+        let list_box = match list_box.as_ref() {
+            Some(lb) => lb,
+            None => return,
+        };
+
+        // Remove all existing rows
+        while let Some(row) = list_box.row_at_index(0) {
+            list_box.remove(&row);
+        }
+
+        // Add empty rows for each entry
+        let entries_len = imp.subtitle_entries.borrow().len();
+        for _ in 0..entries_len {
+            let placeholder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            list_box.append(&placeholder);
+        }
+
+        // Refresh each row with actual content
+        for i in 0..entries_len {
+            self.refresh_subtitle_row(i);
+        }
+
+        // Update subtitle count
+        if let Some(ref label) = *imp.subtitle_count_label.borrow() {
+            label.set_text(&format!("{} subtitle{}", entries_len, if entries_len == 1 { "" } else { "s" }));
+        }
+        self.update_sidebar_stats();
+    }
+
     /// Create an AdwSpinRow for time editing with SRT format display.
     /// Value is in milliseconds internally, displayed as HH:MM:SS,mmm.
     fn create_time_row(title: &str, ms: u64) -> adw::SpinRow {
@@ -2574,14 +2701,18 @@ impl GSubtitlerWindow {
         let hard_max: usize = max_chars + 3;
         app_log!("[qc:fix-chars] Starting char count fix (limit={}, hard_max={})...", max_chars, hard_max);
         let mut fixed = 0usize;
+        let mut split_into_two = 0usize;
         let mut unfixable = 0usize;
+
+        // Collect entries that need Algo 2 (split into 2 subtitle entries)
+        let mut splits: Vec<(usize, String, u64, u64)> = Vec::new();
+
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
             for (idx, entry) in entries.iter_mut().enumerate() {
                 if !entry.text.lines().any(|l| l.len() > max_chars) {
                     continue;
                 }
-                let old_text = entry.text.clone();
                 // Join all lines into one, then split balanced
                 let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
                 let total_len = full_text.len();
@@ -2593,7 +2724,7 @@ impl GSubtitlerWindow {
                     continue;
                 }
 
-                // Find split at space closest to midpoint where both halves <= hard_max
+                // Algo 1: split into 2 lines within hard_max
                 let mut best_split = None;
                 let mut best_diff = usize::MAX;
                 for (i, ch) in full_text.char_indices() {
@@ -2616,26 +2747,59 @@ impl GSubtitlerWindow {
                     let line1 = &full_text[..split_pos];
                     let line2 = &full_text[split_pos + 1..];
                     entry.text = format!("{}\n{}", line1, line2);
-                    app_log!("[qc:fix-chars] #{} split at {} → L1={}ch L2={}ch", idx + 1, split_pos, line1.len(), line2.len());
+                    app_log!("[qc:fix-chars] #{} Algo1 split → L1={}ch L2={}ch", idx + 1, line1.len(), line2.len());
                     fixed += 1;
                 } else {
-                    app_log!("[qc:fix-chars] #{} UNFIXABLE ({}ch total, can't fit in 2×{}): \"{}\"", idx + 1, total_len, hard_max, old_text.replace('\n', " | "));
-                    unfixable += 1;
+                    // Algo 2: Split into 2 separate subtitle entries with half duration
+                    let duration = entry.end_ms.saturating_sub(entry.start_ms);
+                    if duration >= 2500 {
+                        splits.push((idx, full_text, entry.start_ms, entry.end_ms));
+                        app_log!("[qc:fix-chars] #{} ({}ch) queued for Algo2 split (duration={}ms)", idx + 1, total_len, duration);
+                    } else {
+                        app_log!("[qc:fix-chars] #{} UNFIXABLE ({}ch, duration={}ms < 2500ms min for split)", idx + 1, total_len, duration);
+                        unfixable += 1;
+                    }
                 }
             }
         }
-        app_log!("[qc:fix-chars] Done: {} fixed, {} unfixable", fixed, unfixable);
+
+        // Algo 2: Apply subtitle splits from end to start (preserves earlier indices)
+        if !splits.is_empty() {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            for &(idx, ref full_text, start_ms, end_ms) in splits.iter().rev() {
+                let (s2, u2) = Self::algo2_split_entry(&mut entries, idx, full_text, start_ms, end_ms, hard_max, "qc:fix-chars");
+                split_into_two += s2;
+                unfixable += u2;
+            }
+
+            // Re-index all entries
+            for (i, entry) in entries.iter_mut().enumerate() {
+                entry.index = i as u32 + 1;
+            }
+        }
+
+        let changed = fixed > 0 || split_into_two > 0;
+        app_log!("[qc:fix-chars] Done: {} rebalanced, {} split into 2 subs, {} unfixable", fixed, split_into_two, unfixable);
         imp.char_fix_applied.set(true);
-        if fixed > 0 {
-            let entries_len = imp.subtitle_entries.borrow().len();
-            for i in 0..entries_len {
-                self.refresh_subtitle_row(i);
+
+        if changed {
+            if split_into_two > 0 {
+                self.rebuild_subtitle_list();
+            } else {
+                let entries_len = imp.subtitle_entries.borrow().len();
+                for i in 0..entries_len {
+                    self.refresh_subtitle_row(i);
+                }
             }
             self.write_temp_and_reload_mpv();
             self.mark_subtitle_modified();
         }
         self.run_qc_checks();
-        if unfixable > 0 {
+        if split_into_two > 0 && unfixable > 0 {
+            self.show_toast(&format!("Fixed {}, split {} into 2 subs, {} unfixable", fixed, split_into_two, unfixable));
+        } else if split_into_two > 0 {
+            self.show_toast(&format!("Fixed {}, split {} into 2 subs", fixed, split_into_two));
+        } else if unfixable > 0 {
             self.show_toast(&format!("Fixed {} lines, {} too long to auto-fix", fixed, unfixable));
         } else {
             self.show_toast(&format!("Fixed {} line{}", fixed, if fixed == 1 { "" } else { "s" }));
@@ -2648,7 +2812,13 @@ impl GSubtitlerWindow {
         let hard_max: usize = max_chars + 3;
         app_log!("[qc:fix-lines] Starting line count fix (limit={}, hard_max={})...", max_chars, hard_max);
         let mut fixed = 0usize;
+        let mut split_into_two = 0usize;
         let mut unfixable = 0usize;
+
+        // Collect entries that need splitting into 2 subtitle entries (Algo 2)
+        // We process these separately since they change the entry count
+        let mut splits: Vec<(usize, String, u64, u64)> = Vec::new(); // (index, full_text, start_ms, end_ms)
+
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
             for (idx, entry) in entries.iter_mut().enumerate() {
@@ -2668,7 +2838,7 @@ impl GSubtitlerWindow {
                     continue;
                 }
 
-                // Try to split at a space near the midpoint for balanced 2 lines
+                // Algo 1: Try to split at a space near the midpoint for balanced 2 lines
                 let mut best_split = None;
                 let mut best_diff = usize::MAX;
                 for (i, ch) in full_text.char_indices() {
@@ -2680,7 +2850,6 @@ impl GSubtitlerWindow {
                         } else {
                             line2_len - line1_len
                         };
-                        // Both lines must fit within hard_max
                         if line1_len <= hard_max && line2_len <= hard_max && diff < best_diff {
                             best_diff = diff;
                             best_split = Some(i);
@@ -2692,26 +2861,60 @@ impl GSubtitlerWindow {
                     let line1 = &full_text[..split_pos];
                     let line2 = &full_text[split_pos + 1..];
                     entry.text = format!("{}\n{}", line1, line2);
-                    app_log!("[qc:fix-lines] #{} ({} lines) split → L1={}ch L2={}ch", idx + 1, line_count, line1.len(), line2.len());
+                    app_log!("[qc:fix-lines] #{} ({} lines) Algo1 → L1={}ch L2={}ch", idx + 1, line_count, line1.len(), line2.len());
                     fixed += 1;
                 } else {
-                    // Can't fit in 2 lines within hard_max — leave as-is
-                    app_log!("[qc:fix-lines] #{} UNFIXABLE ({} lines, {}ch total)", idx + 1, line_count, total_len);
-                    unfixable += 1;
+                    // Algo 2: Split into 2 separate subtitle entries with half duration
+                    let duration = entry.end_ms.saturating_sub(entry.start_ms);
+                    if duration >= 2500 {
+                        // Queue for splitting (apply later to avoid index issues)
+                        splits.push((idx, full_text, entry.start_ms, entry.end_ms));
+                        app_log!("[qc:fix-lines] #{} ({} lines, {}ch) queued for Algo2 split (duration={}ms)", idx + 1, line_count, total_len, duration);
+                    } else {
+                        app_log!("[qc:fix-lines] #{} UNFIXABLE ({} lines, {}ch, duration={}ms < 2500ms min for split)", idx + 1, line_count, total_len, duration);
+                        unfixable += 1;
+                    }
                 }
             }
         }
-        app_log!("[qc:fix-lines] Done: {} fixed, {} unfixable", fixed, unfixable);
-        if fixed > 0 {
-            let entries_len = imp.subtitle_entries.borrow().len();
-            for i in 0..entries_len {
-                self.refresh_subtitle_row(i);
+
+        // Algo 2: Apply subtitle splits from end to start (preserves earlier indices)
+        if !splits.is_empty() {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            for &(idx, ref full_text, start_ms, end_ms) in splits.iter().rev() {
+                let (s2, u2) = Self::algo2_split_entry(&mut entries, idx, full_text, start_ms, end_ms, hard_max, "qc:fix-lines");
+                split_into_two += s2;
+                unfixable += u2;
+            }
+
+            // Re-index all entries
+            for (i, entry) in entries.iter_mut().enumerate() {
+                entry.index = i as u32 + 1;
+            }
+        }
+
+        let changed = fixed > 0 || split_into_two > 0;
+        app_log!("[qc:fix-lines] Done: {} rebalanced, {} split into 2 subs, {} unfixable", fixed, split_into_two, unfixable);
+
+        if changed {
+            if split_into_two > 0 {
+                // List size changed — rebuild entire list
+                self.rebuild_subtitle_list();
+            } else {
+                let entries_len = imp.subtitle_entries.borrow().len();
+                for i in 0..entries_len {
+                    self.refresh_subtitle_row(i);
+                }
             }
             self.write_temp_and_reload_mpv();
             self.mark_subtitle_modified();
         }
         self.run_qc_checks();
-        if unfixable > 0 {
+        if split_into_two > 0 && unfixable > 0 {
+            self.show_toast(&format!("Fixed {}, split {} into 2 subs, {} unfixable", fixed, split_into_two, unfixable));
+        } else if split_into_two > 0 {
+            self.show_toast(&format!("Fixed {}, split {} into 2 subs", fixed, split_into_two));
+        } else if unfixable > 0 {
             self.show_toast(&format!("Fixed {} lines, {} too long to auto-fix", fixed, unfixable));
         } else {
             self.show_toast(&format!("Fixed {} line{}", fixed, if fixed == 1 { "" } else { "s" }));

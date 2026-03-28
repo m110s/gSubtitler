@@ -2084,10 +2084,10 @@ impl ObjectImpl for GSubtitlerWindow {
                 btn_chars.add_css_class("qc-filter-inactive");
 
                 btn_box.append(&btn_overlap);
-                btn_box.append(&btn_lines);
                 btn_box.append(&btn_chars);
+                btn_box.append(&btn_lines);
 
-                let all_buttons = vec![btn_overlap.clone(), btn_lines.clone(), btn_chars.clone()];
+                let all_buttons = vec![btn_overlap.clone(), btn_chars.clone(), btn_lines.clone()];
 
                 let buttons = all_buttons.clone();
                 let window_weak = obj.downgrade();
@@ -2111,26 +2111,6 @@ impl ObjectImpl for GSubtitlerWindow {
                 });
                 let buttons = all_buttons.clone();
                 let window_weak = obj.downgrade();
-                btn_lines.connect_clicked(move |clicked| {
-                    if let Some(w) = window_weak.upgrade() {
-                        if clicked.has_css_class("qc-filter-active") {
-                            clicked.remove_css_class("qc-filter-active");
-                            clicked.add_css_class("qc-filter-inactive");
-                            w.imp().qc_filter_mode.set(0);
-                        } else {
-                            for b in &buttons {
-                                b.remove_css_class("qc-filter-active");
-                                b.add_css_class("qc-filter-inactive");
-                            }
-                            clicked.remove_css_class("qc-filter-inactive");
-                            clicked.add_css_class("qc-filter-active");
-                            w.imp().qc_filter_mode.set(2);
-                        }
-                        w.run_qc_checks();
-                    }
-                });
-                let buttons = all_buttons;
-                let window_weak = obj.downgrade();
                 btn_chars.connect_clicked(move |clicked| {
                     if let Some(w) = window_weak.upgrade() {
                         if clicked.has_css_class("qc-filter-active") {
@@ -2145,6 +2125,26 @@ impl ObjectImpl for GSubtitlerWindow {
                             clicked.remove_css_class("qc-filter-inactive");
                             clicked.add_css_class("qc-filter-active");
                             w.imp().qc_filter_mode.set(3);
+                        }
+                        w.run_qc_checks();
+                    }
+                });
+                let buttons = all_buttons;
+                let window_weak = obj.downgrade();
+                btn_lines.connect_clicked(move |clicked| {
+                    if let Some(w) = window_weak.upgrade() {
+                        if clicked.has_css_class("qc-filter-active") {
+                            clicked.remove_css_class("qc-filter-active");
+                            clicked.add_css_class("qc-filter-inactive");
+                            w.imp().qc_filter_mode.set(0);
+                        } else {
+                            for b in &buttons {
+                                b.remove_css_class("qc-filter-active");
+                                b.add_css_class("qc-filter-inactive");
+                            }
+                            clicked.remove_css_class("qc-filter-inactive");
+                            clicked.add_css_class("qc-filter-active");
+                            w.imp().qc_filter_mode.set(2);
                         }
                         w.run_qc_checks();
                     }
