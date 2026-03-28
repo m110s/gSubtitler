@@ -198,6 +198,7 @@ pub struct GSubtitlerWindow {
     pub char_count_status_row: RefCell<Option<adw::ActionRow>>,
     pub char_count_status_icon: RefCell<Option<gtk::Image>>,
     pub fix_char_count_button: RefCell<Option<gtk::Button>>,
+    pub char_fix_applied: Cell<bool>,
 }
 
 impl Default for GSubtitlerWindow {
@@ -336,6 +337,7 @@ impl Default for GSubtitlerWindow {
             char_count_status_row: RefCell::new(None),
             char_count_status_icon: RefCell::new(None),
             fix_char_count_button: RefCell::new(None),
+            char_fix_applied: Cell::new(false),
         }
     }
 }

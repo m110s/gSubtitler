@@ -599,6 +599,9 @@ impl GSubtitlerWindow {
     pub fn load_subtitle_forced(&self, path: &PathBuf, forced_encoding: Option<&str>) {
         let imp = self.imp();
 
+        // Reset QC fix states for fresh check
+        imp.char_fix_applied.set(false);
+
         // Save subtitle path for later (e.g. after video loads)
         imp.subtitle_path.replace(Some(path.clone()));
 
@@ -2338,25 +2341,26 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
         let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
+        let threshold = if imp.char_fix_applied.get() { max_chars + 3 } else { max_chars };
 
         let mut count = 0usize;
         for (i, entry) in entries.iter().enumerate() {
             for line in entry.text.lines() {
-                if line.len() > max_chars {
-                    app_log!("[qc:chars] #{} line has {} chars (max {}): \"{}\"", i + 1, line.len(), max_chars, line);
+                if line.len() > threshold {
+                    app_log!("[qc:chars] #{} line has {} chars (threshold {}): \"{}\"", i + 1, line.len(), threshold, line);
                 }
             }
-            if entry.text.lines().any(|l| l.len() > max_chars) {
+            if entry.text.lines().any(|l| l.len() > threshold) {
                 count += 1;
             }
         }
-        app_log!("[qc:chars] {} subs checked (limit={}), {} with long lines", entries.len(), max_chars, count);
+        app_log!("[qc:chars] {} subs checked (limit={}, threshold={}, fix_applied={}), {} with long lines", entries.len(), max_chars, threshold, imp.char_fix_applied.get(), count);
 
         if let Some(ref row) = *imp.char_count_status_row.borrow() {
             if entries.is_empty() {
                 row.set_title("No subtitle loaded");
             } else if count == 0 {
-                row.set_title(&format!("All lines \u{2264} {} chars", max_chars));
+                row.set_title(&format!("All lines \u{2264} {} chars", threshold));
             } else {
                 row.set_title(&format!(
                     "{} sub{} with long lines",
@@ -2473,9 +2477,10 @@ impl GSubtitlerWindow {
         }
 
         let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
+        let char_threshold = if imp.char_fix_applied.get() { max_chars + 3 } else { max_chars };
         let mut char_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
-            if entry.text.lines().any(|l| l.len() > max_chars) {
+            if entry.text.lines().any(|l| l.len() > char_threshold) {
                 char_flags[i] = true;
             }
         }
@@ -2620,6 +2625,7 @@ impl GSubtitlerWindow {
             }
         }
         app_log!("[qc:fix-chars] Done: {} fixed, {} unfixable", fixed, unfixable);
+        imp.char_fix_applied.set(true);
         if fixed > 0 {
             let entries_len = imp.subtitle_entries.borrow().len();
             for i in 0..entries_len {
