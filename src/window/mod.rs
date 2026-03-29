@@ -672,6 +672,7 @@ impl GSubtitlerWindow {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "Unknown".to_string());
                 label.set_label(&filename);
+                label.set_tooltip_text(Some(&format!("{}\n\n{}", filename, path.display())));
             }
 
             let list_box = gtk::ListBox::new();
