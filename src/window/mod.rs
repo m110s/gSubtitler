@@ -2767,7 +2767,7 @@ impl GSubtitlerWindow {
                 entries[idx].text = Self::rebalance_to_two_lines(&combined, max_chars);
                 entries[idx].start_ms = prev_start;
                 entries.remove(idx - 1);
-                app_log!("[qc:fix-min-dur] #{} merged with previous → \"{}\"", idx + 1, entries[idx].text.replace('\n', " | "));
+                app_log!("[qc:fix-min-dur] #{} merged with previous → \"{}\"", idx + 1, entries[idx - 1].text.replace('\n', " | "));
                 merged += 1;
             } else {
                 app_log!("[qc:fix-min-dur] #{} UNFIXABLE (only subtitle)", idx + 1);
