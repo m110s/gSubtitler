@@ -65,7 +65,10 @@
                   <object class="GtkOverlay" id="sidebar_switcher_overlay">
                     <property name="hexpand">true</property>
                     <child>
-                      <object class="AdwViewSwitcher" id="sidebar_view_switcher">
+                      <object
+                                                class="AdwViewSwitcher"
+                                                id="sidebar_view_switcher"
+                                            >
                         <property name="stack">sidebar_view_stack</property>
                         <property name="policy">wide</property>
                         <property name="hexpand">true</property>
@@ -588,7 +591,9 @@
                             <!-- Overlap Check Section -->
                             <child>
                               <object class="GtkLabel">
-                                <property name="label">Overlap &amp; gap check</property>
+                                <property
+                                                                    name="label"
+                                                                >Overlap &amp; gap check</property>
                                 <property name="xalign">0</property>
                                 <property
                                                                     name="tooltip-text"
@@ -654,7 +659,9 @@
                             <!-- Char Count Check Section -->
                             <child>
                               <object class="GtkLabel">
-                                <property name="label">Max chars per line</property>
+                                <property
+                                                                    name="label"
+                                                                >Max chars per line</property>
                                 <property name="xalign">0</property>
                                 <property name="margin-top">16</property>
                                 <property
@@ -791,30 +798,60 @@
                                 <property name="label">Min duration</property>
                                 <property name="xalign">0</property>
                                 <property name="margin-top">16</property>
-                                <property name="tooltip-text">Subtitles shorter than the configured minimum duration are flagged. Fix extends end time into the gap before the next subtitle, or merges with the nearest neighbor if there is not enough room.</property>
+                                <property
+                                                                    name="tooltip-text"
+                                                                >Subtitles shorter than the configured minimum duration are flagged. Fix extends end time into the gap before the next subtitle, or merges with the nearest neighbor if there is not enough room.</property>
                                 <style><class name="heading" /></style>
                               </object>
                             </child>
                             <child>
-                              <object class="GtkListBox" id="min_duration_check_list">
+                              <object
+                                                                class="GtkListBox"
+                                                                id="min_duration_check_list"
+                                                            >
                                 <property name="selection-mode">none</property>
                                 <style><class name="boxed-list" /></style>
                                 <child>
-                                  <object class="AdwActionRow" id="min_duration_status_row">
-                                    <property name="title">No subtitle loaded</property>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="min_duration_status_row"
+                                                                    >
+                                    <property
+                                                                            name="title"
+                                                                        >No subtitle loaded</property>
                                     <child type="prefix">
-                                      <object class="GtkImage" id="min_duration_status_icon">
-                                        <property name="valign">center</property>
-                                        <property name="visible">false</property>
+                                      <object
+                                                                                class="GtkImage"
+                                                                                id="min_duration_status_icon"
+                                                                            >
+                                        <property
+                                                                                    name="valign"
+                                                                                >center</property>
+                                        <property
+                                                                                    name="visible"
+                                                                                >false</property>
                                       </object>
                                     </child>
                                     <child type="suffix">
-                                      <object class="GtkButton" id="fix_min_duration_button">
-                                        <property name="label">Fix min dur</property>
-                                        <property name="sensitive">false</property>
-                                        <property name="valign">center</property>
-                                        <property name="width-request">140</property>
-                                        <style><class name="analyze-audio-btn" /></style>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="fix_min_duration_button"
+                                                                            >
+                                        <property
+                                                                                    name="label"
+                                                                                >Fix min dur</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
+                                        <property
+                                                                                    name="valign"
+                                                                                >center</property>
+                                        <property
+                                                                                    name="width-request"
+                                                                                >140</property>
+                                        <style><class
+                                                                                        name="analyze-audio-btn"
+                                                                                    /></style>
                                       </object>
                                     </child>
                                   </object>
@@ -828,30 +865,60 @@
                                 <property name="label">Max duration</property>
                                 <property name="xalign">0</property>
                                 <property name="margin-top">16</property>
-                                <property name="tooltip-text">Subtitles longer than the configured maximum duration are flagged. Fix trims the end time to the configured maximum.</property>
+                                <property
+                                                                    name="tooltip-text"
+                                                                >Subtitles longer than the configured maximum duration are flagged. Fix trims the end time to the configured maximum.</property>
                                 <style><class name="heading" /></style>
                               </object>
                             </child>
                             <child>
-                              <object class="GtkListBox" id="max_duration_check_list">
+                              <object
+                                                                class="GtkListBox"
+                                                                id="max_duration_check_list"
+                                                            >
                                 <property name="selection-mode">none</property>
                                 <style><class name="boxed-list" /></style>
                                 <child>
-                                  <object class="AdwActionRow" id="max_duration_status_row">
-                                    <property name="title">No subtitle loaded</property>
+                                  <object
+                                                                        class="AdwActionRow"
+                                                                        id="max_duration_status_row"
+                                                                    >
+                                    <property
+                                                                            name="title"
+                                                                        >No subtitle loaded</property>
                                     <child type="prefix">
-                                      <object class="GtkImage" id="max_duration_status_icon">
-                                        <property name="valign">center</property>
-                                        <property name="visible">false</property>
+                                      <object
+                                                                                class="GtkImage"
+                                                                                id="max_duration_status_icon"
+                                                                            >
+                                        <property
+                                                                                    name="valign"
+                                                                                >center</property>
+                                        <property
+                                                                                    name="visible"
+                                                                                >false</property>
                                       </object>
                                     </child>
                                     <child type="suffix">
-                                      <object class="GtkButton" id="fix_max_duration_button">
-                                        <property name="label">Fix max dur</property>
-                                        <property name="sensitive">false</property>
-                                        <property name="valign">center</property>
-                                        <property name="width-request">140</property>
-                                        <style><class name="analyze-audio-btn" /></style>
+                                      <object
+                                                                                class="GtkButton"
+                                                                                id="fix_max_duration_button"
+                                                                            >
+                                        <property
+                                                                                    name="label"
+                                                                                >Fix max dur</property>
+                                        <property
+                                                                                    name="sensitive"
+                                                                                >false</property>
+                                        <property
+                                                                                    name="valign"
+                                                                                >center</property>
+                                        <property
+                                                                                    name="width-request"
+                                                                                >140</property>
+                                        <style><class
+                                                                                        name="analyze-audio-btn"
+                                                                                    /></style>
                                       </object>
                                     </child>
                                   </object>
@@ -959,7 +1026,7 @@
     <!-- ========== CONTENT: Navigation split view (video + subtitle panel) ========== -->
     <property name="content">
       <object class="AdwNavigationSplitView" id="inner_split_view">
-        <property name="sidebar-width-fraction">0.38</property>
+        <property name="sidebar-width-fraction">0.35</property>
         <property name="min-sidebar-width">400</property>
         <property name="max-sidebar-width">999999</property>
         <property name="collapsed">false</property>
@@ -1522,7 +1589,9 @@
                         <property name="visible">false</property>
                         <property name="valign">center</property>
                         <property name="margin-end">4</property>
-                        <property name="tooltip-text">QC issues — click to filter by type</property>
+                        <property
+                                                    name="tooltip-text"
+                                                >QC issues — click to filter by type</property>
                       </object>
                     </child>
                   </object>
