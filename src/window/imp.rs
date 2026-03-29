@@ -181,6 +181,7 @@ pub struct GSubtitlerWindow {
     // QC badge in subtitle header
     pub qc_badge_label: RefCell<Option<gtk::Label>>,
     pub qc_filter_revealer: RefCell<Option<gtk::Revealer>>,
+    pub qc_tab_dot: RefCell<Option<gtk::Box>>,
     // 0 = show all, 1 = overlaps only, 2 = line count only, 3 = char count only
     pub qc_filter_mode: Cell<u8>,
 
@@ -337,6 +338,7 @@ impl Default for GSubtitlerWindow {
             osub_video_hash: RefCell::new(None),
             qc_badge_label: RefCell::new(None),
             qc_filter_revealer: RefCell::new(None),
+            qc_tab_dot: RefCell::new(None),
             qc_filter_mode: Cell::new(0),
             overlap_status_row: RefCell::new(None),
             overlap_status_icon: RefCell::new(None),
@@ -2085,6 +2087,20 @@ impl ObjectImpl for GSubtitlerWindow {
             if let Some(revealer) = builder.object::<gtk::Revealer>("qc_filter_revealer") {
                 rev_weak.replace(Some(revealer.clone()));
                 self.qc_filter_revealer.replace(Some(revealer));
+            }
+
+            // Create red dot indicator as overlay on ViewSwitcher area
+            if let Some(overlay) = builder.object::<gtk::Overlay>("sidebar_switcher_overlay") {
+                let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                dot.add_css_class("qc-red-dot");
+                dot.set_halign(gtk::Align::End);
+                dot.set_valign(gtk::Align::Start);
+                dot.set_margin_top(6);
+                dot.set_margin_end(12);
+                dot.set_visible(false);
+                dot.set_can_target(false);
+                overlay.add_overlay(&dot);
+                self.qc_tab_dot.replace(Some(dot));
             }
 
             // Build filter buttons — click to select, click again to deselect (back to All)

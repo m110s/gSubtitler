@@ -2887,7 +2887,7 @@ impl GSubtitlerWindow {
             any.iter().filter(|&&f| f).count()
         };
 
-        // Update QC badge label
+        // Update QC badge label (subtitle panel header)
         if let Some(ref badge) = *imp.qc_badge_label.borrow() {
             if total > 0 {
                 badge.set_text(&format!("QC  {}", total));
@@ -2902,6 +2902,11 @@ impl GSubtitlerWindow {
             } else {
                 badge.set_visible(false);
             }
+        }
+
+        // Update QC tab red dot indicator (left sidebar tab)
+        if let Some(ref dot) = *imp.qc_tab_dot.borrow() {
+            dot.set_visible(total > 0);
         }
     }
 

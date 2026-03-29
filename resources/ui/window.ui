@@ -62,12 +62,17 @@
                   <class name="tabs-background" />
                 </style>
                 <child>
-                  <object class="AdwViewSwitcher" id="sidebar_view_switcher">
-                    <property name="stack">sidebar_view_stack</property>
-                    <property name="policy">wide</property>
+                  <object class="GtkOverlay" id="sidebar_switcher_overlay">
                     <property name="hexpand">true</property>
-                    <property name="margin-start">4</property>
-                    <property name="margin-end">4</property>
+                    <child>
+                      <object class="AdwViewSwitcher" id="sidebar_view_switcher">
+                        <property name="stack">sidebar_view_stack</property>
+                        <property name="policy">wide</property>
+                        <property name="hexpand">true</property>
+                        <property name="margin-start">4</property>
+                        <property name="margin-end">4</property>
+                      </object>
+                    </child>
                   </object>
                 </child>
               </object>

@@ -245,6 +245,14 @@ popover.seek-preview-popover label {
     border-color: alpha(currentColor, 0.3);
 }
 
+/* ========== QC tab red dot indicator ========== */
+.qc-red-dot {
+    background-color: @error_color;
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 4px;
+}
+
 /* ========== Sidebar Tab Switcher ========== */
 .tabs-background {
     background: @card_bg_color;
