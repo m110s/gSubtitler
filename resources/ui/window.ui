@@ -1026,7 +1026,7 @@
     <!-- ========== CONTENT: Navigation split view (video + subtitle panel) ========== -->
     <property name="content">
       <object class="AdwNavigationSplitView" id="inner_split_view">
-        <property name="sidebar-width-fraction">0.35</property>
+        <property name="sidebar-width-fraction">0.38</property>
         <property name="min-sidebar-width">400</property>
         <property name="max-sidebar-width">999999</property>
         <property name="collapsed">false</property>

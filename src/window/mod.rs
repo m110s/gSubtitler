@@ -57,7 +57,7 @@ impl GSubtitlerWindow {
             .property("application", app)
             .property("default-width", w)
             .property("default-height", h)
-            .property("width-request", 1545)
+            .property("width-request", 1500)
             .property("height-request", 900)
             .build()
     }

@@ -2112,11 +2112,11 @@ impl ObjectImpl for GSubtitlerWindow {
                     b.add_css_class("qc-filter-inactive");
                     b
                 };
-                let btn_overlap = make_btn("Overlaps");
+                let btn_overlap = make_btn("Ovrlp");
                 let btn_chars   = make_btn("Chars");
                 let btn_lines   = make_btn("Lines");
-                let btn_min_dur = make_btn("Min dur");
-                let btn_max_dur = make_btn("Max dur");
+                let btn_min_dur = make_btn("Min Dr");
+                let btn_max_dur = make_btn("Max Dr");
 
                 btn_box.append(&btn_overlap);
                 btn_box.append(&btn_chars);
