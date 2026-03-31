@@ -653,6 +653,8 @@ impl GSubtitlerWindow {
             .map(|e| e.to_lowercase());
         let entries = match ext.as_deref() {
             Some("sub") => utils::parse_sub(&content),
+            Some("vtt") => utils::parse_vtt(&content),
+            Some("ass") | Some("ssa") => utils::parse_ass(&content),
             _ => utils::parse_srt(&content),
         };
 

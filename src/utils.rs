@@ -141,6 +141,245 @@ pub fn parse_sub(content: &str) -> Vec<SubtitleEntry> {
     entries
 }
 
+/// Parse a WebVTT (.vtt) file into subtitle entries.
+/// Supports HH:MM:SS.mmm and MM:SS.mmm time formats.
+pub fn parse_vtt(content: &str) -> Vec<SubtitleEntry> {
+    let mut entries = Vec::new();
+    let mut lines = content.lines().peekable();
+    let mut index = 1u32;
+
+    // Skip WEBVTT header and any header block (ends at first blank line)
+    while let Some(line) = lines.peek() {
+        if line.trim().is_empty() {
+            lines.next();
+            break;
+        }
+        lines.next();
+    }
+
+    while lines.peek().is_some() {
+        // Skip blank lines
+        while let Some(line) = lines.peek() {
+            if line.trim().is_empty() {
+                lines.next();
+            } else {
+                break;
+            }
+        }
+
+        let first = match lines.next() {
+            Some(l) => l.trim().to_string(),
+            None => break,
+        };
+        if first.is_empty() {
+            continue;
+        }
+
+        // First line may be a cue identifier (no "-->" in it) — skip it
+        let time_line = if first.contains("-->") {
+            first
+        } else {
+            match lines.next() {
+                Some(l) => l.trim().to_string(),
+                None => break,
+            }
+        };
+
+        if !time_line.contains("-->") {
+            continue;
+        }
+
+        // Strip cue settings after the end time (e.g. "align:start position:10%")
+        let time_part = time_line.splitn(3, "-->").collect::<Vec<_>>();
+        if time_part.len() < 2 {
+            continue;
+        }
+        let start_ms = match parse_vtt_time(time_part[0].trim()) {
+            Some(t) => t,
+            None => continue,
+        };
+        // End time may have cue settings appended; take only first token
+        let end_str = time_part[1].trim().split_whitespace().next().unwrap_or("");
+        let end_ms = match parse_vtt_time(end_str) {
+            Some(t) => t,
+            None => continue,
+        };
+
+        let mut text_lines = Vec::new();
+        while let Some(line) = lines.peek() {
+            if line.trim().is_empty() {
+                break;
+            }
+            text_lines.push(lines.next().unwrap().to_string());
+        }
+        if text_lines.is_empty() {
+            continue;
+        }
+
+        entries.push(SubtitleEntry {
+            index,
+            start_ms,
+            end_ms,
+            text: text_lines.join("\n"),
+        });
+        index += 1;
+    }
+
+    entries
+}
+
+/// Parse VTT time string: HH:MM:SS.mmm or MM:SS.mmm
+fn parse_vtt_time(s: &str) -> Option<u64> {
+    let parts: Vec<&str> = s.splitn(3, ':').collect();
+    match parts.len() {
+        3 => {
+            let h: u64 = parts[0].parse().ok()?;
+            let m: u64 = parts[1].parse().ok()?;
+            let (sec, ms) = parse_sec_ms(parts[2])?;
+            Some(h * 3_600_000 + m * 60_000 + sec * 1000 + ms)
+        }
+        2 => {
+            let m: u64 = parts[0].parse().ok()?;
+            let (sec, ms) = parse_sec_ms(parts[1])?;
+            Some(m * 60_000 + sec * 1000 + ms)
+        }
+        _ => None,
+    }
+}
+
+/// Split "SS.mmm" into (seconds, milliseconds)
+fn parse_sec_ms(s: &str) -> Option<(u64, u64)> {
+    if let Some(dot) = s.find('.') {
+        let sec: u64 = s[..dot].parse().ok()?;
+        let frac = &s[dot + 1..];
+        // Normalise to 3 digits
+        let ms: u64 = match frac.len() {
+            1 => frac.parse::<u64>().ok()? * 100,
+            2 => frac.parse::<u64>().ok()? * 10,
+            _ => frac[..3].parse().ok()?,
+        };
+        Some((sec, ms))
+    } else {
+        let sec: u64 = s.parse().ok()?;
+        Some((sec, 0))
+    }
+}
+
+/// Parse an ASS/SSA (.ass/.ssa) file into subtitle entries.
+/// Reads `Dialogue:` lines from the [Events] section and strips inline tags.
+pub fn parse_ass(content: &str) -> Vec<SubtitleEntry> {
+    let mut entries = Vec::new();
+    let mut index = 1u32;
+    // Find column positions from the Format: line
+    let mut start_col = 1usize;
+    let mut end_col = 2usize;
+    let mut text_col = 9usize;
+
+    for line in content.lines() {
+        let line = line.trim();
+        if line.starts_with("Format:") {
+            let cols: Vec<&str> = line["Format:".len()..].split(',').map(str::trim).collect();
+            for (i, col) in cols.iter().enumerate() {
+                match *col {
+                    "Start" => start_col = i,
+                    "End" => end_col = i,
+                    "Text" => text_col = i,
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        if !line.starts_with("Dialogue:") {
+            continue;
+        }
+        // Split into exactly text_col+1 fields (text may contain commas)
+        let fields: Vec<&str> = line["Dialogue:".len()..]
+            .splitn(text_col + 1, ',')
+            .map(str::trim)
+            .collect();
+        if fields.len() <= text_col {
+            continue;
+        }
+        let start_ms = match parse_ass_time(fields[start_col]) {
+            Some(t) => t,
+            None => continue,
+        };
+        let end_ms = match parse_ass_time(fields[end_col]) {
+            Some(t) => t,
+            None => continue,
+        };
+        let raw_text = fields[text_col];
+        let text = strip_ass_tags(raw_text);
+        if text.is_empty() {
+            continue;
+        }
+        entries.push(SubtitleEntry {
+            index,
+            start_ms,
+            end_ms,
+            text,
+        });
+        index += 1;
+    }
+
+    // ASS files are not always sorted
+    entries.sort_by_key(|e| e.start_ms);
+    // Re-number after sort
+    for (i, e) in entries.iter_mut().enumerate() {
+        e.index = (i + 1) as u32;
+    }
+
+    entries
+}
+
+/// Parse ASS time: h:mm:ss.cc (centiseconds)
+fn parse_ass_time(s: &str) -> Option<u64> {
+    let parts: Vec<&str> = s.splitn(3, ':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: u64 = parts[0].parse().ok()?;
+    let m: u64 = parts[1].parse().ok()?;
+    let (sec, cs) = parse_sec_ms(parts[2])?;
+    // cs here is parsed as milliseconds but ASS uses centiseconds — correct:
+    // parse_sec_ms("05.10") → (5, 100ms) but ASS "05.10" means 5.10s = 5100ms ✓
+    // parse_sec_ms("05.1")  → (5, 100ms) which is correct for centiseconds too
+    // Actually parse_sec_ms returns frac*10 for 1-digit, *100? No, let me re-check:
+    // "05.10" → frac="10", len=2 → 10*10=100ms → 5100ms total. ASS "05.10" = 5.10s = 5100ms ✓
+    // "05.01" → frac="01", len=2 → 1*10=10ms  → 5010ms total. ASS "05.01" = 5.01s = 5010ms ✓
+    Some(h * 3_600_000 + m * 60_000 + sec * 1000 + cs)
+}
+
+/// Remove ASS/SSA inline override tags ({...}) and convert soft line breaks.
+fn strip_ass_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' => in_tag = true,
+            '}' => in_tag = false,
+            '\\' if !in_tag => {
+                // \N, \n → newline; \h → non-breaking space
+                match chars.peek() {
+                    Some('N') | Some('n') => {
+                        out.push('\n');
+                        chars.next();
+                    }
+                    Some('h') => {
+                        out.push(' ');
+                        chars.next();
+                    }
+                    _ => out.push(c),
+                }
+            }
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
+}
+
 /// A single vote from one detection algorithm
 #[derive(Debug, Clone)]
 pub struct EncodingVote {
