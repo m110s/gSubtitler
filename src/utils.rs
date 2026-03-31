@@ -75,6 +75,72 @@ pub fn parse_srt(content: &str) -> Vec<SubtitleEntry> {
     entries
 }
 
+/// Parse a MicroDVD (.sub) file content into subtitle entries.
+/// Times are frame-based; FPS hint on first line `{1}{1}fps` is used if present, else 25.0.
+pub fn parse_sub(content: &str) -> Vec<SubtitleEntry> {
+    let mut entries = Vec::new();
+    let mut fps = 25.0_f64;
+    let mut index = 1u32;
+
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // Expect {start}{end}text
+        if !line.starts_with('{') {
+            continue;
+        }
+        let close1 = match line.find('}') {
+            Some(i) => i,
+            None => continue,
+        };
+        let start_frame_str = &line[1..close1];
+        let rest = &line[close1 + 1..];
+        if !rest.starts_with('{') {
+            continue;
+        }
+        let close2 = match rest.find('}') {
+            Some(i) => i,
+            None => continue,
+        };
+        let end_frame_str = &rest[1..close2];
+        let text_raw = &rest[close2 + 1..];
+
+        let start_frame: u64 = match start_frame_str.parse() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let end_frame: u64 = match end_frame_str.parse() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+
+        // FPS hint: {1}{1}23.976
+        if start_frame == 1 && end_frame == 1 {
+            if let Ok(hint) = text_raw.trim().parse::<f64>() {
+                fps = hint;
+                continue;
+            }
+        }
+
+        let start_ms = (start_frame as f64 / fps * 1000.0).round() as u64;
+        let end_ms = (end_frame as f64 / fps * 1000.0).round() as u64;
+        // MicroDVD uses | as line separator
+        let text = text_raw.replace('|', "\n");
+
+        entries.push(SubtitleEntry {
+            index,
+            start_ms,
+            end_ms,
+            text,
+        });
+        index += 1;
+    }
+
+    entries
+}
+
 /// A single vote from one detection algorithm
 #[derive(Debug, Clone)]
 pub struct EncodingVote {

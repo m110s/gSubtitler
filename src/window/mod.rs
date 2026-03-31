@@ -646,8 +646,15 @@ impl GSubtitlerWindow {
         }
         imp.inhibit_encoding_change.set(false);
 
-        // Parse SRT
-        let entries = utils::parse_srt(&content);
+        // Parse subtitle based on file extension
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase());
+        let entries = match ext.as_deref() {
+            Some("sub") => utils::parse_sub(&content),
+            _ => utils::parse_srt(&content),
+        };
 
         // Populate subtitle box
         if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
@@ -3193,13 +3200,11 @@ impl GSubtitlerWindow {
         let imp = self.imp();
 
         let current_path = imp.subtitle_path.borrow().clone();
-        let current_encoding = imp.subtitle_encoding.borrow().clone();
-        let current_line_ending = imp.subtitle_line_ending.borrow().clone();
-        let current_ext = current_path.as_ref()
-            .and_then(|p| p.extension())
-            .and_then(|e| e.to_str())
-            .unwrap_or("srt")
-            .to_lowercase();
+
+        let (def_fmt, def_enc, def_le) = {
+            let s = crate::settings::SETTINGS.lock().unwrap();
+            (s.save_as_format.clone(), s.save_as_encoding.clone(), s.save_as_line_ending.clone())
+        };
 
         let dialog = adw::AlertDialog::new(Some("Save As"), None);
         dialog.add_response("cancel", "Cancel");
@@ -3214,7 +3219,7 @@ impl GSubtitlerWindow {
         content.set_width_request(360);
 
         let formats = ["SRT", "ASS", "SSA", "VTT", "SUB"];
-        let format_selected = formats.iter().position(|&f| f.to_lowercase() == current_ext).unwrap_or(0) as u32;
+        let format_selected = formats.iter().position(|&f| f.to_lowercase() == def_fmt).unwrap_or(0) as u32;
         let format_model = gtk::StringList::new(&formats);
         let format_group = adw::PreferencesGroup::new();
         let format_row = adw::ComboRow::builder()
@@ -3225,7 +3230,7 @@ impl GSubtitlerWindow {
         format_group.add(&format_row);
 
         let encodings = ["UTF-8", "Windows-1250", "Windows-1251", "ISO-8859-2"];
-        let enc_selected = encodings.iter().position(|&e| e == current_encoding.as_str()).unwrap_or(0) as u32;
+        let enc_selected = encodings.iter().position(|&e| e == def_enc.as_str()).unwrap_or(1) as u32;
         let enc_model = gtk::StringList::new(&encodings);
         let enc_row = adw::ComboRow::builder()
             .title("Character Encoding")
@@ -3235,11 +3240,8 @@ impl GSubtitlerWindow {
         format_group.add(&enc_row);
 
         let line_endings = ["LF (Unix/Linux)", "CRLF (Windows)", "CR (macOS classic)"];
-        let le_selected = match current_line_ending.as_str() {
-            "CRLF" => 1u32,
-            "CR" => 2u32,
-            _ => 0u32,
-        };
+        let le_values = ["LF", "CRLF", "CR"];
+        let le_selected = le_values.iter().position(|&e| e == def_le.as_str()).unwrap_or(1) as u32;
         let le_model = gtk::StringList::new(&line_endings);
         let le_row = adw::ComboRow::builder()
             .title("Line Ending")

@@ -652,6 +652,78 @@ fn build_subtitle_page(
     style_group.add(&margin_row);
     page.add(&style_group);
 
+    // ── Save As defaults ───────────────────────────────────────────────────
+    let saveas_group = adw::PreferencesGroup::builder()
+        .title("Save As Defaults")
+        .description("Default options shown in the Save As dialog")
+        .build();
+
+    let formats = ["SRT", "ASS", "SSA", "VTT", "SUB"];
+    let fmt_selected = formats
+        .iter()
+        .position(|&f| f.to_lowercase() == settings.save_as_format)
+        .unwrap_or(0) as u32;
+    let fmt_model = gtk::StringList::new(&formats);
+    let fmt_row = adw::ComboRow::builder()
+        .title("Format")
+        .model(&fmt_model)
+        .selected(fmt_selected)
+        .build();
+    fmt_row.connect_selected_notify(|row| {
+        let formats = ["srt", "ass", "ssa", "vtt", "sub"];
+        let value = formats[row.selected() as usize].to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.save_as_format = value;
+            s.save();
+        }
+    });
+    saveas_group.add(&fmt_row);
+
+    let encodings = ["UTF-8", "Windows-1250", "Windows-1251", "ISO-8859-2"];
+    let enc_selected = encodings
+        .iter()
+        .position(|&e| e == settings.save_as_encoding.as_str())
+        .unwrap_or(1) as u32;
+    let enc_model = gtk::StringList::new(&encodings);
+    let enc_row = adw::ComboRow::builder()
+        .title("Encoding")
+        .model(&enc_model)
+        .selected(enc_selected)
+        .build();
+    enc_row.connect_selected_notify(|row| {
+        let encodings = ["UTF-8", "Windows-1250", "Windows-1251", "ISO-8859-2"];
+        let value = encodings[row.selected() as usize].to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.save_as_encoding = value;
+            s.save();
+        }
+    });
+    saveas_group.add(&enc_row);
+
+    let line_endings = ["LF (Unix/Linux)", "CRLF (Windows)", "CR (macOS classic)"];
+    let le_values = ["LF", "CRLF", "CR"];
+    let le_selected = le_values
+        .iter()
+        .position(|&e| e == settings.save_as_line_ending.as_str())
+        .unwrap_or(1) as u32;
+    let le_model = gtk::StringList::new(&line_endings);
+    let le_row = adw::ComboRow::builder()
+        .title("Line Ending")
+        .model(&le_model)
+        .selected(le_selected)
+        .build();
+    le_row.connect_selected_notify(|row| {
+        let le_values = ["LF", "CRLF", "CR"];
+        let value = le_values[row.selected() as usize].to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.save_as_line_ending = value;
+            s.save();
+        }
+    });
+    saveas_group.add(&le_row);
+
+    page.add(&saveas_group);
+
     // ── OpenSubtitles ──────────────────────────────────────────────────────
     let osub_group = adw::PreferencesGroup::builder()
         .title("OpenSubtitles")

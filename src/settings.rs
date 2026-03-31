@@ -40,6 +40,11 @@ pub struct AppSettings {
     pub min_subtitle_duration_ms: u32,
     pub max_subtitle_duration_ms: u32,
 
+    // Save As defaults
+    pub save_as_format: String,
+    pub save_as_encoding: String,
+    pub save_as_line_ending: String,
+
     // Subtitle rendering (via mpv)
     pub sub_font: String,
     pub sub_font_size: u32,
@@ -72,6 +77,9 @@ impl Default for AppSettings {
             max_chars_per_line: 42,
             min_subtitle_duration_ms: 1000,
             max_subtitle_duration_ms: 6000,
+            save_as_format: "srt".to_string(),
+            save_as_encoding: "Windows-1250".to_string(),
+            save_as_line_ending: "CRLF".to_string(),
             sub_font: "Sans".to_string(),
             sub_font_size: 26,
             sub_bold: false,
