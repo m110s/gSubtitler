@@ -207,6 +207,7 @@ impl MpvWrapper {
             set_opt("video-sync", &s.video_sync);
             set_opt("scale", &s.scale);
 
+            set_opt("load-stats-overlay", "yes");
             set_opt("script-opts", &format!("stats-font_size={}", s.stats_font_size));
 
             // Don't auto-load subtitles from filesystem — we load them explicitly

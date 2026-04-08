@@ -1061,7 +1061,7 @@
                     </child>
                     <child type="start">
                       <object class="GtkMenuButton" id="video_recent_btn">
-                        <property name="label">Recent</property>
+                        <property name="label">Open</property>
                         <property name="always-show-arrow">true</property>
                         <property name="tooltip-text">Recent Videos</property>
                       </object>
@@ -1576,7 +1576,7 @@
                     </property>
                     <child type="start">
                       <object class="GtkMenuButton" id="subtitle_recent_btn">
-                        <property name="label">Recent</property>
+                        <property name="label">Open</property>
                         <property name="always-show-arrow">true</property>
                         <property
                                                     name="tooltip-text"

@@ -2293,12 +2293,24 @@ pub fn build_recent_popover(is_video: bool, window_weak: glib::WeakRef<super::GS
     outer.set_margin_top(4);
     outer.set_margin_bottom(8);
 
+    let search_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    search_row.set_margin_start(8);
+    search_row.set_margin_end(8);
+    search_row.set_margin_top(8);
+    search_row.set_margin_bottom(10);
+
     let search = gtk::SearchEntry::new();
-    search.set_margin_start(8);
-    search.set_margin_end(8);
-    search.set_margin_top(8);
-    search.set_margin_bottom(4);
+    search.set_hexpand(true);
     search.set_placeholder_text(Some(if is_video { "Search videos…" } else { "Search subtitles…" }));
+
+    let open_btn = gtk::Button::new();
+    open_btn.set_icon_name("gsubtitler-open-file-symbolic");
+    open_btn.add_css_class("flat");
+    open_btn.set_valign(gtk::Align::Center);
+    open_btn.set_tooltip_text(Some(if is_video { "Open video file…" } else { "Open subtitle file…" }));
+
+    search_row.append(&search);
+    search_row.append(&open_btn);
 
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_height_request(240);
@@ -2319,10 +2331,28 @@ pub fn build_recent_popover(is_video: bool, window_weak: glib::WeakRef<super::GS
     clear_btn.set_margin_end(8);
     clear_btn.set_margin_bottom(4);
 
-    outer.append(&search);
+    outer.append(&search_row);
     outer.append(&scroll);
     outer.append(&clear_btn);
     popover.set_child(Some(&outer));
+
+    // Open file button — close popover and open file picker
+    {
+        let window_weak = window_weak.clone();
+        let popover_weak = popover.downgrade();
+        open_btn.connect_clicked(move |_| {
+            if let Some(p) = popover_weak.upgrade() {
+                p.popdown();
+            }
+            if let Some(window) = window_weak.upgrade() {
+                if is_video {
+                    window.open_video_file();
+                } else {
+                    window.open_subtitle_file();
+                }
+            }
+        });
+    }
 
     // Populate function using Rc<dyn Fn()>
     let populate = {

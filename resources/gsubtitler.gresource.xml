@@ -24,5 +24,6 @@
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-check-symbolic.svg">icons/scalable/actions/gsubtitler-check-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-error-symbolic.svg">icons/scalable/actions/gsubtitler-error-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-qc-symbolic.svg">icons/scalable/actions/gsubtitler-qc-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-open-file-symbolic.svg">icons/scalable/actions/gsubtitler-open-file-symbolic.svg</file>
   </gresource>
 </gresources>
