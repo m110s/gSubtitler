@@ -14,6 +14,8 @@ use crate::mpv_engine::player_wrapper::PlayerWrapper;
 pub struct GSubtitlerWindow {
     // Layout
     pub log_split_view: RefCell<Option<adw::OverlaySplitView>>,
+    pub rename_split_view: RefCell<Option<adw::OverlaySplitView>>,
+    pub rename_panel: RefCell<Option<crate::rename_panel::RenamePanel>>,
     pub log_text_view: RefCell<Option<gtk::TextView>>,
     pub overlay_split_view: RefCell<Option<adw::OverlaySplitView>>,
     pub inner_split_view: RefCell<Option<adw::NavigationSplitView>>,
@@ -25,6 +27,7 @@ pub struct GSubtitlerWindow {
 
     // Sidebar
     pub log_button: RefCell<Option<gtk::Button>>,
+    pub rename_button: RefCell<Option<gtk::Button>>,
     pub menu_button: RefCell<Option<gtk::MenuButton>>,
     pub toggle_sidebar_button: RefCell<Option<gtk::Button>>,
     pub encoding_combo_row: RefCell<Option<adw::ComboRow>>,
@@ -216,6 +219,8 @@ impl Default for GSubtitlerWindow {
     fn default() -> Self {
         Self {
             log_split_view: RefCell::new(None),
+            rename_split_view: RefCell::new(None),
+            rename_panel: RefCell::new(None),
             log_text_view: RefCell::new(None),
             overlay_split_view: RefCell::new(None),
             inner_split_view: RefCell::new(None),
@@ -223,6 +228,7 @@ impl Default for GSubtitlerWindow {
             content_header: RefCell::new(None),
             subtitle_header: RefCell::new(None),
             log_button: RefCell::new(None),
+            rename_button: RefCell::new(None),
             menu_button: RefCell::new(None),
             toggle_sidebar_button: RefCell::new(None),
             encoding_combo_row: RefCell::new(None),
@@ -391,19 +397,64 @@ impl ObjectImpl for GSubtitlerWindow {
         crate::log_window::start_log_polling(&log_tv);
         self.log_text_view.replace(Some(log_tv));
 
-        // Wrap existing UI in an outer OverlaySplitView for the log panel
+        // Wrap existing UI in OverlaySplitViews: log + rename panels
         if let Some(split) = builder.object::<adw::OverlaySplitView>("overlay_split_view") {
             let log_split = adw::OverlaySplitView::builder()
                 .sidebar_position(gtk::PackType::End)
                 .show_sidebar(false)
-                .collapsed(true)    // overlay mode — doesn't resize the app
+                .collapsed(true)
                 .min_sidebar_width(400.0)
                 .max_sidebar_width(500.0)
                 .sidebar(&log_panel)
                 .content(&split)
                 .build();
 
-            obj.set_content(Some(&log_split));
+            // Build rename panel and wrap log_split in rename_split
+            let rename_panel = crate::rename_panel::RenamePanel::build();
+            let rename_split = adw::OverlaySplitView::builder()
+                .sidebar_position(gtk::PackType::End)
+                .show_sidebar(false)
+                .collapsed(true)
+                .min_sidebar_width(500.0)
+                .max_sidebar_width(500.0)
+                .sidebar(&rename_panel.widget)
+                .content(&log_split)
+                .build();
+
+            // Subtitle-renamed callback: reload video (pulls new subtitle) or subtitle directly
+            let obj_weak = obj.downgrade();
+            crate::rename_panel::set_subtitles_renamed_callback(move |ops| {
+                let Some(win) = obj_weak.upgrade() else { return };
+                let imp = win.imp();
+
+                let video_path = imp.current_video_path_thumb.borrow().clone();
+                let subtitle_path = imp.subtitle_path.borrow().clone();
+
+                if let Some(vp) = video_path {
+                    // Video is loaded — reload it, it will auto-pull the renamed subtitle
+                    let video_pb = std::path::PathBuf::from(vp);
+                    let win2 = win.clone();
+                    glib::idle_add_local_once(move || {
+                        win2.load_video(&video_pb);
+                    });
+                } else if let Some(current_path) = subtitle_path {
+                    // Only subtitle loaded — reload if it was renamed
+                    for (from, to) in &ops {
+                        if *from == current_path {
+                            let to = to.clone();
+                            let win2 = win.clone();
+                            glib::idle_add_local_once(move || {
+                                win2.load_subtitle_forced(&to, None);
+                            });
+                            break;
+                        }
+                    }
+                }
+            });
+
+            obj.set_content(Some(&rename_split));
+            self.rename_split_view.replace(Some(rename_split));
+            self.rename_panel.replace(Some(rename_panel));
             self.log_split_view.replace(Some(log_split));
             self.overlay_split_view.replace(Some(split));
         }
@@ -878,6 +929,44 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.log_button.replace(Some(btn));
+        }
+
+        if let Some(btn) = builder.object::<gtk::Button>("rename_button") {
+            let rename_split = self.rename_split_view.borrow().clone();
+            let obj_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                let Some(ref split) = rename_split else { return };
+                if split.shows_sidebar() {
+                    split.set_show_sidebar(false);
+                    return;
+                }
+                // Determine folder: video → subtitle → default
+                if let Some(win) = obj_weak.upgrade() {
+                    let imp = win.imp();
+                    let folder = {
+                        let video = imp.current_video_path_thumb.borrow().clone();
+                        let subtitle = imp.subtitle_path.borrow().clone();
+                        if let Some(ref vp) = video {
+                            std::path::Path::new(vp).parent().map(|p| p.to_path_buf())
+                        } else if let Some(ref sp) = subtitle {
+                            sp.parent().map(|p| p.to_path_buf())
+                        } else {
+                            let default = crate::settings::SETTINGS
+                                .lock().unwrap().rename_default_folder.clone();
+                            if default.is_empty() { None } else { Some(std::path::PathBuf::from(default)) }
+                        }
+                    };
+                    if let Some(ref panel_ref) = *imp.rename_panel.borrow() {
+                        if let Some(path) = folder {
+                            panel_ref.set_folder(&path);
+                        } else {
+                            panel_ref.rescan();
+                        }
+                    }
+                }
+                split.set_show_sidebar(true);
+            });
+            self.rename_button.replace(Some(btn));
         }
 
         if let Some(btn) = builder.object::<gtk::MenuButton>("menu_button") {

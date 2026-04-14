@@ -228,6 +228,90 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
 
     page.add(&qc_group);
 
+    // ── Rename panel default folder ──────────────────────────────────────────
+    let rename_group = adw::PreferencesGroup::builder()
+        .title("Rename Panel — Default Folder")
+        .description("Fallback folder when no video or subtitle is loaded")
+        .build();
+
+    let cur_folder = settings.rename_default_folder.clone();
+    let cur_folder_display = if cur_folder.is_empty() {
+        "Not set (uses home)".to_string()
+    } else {
+        cur_folder.clone()
+    };
+
+    // Row 1: current folder path display
+    let current_row = adw::ActionRow::new();
+    current_row.set_activatable(false);
+
+    let row_container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row_container.set_hexpand(true);
+    row_container.set_margin_end(16);
+
+    let row_title = gtk::Label::new(Some("Current Default Folder"));
+    row_title.set_halign(gtk::Align::Start);
+    row_title.set_valign(gtk::Align::Center);
+    row_title.set_size_request(160, -1);
+
+    let path_label = gtk::Label::new(Some(&cur_folder_display));
+    path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    path_label.set_tooltip_text(if cur_folder.is_empty() { None } else { Some(&cur_folder) });
+    path_label.set_halign(gtk::Align::End);
+    path_label.set_valign(gtk::Align::Center);
+    path_label.set_hexpand(true);
+    path_label.set_markup(&format!("<b>{}</b>", glib::markup_escape_text(&cur_folder_display)));
+
+    row_container.append(&row_title);
+    row_container.append(&path_label);
+    current_row.set_child(Some(&row_container));
+    current_row.set_size_request(-1, 54);
+
+    // Row 2: choose button
+    let button_row = adw::ActionRow::new();
+    button_row.set_title("Change Default Folder");
+    button_row.set_subtitle("Choose a different default folder");
+
+    let choose_btn = gtk::Button::with_label("Choose Folder");
+    choose_btn.add_css_class("suggested-action");
+    choose_btn.set_valign(gtk::Align::Center);
+    choose_btn.set_size_request(-1, 32);
+
+    button_row.add_suffix(&choose_btn);
+
+    rename_group.add(&current_row);
+    rename_group.add(&button_row);
+
+    {
+        let path_label_c = path_label.clone();
+        choose_btn.connect_clicked(move |btn| {
+            let dialog = gtk::FileDialog::builder()
+                .title("Choose default rename folder")
+                .modal(true)
+                .build();
+            let cur = crate::settings::SETTINGS.lock().unwrap().rename_default_folder.clone();
+            if !cur.is_empty() {
+                dialog.set_initial_folder(Some(&gtk::gio::File::for_path(&cur)));
+            }
+            let window = btn.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+            let path_label_cc = path_label_c.clone();
+            dialog.select_folder(window.as_ref(), None::<&gtk::gio::Cancellable>, move |result| {
+                if let Ok(gfile) = result {
+                    if let Some(path) = gfile.path() {
+                        let p = path.to_string_lossy().to_string();
+                        path_label_cc.set_markup(&format!("<b>{}</b>", glib::markup_escape_text(&p)));
+                        path_label_cc.set_tooltip_text(Some(&p));
+                        let mut s = crate::settings::SETTINGS.lock().unwrap();
+                        s.rename_default_folder = p;
+                        s.save();
+                    }
+                }
+            });
+        });
+    }
+
+    page.add(&rename_group);
+
     page
 }
 

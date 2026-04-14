@@ -1,5 +1,6 @@
 #[macro_use]
 mod log_window;
+mod rename_panel;
 mod recent_files;
 mod waveform;
 mod application;
