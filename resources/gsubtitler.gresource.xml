@@ -21,6 +21,7 @@
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-clear-symbolic.svg">icons/scalable/actions/gsubtitler-clear-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-sync-symbolic.svg">icons/scalable/actions/gsubtitler-sync-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-edit-symbolic.svg">icons/scalable/actions/gsubtitler-edit-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-rename-sub-symbolic.svg">icons/scalable/actions/gsubtitler-rename-sub-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-check-symbolic.svg">icons/scalable/actions/gsubtitler-check-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-error-symbolic.svg">icons/scalable/actions/gsubtitler-error-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-qc-symbolic.svg">icons/scalable/actions/gsubtitler-qc-symbolic.svg</file>

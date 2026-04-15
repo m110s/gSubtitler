@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16" height="16" version="1.1" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+  <!-- Notebook page (fills most of icon, border via fill-rule evenodd) -->
+  <path fill="currentColor" fill-rule="evenodd"
+    d="M 0.5 0.5 L 10.5 0.5 L 10.5 14.5 L 0.5 14.5 Z
+       M 1.5 1.5 L  9.5 1.5 L  9.5 13.5 L 1.5 13.5 Z"/>
+  <!-- Text lines on notebook -->
+  <rect x="2.5" y="3.5" width="6"   height="1" rx="0.3" fill="currentColor"/>
+  <rect x="2.5" y="6"   width="6"   height="1" rx="0.3" fill="currentColor"/>
+  <rect x="2.5" y="8.5" width="3.5" height="1" rx="0.3" fill="currentColor"/>
+  <!-- Pencil (small, bottom-right, 45°, tip touching notebook) -->
+  <!-- Body: proper parallelogram at 45° -->
+  <path fill="currentColor" d="M 11 9.5 L 14.5 13 L 13 14.5 L 9.5 11 Z"/>
+  <!-- Tip: triangle pointing toward notebook -->
+  <path fill="currentColor" d="M 9.5 11 L 13 14.5 L 10 14 Z"/>
+</svg>

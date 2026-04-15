@@ -32,7 +32,7 @@
             </child>
             <child type="start">
               <object class="GtkButton" id="rename_button">
-                <property name="icon-name">document-edit-symbolic</property>
+                <property name="icon-name">gsubtitler-rename-sub-symbolic</property>
                 <property name="tooltip-text">Rename subtitle files</property>
               </object>
             </child>
