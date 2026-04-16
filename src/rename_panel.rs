@@ -435,8 +435,28 @@ fn normalize_movie_title(name: &str) -> String {
 }
 
 /// Find subtitle files and match them to video files by S##E## pattern.
+/// Extracts (season, episode) from a regex match of the combined S##E##/NxN pattern.
+/// Groups 1,2 = S##E## format; groups 3,4 = NxN format.
+fn se_from_caps(caps: &regex::Captures) -> (u32, u32) {
+    if caps.get(1).is_some() {
+        (
+            caps[1].parse::<u32>().unwrap_or(0),
+            caps[2].parse::<u32>().unwrap_or(0),
+        )
+    } else {
+        (
+            caps[3].parse::<u32>().unwrap_or(0),
+            caps[4].parse::<u32>().unwrap_or(0),
+        )
+    }
+}
+
 fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
-    let re = Regex::new(r"(?i)[sS](\d{1,2})[eE](\d{1,2})").unwrap();
+    // Matches S01E01 and 01x01 formats, normalizes both to S01E01
+    let re = Regex::new(r"(?i)(?:[sS](\d{1,2})[eE](\d{1,2})|(\d{1,2})[xX](\d{1,2}))").unwrap();
+    // Pattern: "101 - Title" → S01E01, "212 - Title" → S02E12
+    // First digit = season, last two = episode. Must be at start, followed by non-digit or end.
+    let re_numeric = Regex::new(r"^(\d)(\d{2})(?:\D|$)").unwrap();
 
     let video_exts = ["mkv", "mp4", "avi", "mov", "wmv", "m4v", "ts"];
     let sub_exts = ["srt", "ass", "ssa", "vtt"];
@@ -478,11 +498,8 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
         video_stem_map.insert(stem.to_lowercase(), vp.clone());
         if let Some(caps) = re.captures(&stem) {
             // TV show: add to episode map
-            let key = format!(
-                "S{:02}E{:02}",
-                caps[1].parse::<u32>().unwrap_or(0),
-                caps[2].parse::<u32>().unwrap_or(0)
-            );
+            let (s, e) = se_from_caps(&caps);
+            let key = format!("S{:02}E{:02}", s, e);
             video_map.insert(key, vp.clone());
         } else {
             // Movie (no episode pattern): add to normalized title map
@@ -491,6 +508,24 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                 movie_title_map.insert(normalized, vp.clone());
             }
         }
+    }
+
+    // Build lookup 4: numeric episode code "S01E01" → video_path
+    // Only populated if ≥ 2 subtitle files match the numeric pattern (101, 102, …)
+    // to avoid false positives on isolated files.
+    let numeric_match_count = subtitle_files
+        .iter()
+        .filter(|p| {
+            let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+            re_numeric.is_match(&stem)
+        })
+        .count();
+
+    let mut numeric_video_map: std::collections::HashMap<String, PathBuf> =
+        std::collections::HashMap::new();
+    if numeric_match_count >= 2 {
+        // video_map already has S##E## keys from the S##E## regex — reuse it
+        numeric_video_map = video_map.clone();
     }
 
     subtitle_files.sort();
@@ -505,13 +540,10 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                 .to_string_lossy()
                 .to_string();
 
-            // ── Algorithm 1: S##E## match (s1e1 and s01e01 both normalize to S01E01) ──
+            // ── Algorithm 1: S##E## / NxN match (all normalize to S01E01) ─────
             if let Some(caps) = re.captures(&*sub_stem) {
-                let key = format!(
-                    "S{:02}E{:02}",
-                    caps[1].parse::<u32>().unwrap_or(0),
-                    caps[2].parse::<u32>().unwrap_or(0)
-                );
+                let (s, e) = se_from_caps(&caps);
+                let key = format!("S{:02}E{:02}", s, e);
                 if let Some(video_path) = video_map.get(&key) {
                     let video_stem = video_path
                         .file_stem()
@@ -554,6 +586,61 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                         is_matched: true,
                         is_already_correct: false,
                     };
+                }
+            }
+
+            // ── Algorithm 1.5: numeric episode code (101→S01E01) ─────────────
+            // Only active when ≥2 subtitles matched this pattern (pre-checked above)
+            if !numeric_video_map.is_empty() {
+                if let Some(caps) = re_numeric.captures(&*sub_stem) {
+                    let key = format!(
+                        "S{:02}E{:02}",
+                        caps[1].parse::<u32>().unwrap_or(0),
+                        caps[2].parse::<u32>().unwrap_or(0)
+                    );
+                    if let Some(video_path) = numeric_video_map.get(&key) {
+                        let video_stem = video_path
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        let target_name = format!("{}.{}", video_stem, sub_ext);
+
+                        let sub_name = sub_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        if sub_name == target_name {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: Some(video_path.clone()),
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: true,
+                            };
+                        }
+
+                        let target_path =
+                            sub_path.parent().unwrap_or(Path::new("/")).join(&target_name);
+                        if target_path.exists() {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: None,
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: false,
+                            };
+                        }
+
+                        return RenamePair {
+                            subtitle_path: sub_path,
+                            video_path: Some(video_path.clone()),
+                            target_name: Some(target_name),
+                            is_matched: true,
+                            is_already_correct: false,
+                        };
+                    }
                 }
             }
 
