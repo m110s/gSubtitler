@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16" height="16" version="1.1" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+  <!-- Terminal: thick 2px border -->
+  <path fill="currentColor" fill-rule="evenodd"
+    d="M 0.5 0.5 L 15.5 0.5 L 15.5 15.5 L 0.5 15.5 Z
+       M 2.5 2.5 L 13.5 2.5 L 13.5 13.5 L 2.5 13.5 Z"/>
+  <!-- Separator line below top border area -->
+  <rect x="2.5" y="4.5" width="11" height="1.5" fill="currentColor"/>
+  <!-- Three small window button rects in top bar -->
+  <rect x="3.5" y="3"   width="1.5" height="1.5" rx="0.3" fill="currentColor"/>
+  <rect x="6"   y="3"   width="1.5" height="1.5" rx="0.3" fill="currentColor"/>
+  <rect x="8.5" y="3"   width="1.5" height="1.5" rx="0.3" fill="currentColor"/>
+  <!-- Prompt ">" -->
+  <path d="M3.5 7.5 L6.5 9 L3.5 10.5 Z" fill="currentColor"/>
+  <!-- Content line -->
+  <rect x="7.5" y="8.5" width="5" height="1.5" rx="0.3" fill="currentColor"/>
+  <!-- Output line -->
+  <rect x="3.5" y="12"  width="6"  height="1.5" rx="0.3" fill="currentColor"/>
+</svg>
