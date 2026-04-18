@@ -188,6 +188,11 @@ pub struct GSubtitlerWindow {
     // 0 = show all, 1 = overlaps only, 2 = line count only, 3 = char count only
     pub qc_filter_mode: Cell<u8>,
 
+    // Invalid timestamps check
+    pub invalid_ts_status_row: RefCell<Option<adw::ActionRow>>,
+    pub invalid_ts_status_icon: RefCell<Option<gtk::Image>>,
+    pub fix_invalid_ts_button: RefCell<Option<gtk::Button>>,
+
     // Overlap check
     pub overlap_status_row: RefCell<Option<adw::ActionRow>>,
     pub overlap_status_icon: RefCell<Option<gtk::Image>>,
@@ -346,6 +351,9 @@ impl Default for GSubtitlerWindow {
             qc_filter_revealer: RefCell::new(None),
             qc_tab_dot: RefCell::new(None),
             qc_filter_mode: Cell::new(0),
+            invalid_ts_status_row: RefCell::new(None),
+            invalid_ts_status_icon: RefCell::new(None),
+            fix_invalid_ts_button: RefCell::new(None),
             overlap_status_row: RefCell::new(None),
             overlap_status_icon: RefCell::new(None),
             fix_overlap_button: RefCell::new(None),
@@ -2246,6 +2254,23 @@ impl ObjectImpl for GSubtitlerWindow {
                     });
                 }
             }
+        }
+
+        // ── Invalid timestamps check ───────────────────────────
+        if let Some(row) = builder.object::<adw::ActionRow>("invalid_ts_status_row") {
+            self.invalid_ts_status_row.replace(Some(row));
+        }
+        if let Some(icon) = builder.object::<gtk::Image>("invalid_ts_status_icon") {
+            self.invalid_ts_status_icon.replace(Some(icon));
+        }
+        if let Some(btn) = builder.object::<gtk::Button>("fix_invalid_ts_button") {
+            let window_weak = obj.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(window) = window_weak.upgrade() {
+                    window.fix_invalid_timestamps();
+                }
+            });
+            self.fix_invalid_ts_button.replace(Some(btn));
         }
 
         // ── Overlap check ──────────────────────────────────────

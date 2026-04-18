@@ -2413,6 +2413,43 @@ impl GSubtitlerWindow {
         self.run_qc_checks();
     }
 
+    fn check_invalid_timestamps(&self) {
+        let imp = self.imp();
+        let entries = imp.subtitle_entries.borrow();
+        let count = entries.iter().filter(|e| e.start_ms == 0 && e.end_ms == 0).count();
+        app_log!("[qc:invalid-ts] {} subs checked, {} with 00:00:00,000 timestamps", entries.len(), count);
+
+        if let Some(ref row) = *imp.invalid_ts_status_row.borrow() {
+            if entries.is_empty() {
+                row.set_title("No subtitle loaded");
+            } else if count == 0 {
+                row.set_title("All timestamps valid");
+            } else {
+                row.set_title(&format!("{} sub{} at 00:00:00,000", count, if count == 1 { "" } else { "s" }));
+            }
+        }
+        if let Some(ref icon) = *imp.invalid_ts_status_icon.borrow() {
+            if entries.is_empty() {
+                icon.set_visible(false);
+            } else if count == 0 {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-check-symbolic"));
+                icon.remove_css_class("error");
+                icon.remove_css_class("dim-label");
+                icon.add_css_class("success");
+            } else {
+                icon.set_visible(true);
+                icon.set_icon_name(Some("gsubtitler-error-symbolic"));
+                icon.remove_css_class("success");
+                icon.remove_css_class("dim-label");
+                icon.add_css_class("error");
+            }
+        }
+        if let Some(ref btn) = *imp.fix_invalid_ts_button.borrow() {
+            btn.set_sensitive(count > 0);
+        }
+    }
+
     fn check_overlaps(&self) {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
@@ -2423,7 +2460,9 @@ impl GSubtitlerWindow {
         } else {
             let mut flags = vec![false; entries.len()];
             for i in 0..entries.len() {
+                if entries[i].start_ms == 0 && entries[i].end_ms == 0 { continue; }
                 for j in (i + 1)..entries.len() {
+                    if entries[j].start_ms == 0 && entries[j].end_ms == 0 { continue; }
                     let gap = entries[j].start_ms.saturating_sub(entries[i].end_ms);
                     if entries[i].end_ms > entries[j].start_ms {
                         if !flags[i] || !flags[j] {
@@ -2492,6 +2531,7 @@ impl GSubtitlerWindow {
 
         let mut count = 0usize;
         for (i, entry) in entries.iter().enumerate() {
+            if entry.start_ms == 0 && entry.end_ms == 0 { continue; }
             for line in entry.text.lines() {
                 if line.len() > threshold {
                     app_log!("[qc:chars] #{} line has {} chars (threshold {}): \"{}\"", i + 1, line.len(), threshold, line);
@@ -2545,6 +2585,7 @@ impl GSubtitlerWindow {
         let mut count = 0usize;
         let mut flags = vec![false; entries.len()];
         for (i, entry) in entries.iter().enumerate() {
+            if entry.start_ms == 0 && entry.end_ms == 0 { continue; }
             let line_count = entry.text.lines().count();
             if line_count > 2 {
                 app_log!("[qc:lines] #{} has {} lines", i + 1, line_count);
@@ -2596,6 +2637,7 @@ impl GSubtitlerWindow {
         let min_ms = crate::settings::SETTINGS.lock().unwrap().min_subtitle_duration_ms as u64;
 
         let count = entries.iter().enumerate().filter(|(i, entry)| {
+            if entry.start_ms == 0 && entry.end_ms == 0 { return false; }
             let dur = entry.end_ms.saturating_sub(entry.start_ms);
             if dur < min_ms {
                 app_log!("[qc:min-dur] #{} duration={}ms (< {}ms)", i + 1, dur, min_ms);
@@ -2639,6 +2681,7 @@ impl GSubtitlerWindow {
         let max_ms = crate::settings::SETTINGS.lock().unwrap().max_subtitle_duration_ms as u64;
 
         let count = entries.iter().enumerate().filter(|(i, entry)| {
+            if entry.start_ms == 0 && entry.end_ms == 0 { return false; }
             let dur = entry.end_ms.saturating_sub(entry.start_ms);
             if dur > max_ms {
                 app_log!("[qc:max-dur] #{} duration={}ms (> {}ms)", i + 1, dur, max_ms);
@@ -2811,6 +2854,7 @@ impl GSubtitlerWindow {
 
     pub(crate) fn run_qc_checks(&self) {
         // Run individual checks (update their status rows/icons)
+        self.check_invalid_timestamps();
         self.check_char_counts();
         self.check_overlaps();
         self.check_line_counts();
@@ -2823,11 +2867,20 @@ impl GSubtitlerWindow {
         let filter = imp.qc_filter_mode.get();
 
         // Build per-check flags
+        let mut invalid_ts_flags = vec![false; len];
+        for (i, entry) in entries.iter().enumerate() {
+            if entry.start_ms == 0 && entry.end_ms == 0 {
+                invalid_ts_flags[i] = true;
+            }
+        }
+
         const MIN_GAP_MS: u64 = 80;
         let mut overlap_flags = vec![false; len];
         if len >= 2 {
             for i in 0..len {
+                if invalid_ts_flags[i] { continue; }
                 for j in (i + 1)..len {
+                    if invalid_ts_flags[j] { continue; }
                     let gap = entries[j].start_ms.saturating_sub(entries[i].end_ms);
                     if entries[i].end_ms > entries[j].start_ms || gap < MIN_GAP_MS {
                         overlap_flags[i] = true;
@@ -2841,6 +2894,7 @@ impl GSubtitlerWindow {
 
         let mut line_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
+            if invalid_ts_flags[i] { continue; }
             if entry.text.lines().count() > 2 {
                 line_flags[i] = true;
             }
@@ -2850,6 +2904,7 @@ impl GSubtitlerWindow {
         let char_threshold = if imp.char_fix_applied.get() { max_chars + 3 } else { max_chars };
         let mut char_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
+            if invalid_ts_flags[i] { continue; }
             if entry.text.lines().any(|l| l.len() > char_threshold) {
                 char_flags[i] = true;
             }
@@ -2862,6 +2917,7 @@ impl GSubtitlerWindow {
         let mut min_dur_flags = vec![false; len];
         let mut max_dur_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
+            if invalid_ts_flags[i] { continue; }
             let dur = entry.end_ms.saturating_sub(entry.start_ms);
             if dur < min_dur_ms { min_dur_flags[i] = true; }
             if dur > max_dur_ms { max_dur_flags[i] = true; }
@@ -2877,7 +2933,8 @@ impl GSubtitlerWindow {
                         3 => char_flags[i],
                         4 => min_dur_flags[i],
                         5 => max_dur_flags[i],
-                        _ => overlap_flags[i] || line_flags[i] || char_flags[i] || min_dur_flags[i] || max_dur_flags[i],
+                        6 => invalid_ts_flags[i],
+                        _ => invalid_ts_flags[i] || overlap_flags[i] || line_flags[i] || char_flags[i] || min_dur_flags[i] || max_dur_flags[i],
                     };
                     if flagged {
                         row.add_css_class("qc-issue-row");
@@ -2892,7 +2949,7 @@ impl GSubtitlerWindow {
         let total = {
             let mut any = vec![false; len];
             for i in 0..len {
-                any[i] = overlap_flags[i] || line_flags[i] || char_flags[i] || min_dur_flags[i] || max_dur_flags[i];
+                any[i] = invalid_ts_flags[i] || overlap_flags[i] || line_flags[i] || char_flags[i] || min_dur_flags[i] || max_dur_flags[i];
             }
             any.iter().filter(|&&f| f).count()
         };
@@ -2918,6 +2975,35 @@ impl GSubtitlerWindow {
         if let Some(ref dot) = *imp.qc_tab_dot.borrow() {
             dot.set_visible(total > 0);
         }
+    }
+
+    pub(crate) fn fix_invalid_timestamps(&self) {
+        let imp = self.imp();
+        let indices: Vec<usize> = {
+            let entries = imp.subtitle_entries.borrow();
+            entries.iter().enumerate()
+                .filter(|(_, e)| e.start_ms == 0 && e.end_ms == 0)
+                .map(|(i, _)| i)
+                .collect()
+        };
+        let count = indices.len();
+        if count == 0 { return; }
+        app_log!("[qc:fix-invalid-ts] Deleting {} subtitle(s) with 00:00:00,000 timestamps...", count);
+
+        // Remove from end to preserve earlier indices
+        for &idx in indices.iter().rev() {
+            imp.subtitle_entries.borrow_mut().remove(idx);
+        }
+        // Reset sync points since indices are now invalid
+        imp.sync_points.borrow_mut().clear();
+        self.update_sync_ui();
+
+        self.rebuild_subtitle_list();
+        self.write_temp_and_reload_mpv();
+        self.mark_subtitle_modified();
+        self.run_qc_checks();
+        self.show_toast(&format!("Deleted {} invalid timestamp sub{}", count, if count == 1 { "" } else { "s" }));
+        app_log!("[qc:fix-invalid-ts] Done — deleted {} subs", count);
     }
 
     pub(crate) fn fix_overlaps(&self) {
