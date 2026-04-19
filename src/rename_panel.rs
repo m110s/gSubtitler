@@ -457,6 +457,8 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
     // Pattern: "101 - Title" → S01E01, "212 - Title" → S02E12
     // First digit = season, last two = episode. Must be at start, followed by non-digit or end.
     let re_numeric = Regex::new(r"^(\d)(\d{2})(?:\D|$)").unwrap();
+    // Pattern: "part1", "part_1", "part-1", "part.1", "part 1" → episode number only
+    let re_part = Regex::new(r"(?i)part[-_.\s]?(\d+)").unwrap();
 
     let video_exts = ["mkv", "mp4", "avi", "mov", "wmv", "m4v", "ts"];
     let sub_exts = ["srt", "ass", "ssa", "vtt"];
@@ -493,6 +495,9 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
     // Build lookup 3: normalized movie title → video_path (fuzzy movie matching)
     let mut movie_title_map: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
 
+    // part_number → video_path for videos named with Part.N (matched against S##E## subtitles)
+    let mut video_part_map: std::collections::HashMap<u32, PathBuf> = std::collections::HashMap::new();
+
     for vp in &video_files {
         let stem = vp.file_stem().unwrap_or_default().to_string_lossy();
         video_stem_map.insert(stem.to_lowercase(), vp.clone());
@@ -501,6 +506,10 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
             let (s, e) = se_from_caps(&caps);
             let key = format!("S{:02}E{:02}", s, e);
             video_map.insert(key, vp.clone());
+        } else if let Some(caps) = re_part.captures(&stem) {
+            // Video has Part.N — map part number → video path
+            let n: u32 = caps[1].parse().unwrap_or(0);
+            video_part_map.insert(n, vp.clone());
         } else {
             // Movie (no episode pattern): add to normalized title map
             let normalized = normalize_movie_title(&stem);
@@ -599,6 +608,110 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                         caps[2].parse::<u32>().unwrap_or(0)
                     );
                     if let Some(video_path) = numeric_video_map.get(&key) {
+                        let video_stem = video_path
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        let target_name = format!("{}.{}", video_stem, sub_ext);
+
+                        let sub_name = sub_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        if sub_name == target_name {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: Some(video_path.clone()),
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: true,
+                            };
+                        }
+
+                        let target_path =
+                            sub_path.parent().unwrap_or(Path::new("/")).join(&target_name);
+                        if target_path.exists() {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: None,
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: false,
+                            };
+                        }
+
+                        return RenamePair {
+                            subtitle_path: sub_path,
+                            video_path: Some(video_path.clone()),
+                            target_name: Some(target_name),
+                            is_matched: true,
+                            is_already_correct: false,
+                        };
+                    }
+                }
+            }
+
+            // ── Algorithm 1.6: part1/part2 subtitle → S##E## video ──────────
+            // Directly search video_map (S##E## only) for matching episode number.
+            if !video_map.is_empty() {
+                if let Some(caps) = re_part.captures(&*sub_stem) {
+                    let ep: u32 = caps[1].parse().unwrap_or(0);
+                    let ep_suffix = format!("E{:02}", ep);
+                    if let Some(video_path) = video_map.iter()
+                        .find(|(k, _)| k.ends_with(&ep_suffix))
+                        .map(|(_, v)| v) {
+                        let video_stem = video_path
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        let target_name = format!("{}.{}", video_stem, sub_ext);
+
+                        let sub_name = sub_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        if sub_name == target_name {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: Some(video_path.clone()),
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: true,
+                            };
+                        }
+
+                        let target_path =
+                            sub_path.parent().unwrap_or(Path::new("/")).join(&target_name);
+                        if target_path.exists() {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: None,
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: false,
+                            };
+                        }
+
+                        return RenamePair {
+                            subtitle_path: sub_path,
+                            video_path: Some(video_path.clone()),
+                            target_name: Some(target_name),
+                            is_matched: true,
+                            is_already_correct: false,
+                        };
+                    }
+                }
+            }
+
+            // ── Algorithm 1.7: subtitle has S##E##, video has Part.N ─────────
+            if !video_part_map.is_empty() {
+                if let Some(caps) = re.captures(&*sub_stem) {
+                    let (_, e) = se_from_caps(&caps);
+                    if let Some(video_path) = video_part_map.get(&e) {
                         let video_stem = video_path
                             .file_stem()
                             .unwrap_or_default()
