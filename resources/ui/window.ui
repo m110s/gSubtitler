@@ -442,14 +442,35 @@
                         <property name="margin-start">12</property>
                         <property name="margin-end">12</property>
 
+                        <!-- Source selector -->
+                        <child>
+                          <object class="AdwToggleGroup" id="sub_source_group">
+                            <property name="hexpand">true</property>
+                            <property name="homogeneous">true</property>
+                            <child>
+                              <object class="AdwToggle" id="sub_source_titlovi_toggle">
+                                <property name="label">Titlovi.com</property>
+                                <property name="name">titlovi</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwToggle" id="sub_source_osub_toggle">
+                                <property name="label">OpenSubtitles</property>
+                                <property name="name">osub</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
                         <!-- Title -->
                         <child>
                           <object class="GtkLabel">
                             <property name="label">Title</property>
                             <property name="xalign">0</property>
+                            <property name="margin-top">8</property>
                             <property
                                                             name="tooltip-text"
-                                                        >Search query for OpenSubtitles. Auto-filled from video filename. Click the pencil icon to edit manually.</property>
+                                                        >Search query. Auto-filled from video filename. Click the pencil icon to edit manually.</property>
                             <style><class name="heading" /></style>
                           </object>
                         </child>

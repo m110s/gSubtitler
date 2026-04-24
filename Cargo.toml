@@ -22,6 +22,9 @@ libloading = "0.8"
 # HTTP client (blocking, for OpenSubtitles API)
 ureq = { version = "2", features = ["json"] }
 
+# ZIP extraction (Titlovi.com downloads)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
 # Utilities
 regex = "1.0"
 dirs = "5.0"

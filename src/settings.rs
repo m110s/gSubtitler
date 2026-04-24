@@ -35,6 +35,14 @@ pub struct AppSettings {
     pub opensubtitles_api_key: String,
     pub opensubtitles_languages: String,
 
+    // Titlovi.com
+    pub titlovi_username: String,
+    pub titlovi_password: String,
+    pub titlovi_token: String,
+    pub titlovi_token_expires: i64, // Unix timestamp, 0 = no token
+    pub titlovi_user_id: i64,
+    pub titlovi_languages: String, // pipe-separated: "Srpski|Hrvatski|Engleski"
+
     // QC
     pub max_chars_per_line: u32,
     pub min_subtitle_duration_ms: u32,
@@ -73,6 +81,12 @@ impl Default for AppSettings {
             vad_threads: 0,
             opensubtitles_api_key: String::new(),
             opensubtitles_languages: "sr,hr,en".to_string(),
+            titlovi_username: String::new(),
+            titlovi_password: String::new(),
+            titlovi_token: String::new(),
+            titlovi_token_expires: 0,
+            titlovi_user_id: 0,
+            titlovi_languages: "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string(),
             hwdec: "auto".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
@@ -108,7 +122,12 @@ impl AppSettings {
         let path = Self::config_path();
         if path.exists() {
             if let Ok(content) = std::fs::read_to_string(&path) {
-                if let Ok(settings) = serde_json::from_str::<Self>(&content) {
+                if let Ok(mut settings) = serde_json::from_str::<Self>(&content) {
+                    if settings.titlovi_languages == "Srpski|Hrvatski|Engleski" {
+                        settings.titlovi_languages =
+                            "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string();
+                        settings.save();
+                    }
                     return settings;
                 }
             }

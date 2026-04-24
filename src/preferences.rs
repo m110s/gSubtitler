@@ -846,6 +846,65 @@ fn build_subtitle_page(
     osub_group.add(&lang_row);
     page.add(&osub_group);
 
+    // ── Titlovi.com ────────────────────────────────────────────────────────────
+    let titlovi_group = adw::PreferencesGroup::builder()
+        .title("Titlovi.com")
+        .description("Username and password for titlovi.com subtitle search and download")
+        .build();
+
+    let username_row = adw::EntryRow::builder()
+        .title("Username")
+        .text(&settings.titlovi_username)
+        .show_apply_button(true)
+        .build();
+
+    username_row.connect_apply(|row| {
+        let val = row.text().to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.titlovi_username = val;
+            // Clear cached token when credentials change
+            s.titlovi_token = String::new();
+            s.titlovi_token_expires = 0;
+            s.save();
+        }
+    });
+
+    let password_row = adw::PasswordEntryRow::builder()
+        .title("Password")
+        .text(&settings.titlovi_password)
+        .show_apply_button(true)
+        .build();
+
+    password_row.connect_apply(|row| {
+        let val = row.text().to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.titlovi_password = val;
+            s.titlovi_token = String::new();
+            s.titlovi_token_expires = 0;
+            s.save();
+        }
+    });
+
+    let titlovi_lang_row = adw::EntryRow::builder()
+        .title("Languages")
+        .text(&settings.titlovi_languages)
+        .show_apply_button(true)
+        .build();
+    titlovi_lang_row.set_tooltip_text(Some("Pipe-separated native names. Options: Srpski (Serbian Latin), Cirilica (Serbian Cyrillic), Hrvatski (Croatian), Bosanski (Bosnian), Crnogorski (Montenegrin), Slovenski (Slovenian), Makedonski (Macedonian), Engleski (English)"));
+
+    titlovi_lang_row.connect_apply(|row| {
+        let val = row.text().to_string();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.titlovi_languages = val;
+            s.save();
+        }
+    });
+
+    titlovi_group.add(&username_row);
+    titlovi_group.add(&password_row);
+    titlovi_group.add(&titlovi_lang_row);
+    page.add(&titlovi_group);
+
     page
 }
 

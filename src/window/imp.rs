@@ -169,6 +169,11 @@ pub struct GSubtitlerWindow {
     pub auto_sync_fps_result: RefCell<Option<crate::utils::FpsSyncResult>>,
     pub auto_sync_piecewise_result: RefCell<Option<crate::utils::PiecewiseResult>>,
 
+    // Subtitle search tab — source selector + shared UI
+    pub sub_source_group: RefCell<Option<adw::ToggleGroup>>,
+    /// 0 = OpenSubtitles, 1 = Titlovi.com
+    pub sub_source: Cell<u8>,
+
     // OpenSubtitles tab
     pub osub_search_label: RefCell<Option<gtk::Label>>,
     pub osub_search_entry: RefCell<Option<gtk::Entry>>,
@@ -180,6 +185,9 @@ pub struct GSubtitlerWindow {
     pub osub_status_label: RefCell<Option<gtk::Label>>,
     pub osub_results: RefCell<Vec<crate::opensubtitles::SubtitleResult>>,
     pub osub_video_hash: RefCell<Option<String>>,
+
+    // Titlovi.com results
+    pub titlovi_results: RefCell<Vec<crate::titlovi::TitloviResult>>,
 
     // QC badge in subtitle header
     pub qc_badge_label: RefCell<Option<gtk::Label>>,
@@ -337,6 +345,8 @@ impl Default for GSubtitlerWindow {
             auto_sync_offset_ms: Cell::new(None),
             auto_sync_fps_result: RefCell::new(None),
             auto_sync_piecewise_result: RefCell::new(None),
+            sub_source_group: RefCell::new(None),
+            sub_source: Cell::new(1), // default: Titlovi.com
             osub_search_label: RefCell::new(None),
             osub_search_entry: RefCell::new(None),
             osub_search_edit_btn: RefCell::new(None),
@@ -347,6 +357,7 @@ impl Default for GSubtitlerWindow {
             osub_status_label: RefCell::new(None),
             osub_results: RefCell::new(Vec::new()),
             osub_video_hash: RefCell::new(None),
+            titlovi_results: RefCell::new(Vec::new()),
             qc_badge_label: RefCell::new(None),
             qc_filter_revealer: RefCell::new(None),
             qc_tab_dot: RefCell::new(None),
@@ -2062,6 +2073,29 @@ impl ObjectImpl for GSubtitlerWindow {
             self.save_subtitle_btn.replace(Some(btn));
         }
 
+        // ── Source selector ────────────────────────────────────
+        if let Some(group) = builder.object::<adw::ToggleGroup>("sub_source_group") {
+            group.set_active_name(Some("titlovi"));
+            let window_weak = obj.downgrade();
+            group.connect_active_name_notify(move |g| {
+                if let Some(w) = window_weak.upgrade() {
+                    let imp = w.imp();
+                    let name = g.active_name().map(|s| s.to_string()).unwrap_or_default();
+                    let (src, label) = if name == "titlovi" {
+                        (1u8, "Search Titlovi.com")
+                    } else {
+                        (0u8, "Search OpenSubtitles")
+                    };
+                    imp.sub_source.set(src);
+                    if let Some(ref sb) = *imp.osub_search_btn.borrow() {
+                        sb.set_label(label);
+                    }
+                    w.osub_clear_results();
+                }
+            });
+            self.sub_source_group.replace(Some(group));
+        }
+
         // ── OpenSubtitles tab ──────────────────────────────────
         if let Some(label) = builder.object::<gtk::Label>("osub_search_label") {
             self.osub_search_label.replace(Some(label));
@@ -2133,6 +2167,8 @@ impl ObjectImpl for GSubtitlerWindow {
             self.osub_results_list.replace(Some(list));
         }
         if let Some(btn) = builder.object::<gtk::Button>("osub_search_btn") {
+            // Default source is Titlovi.com
+            btn.set_label("Search Titlovi.com");
             let window_weak = obj.downgrade();
             btn.connect_clicked(move |_| {
                 if let Some(window) = window_weak.upgrade() {

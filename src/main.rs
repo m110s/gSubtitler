@@ -7,6 +7,7 @@ mod application;
 mod mpv_engine;
 mod preferences;
 mod opensubtitles;
+mod titlovi;
 mod settings;
 mod utils;
 mod window;

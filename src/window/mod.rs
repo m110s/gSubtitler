@@ -3618,24 +3618,6 @@ impl GSubtitlerWindow {
 
     // ── OpenSubtitles ──────────────────────────────────────────
 
-    /// Clear OpenSubtitles search results and restore placeholder.
-    fn osub_clear_results(&self) {
-        let imp = self.imp();
-        imp.osub_results.replace(Vec::new());
-        if let Some(ref list) = *imp.osub_results_list.borrow() {
-            while let Some(child) = list.first_child() {
-                list.remove(&child);
-            }
-        }
-        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-        if let Some(ref label) = *imp.osub_status_label.borrow() {
-            label.set_text("Press Search button to get results.");
-            label.set_tooltip_text(None::<&str>);
-        }
-    }
-
     /// Auto-fill the search entry and compute hash when video loads.
     pub fn osub_on_video_loaded(&self, video_path: &str) {
         let imp = self.imp();
@@ -3747,9 +3729,31 @@ impl GSubtitlerWindow {
         }
     }
 
-    /// Search OpenSubtitles for subtitles.
+    /// Clear results list and reset download button.
+    pub fn osub_clear_results(&self) {
+        let imp = self.imp();
+        *imp.osub_results.borrow_mut() = Vec::new();
+        *imp.titlovi_results.borrow_mut() = Vec::new();
+        if let Some(ref list) = *imp.osub_results_list.borrow() {
+            while let Some(child) = list.first_child() {
+                list.remove(&child);
+            }
+        }
+        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref label) = *imp.osub_status_label.borrow() {
+            label.set_text("Press Search button to get results.");
+        }
+    }
+
+    /// Search — dispatches to OpenSubtitles or Titlovi.com based on selected source.
     pub fn osub_search(&self) {
         let imp = self.imp();
+        if imp.sub_source.get() == 1 {
+            self.titlovi_search();
+            return;
+        }
 
         let api_key = crate::settings::SETTINGS.lock().unwrap().opensubtitles_api_key.clone();
         if api_key.is_empty() {
@@ -3877,9 +3881,13 @@ impl GSubtitlerWindow {
         }
     }
 
-    /// Download selected subtitle from OpenSubtitles.
+    /// Download — dispatches to OpenSubtitles or Titlovi.com based on selected source.
     pub fn osub_download(&self) {
         let imp = self.imp();
+        if imp.sub_source.get() == 1 {
+            self.titlovi_download();
+            return;
+        }
 
         let api_key = crate::settings::SETTINGS.lock().unwrap().opensubtitles_api_key.clone();
         if api_key.is_empty() {
@@ -3946,12 +3954,10 @@ impl GSubtitlerWindow {
 
         match result {
             Ok((content, filename)) => {
-                // Save to video's folder, named after the video file (fallback to original name in temp dir)
                 let video_path = imp.current_video_path_thumb.borrow().clone();
                 let (save_dir, save_name) = if let Some(ref vp) = video_path {
                     let vp = std::path::Path::new(vp);
                     let dir = vp.parent().map(|d| d.to_path_buf()).unwrap_or_else(std::env::temp_dir);
-                    // Use video stem + subtitle extension (e.g. .srt)
                     let ext = std::path::Path::new(&filename)
                         .extension()
                         .and_then(|e| e.to_str())
@@ -3988,5 +3994,510 @@ impl GSubtitlerWindow {
                 self.show_toast("Download failed");
             }
         }
+    }
+
+    // ── Titlovi.com ────────────────────────────────────────────────────────────
+
+    fn titlovi_search(&self) {
+        let imp = self.imp();
+
+        let (username, password) = {
+            let s = crate::settings::SETTINGS.lock().unwrap();
+            (s.titlovi_username.clone(), s.titlovi_password.clone())
+        };
+        if username.is_empty() || password.is_empty() {
+            self.show_toast("Titlovi.com username and password required — add them in Preferences → Subtitles");
+            if let Some(ref label) = *imp.osub_status_label.borrow() {
+                label.set_text("Add Titlovi.com username and password in Preferences → Subtitles.");
+            }
+            return;
+        }
+
+        let query = {
+            let entry_visible = imp.osub_search_entry.borrow().as_ref()
+                .map_or(false, |e| gtk::prelude::WidgetExt::is_visible(e));
+            if entry_visible {
+                imp.osub_search_entry.borrow().as_ref()
+                    .map(|e| e.text().to_string()).unwrap_or_default()
+            } else {
+                imp.osub_search_label.borrow().as_ref()
+                    .map(|l| l.text().to_string()).unwrap_or_default()
+            }
+        };
+
+        if query.is_empty() {
+            self.show_toast("Enter a search query or load a video first");
+            return;
+        }
+
+        let languages = crate::settings::SETTINGS.lock().unwrap().titlovi_languages.clone();
+
+        let query = crate::titlovi::clean_query(&query);
+        app_log!("[Titlovi] Cleaned query: {}", query);
+
+        if let Some(ref label) = *imp.osub_status_label.borrow() {
+            label.set_text("Searching Titlovi.com…");
+        }
+        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+
+        let params = crate::titlovi::SearchParams { query, languages, season: None, episode: None };
+        let result_slot: Arc<Mutex<Option<Result<Vec<crate::titlovi::TitloviResult>, String>>>> =
+            Arc::new(Mutex::new(None));
+        let result_slot2 = result_slot.clone();
+        std::thread::spawn(move || {
+            let r = crate::titlovi::search(&params).map_err(|e| e.to_string());
+            *result_slot2.lock().unwrap() = Some(r);
+        });
+
+        let window_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            if result_slot.lock().unwrap().is_none() {
+                return glib::ControlFlow::Continue;
+            }
+            let result = result_slot.lock().unwrap().take().unwrap();
+            if let Some(window) = window_weak.upgrade() {
+                window.titlovi_on_search_result(result.map_err(|e| anyhow::anyhow!(e)));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn titlovi_on_search_result(&self, result: Result<Vec<crate::titlovi::TitloviResult>, anyhow::Error>) {
+        let imp = self.imp();
+        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
+            btn.set_sensitive(true);
+        }
+        match result {
+            Ok(results) => {
+                if let Some(ref label) = *imp.osub_status_label.borrow() {
+                    label.set_text(&format!("{} results found", results.len()));
+                }
+                self.titlovi_populate_results(&results);
+                *imp.titlovi_results.borrow_mut() = results;
+            }
+            Err(e) => {
+                app_log!("[Titlovi] Search error: {}", e);
+                if let Some(ref label) = *imp.osub_status_label.borrow() {
+                    let err_text = format!("Error: {}", e);
+                    label.set_text(&err_text);
+                    label.set_tooltip_text(Some(&err_text));
+                }
+            }
+        }
+    }
+
+    fn titlovi_populate_results(&self, results: &[crate::titlovi::TitloviResult]) {
+        let imp = self.imp();
+        let list = match *imp.osub_results_list.borrow() {
+            Some(ref l) => l.clone(),
+            None => return,
+        };
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
+        }
+        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        for (i, sub) in results.iter().enumerate() {
+            let row = adw::ActionRow::new();
+            row.set_title(&sub.release);
+
+            let ep_info = if sub.season > 0 && sub.episode > 0 {
+                format!("S{:02}E{:02} · ", sub.season, sub.episode)
+            } else if sub.year > 0 {
+                format!("{} · ", sub.year)
+            } else {
+                String::new()
+            };
+            let subtitle_info = format!(
+                "{}{} · {} downloads · ★ {:.1}",
+                ep_info, sub.language, sub.download_count, sub.rating
+            );
+            row.set_subtitle(&subtitle_info);
+
+            unsafe { row.set_data("titlovi_index", i); }
+            list.append(&row);
+        }
+    }
+
+    fn titlovi_download(&self) {
+        let imp = self.imp();
+
+        let list = match *imp.osub_results_list.borrow() {
+            Some(ref l) => l.clone(),
+            None => return,
+        };
+        let selected = match list.selected_row() {
+            Some(row) => row,
+            None => { self.show_toast("Select a subtitle first"); return; }
+        };
+        let index = unsafe { selected.data::<usize>("titlovi_index") }
+            .map(|p| unsafe { *p.as_ref() })
+            .unwrap_or(0);
+
+        let results = imp.titlovi_results.borrow();
+        let sub = match results.get(index) {
+            Some(s) => s.clone(),
+            None => return,
+        };
+        drop(results);
+
+        if let Some(ref label) = *imp.osub_status_label.borrow() {
+            label.set_text("Downloading ZIP…");
+        }
+        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+
+        let result_slot: Arc<Mutex<Option<Result<Vec<(String, Vec<u8>)>, String>>>> =
+            Arc::new(Mutex::new(None));
+        let result_slot2 = result_slot.clone();
+        std::thread::spawn(move || {
+            let r = crate::titlovi::download_zip(&sub).map_err(|e| e.to_string());
+            *result_slot2.lock().unwrap() = Some(r);
+        });
+
+        let window_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            if result_slot.lock().unwrap().is_none() {
+                return glib::ControlFlow::Continue;
+            }
+            let result = result_slot.lock().unwrap().take().unwrap();
+            if let Some(window) = window_weak.upgrade() {
+                if let Some(ref btn) = *window.imp().osub_download_btn.borrow() {
+                    btn.set_sensitive(true);
+                }
+                match result {
+                    Ok(files) => window.show_zip_picker_dialog(files),
+                    Err(e) => {
+                        app_log!("[Titlovi] Download error: {}", e);
+                        if let Some(ref label) = *window.imp().osub_status_label.borrow() {
+                            label.set_text(&format!("Error: {}", e));
+                        }
+                        window.show_toast("Download failed");
+                    }
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn show_zip_picker_dialog(&self, files: Vec<(String, Vec<u8>)>) {
+        use gtk::prelude::*;
+
+        let (kind, entries) = crate::titlovi::analyze_zip_entries(files);
+
+        // Single file — load directly without dialog
+        if kind == crate::titlovi::ZipContents::Single {
+            if let Some(entry) = entries.into_iter().next() {
+                self.titlovi_save_and_load_single(&entry.filename, entry.bytes);
+            }
+            return;
+        }
+
+        let imp = self.imp();
+        let video_path = imp.current_video_path_thumb.borrow().clone();
+        let default_folder = video_path.as_deref()
+            .and_then(|p| std::path::Path::new(p).parent())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(std::env::temp_dir);
+
+        // Detect unique variants for dropdown
+        let unique_variants: Vec<String> = {
+            let mut seen = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for e in &entries {
+                if !e.variant.is_empty() && seen.insert(e.variant.clone()) {
+                    out.push(e.variant.clone());
+                }
+            }
+            out
+        };
+        let has_variants = unique_variants.len() > 1;
+
+        // --- Build dialog ---
+        let dialog = adw::Window::builder()
+            .title("ZIP Contents")
+            .modal(true)
+            .default_width(480)
+            .default_height(500)
+            .resizable(true)
+            .build();
+
+        if let Some(parent) = self.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
+            dialog.set_transient_for(Some(&parent));
+        }
+
+        let toolbar_view = adw::ToolbarView::new();
+        let header = adw::HeaderBar::new();
+        header.set_title_widget(Some(&adw::WindowTitle::builder().title("ZIP Contents").build()));
+        toolbar_view.add_top_bar(&header);
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        content.set_margin_start(16);
+        content.set_margin_end(16);
+        content.set_margin_top(12);
+        content.set_margin_bottom(12);
+
+        // Variant selector (only if multiple variants detected)
+        let variant_combo = gtk::DropDown::from_strings(
+            &unique_variants.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        );
+        if has_variants {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let lbl = gtk::Label::new(Some("Encoding variant:"));
+            lbl.set_hexpand(true);
+            lbl.set_xalign(0.0);
+            row.append(&lbl);
+            row.append(&variant_combo);
+            content.append(&row);
+        }
+
+        // File list with checkboxes
+        let entries_rc = std::rc::Rc::new(std::cell::RefCell::new(entries));
+        let list_box = gtk::ListBox::new();
+        list_box.set_selection_mode(gtk::SelectionMode::None);
+
+        let check_widgets: std::rc::Rc<std::cell::RefCell<Vec<gtk::CheckButton>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+
+        for (i, entry) in entries_rc.borrow().iter().enumerate() {
+            let row = adw::ActionRow::new();
+            row.set_title(&entry.filename);
+            if !entry.episode_key.is_empty() {
+                row.set_subtitle(&entry.episode_key);
+            }
+            let check = gtk::CheckButton::new();
+            check.set_active(entry.selected);
+            check.set_valign(gtk::Align::Center);
+            unsafe { check.set_data("entry_index", i); }
+            let entries_rc2 = entries_rc.clone();
+            check.connect_toggled(move |cb| {
+                let active = cb.is_active();
+                let idx = unsafe { cb.data::<usize>("entry_index") }
+                    .map(|p| unsafe { *p.as_ref() }).unwrap_or(0);
+                if let Ok(mut ents) = entries_rc2.try_borrow_mut() {
+                    if let Some(e) = ents.get_mut(idx) {
+                        e.selected = active;
+                    }
+                }
+            });
+            row.add_prefix(&check);
+            check_widgets.borrow_mut().push(check);
+            list_box.append(&row);
+        }
+
+        // Update checkboxes when variant changes
+        if has_variants {
+            let entries_rc2 = entries_rc.clone();
+            let checks_rc = check_widgets.clone();
+            let variants_clone = unique_variants.clone();
+            variant_combo.connect_selected_notify(move |combo| {
+                let sel_idx = combo.selected() as usize;
+                let sel_variant = variants_clone.get(sel_idx).cloned().unwrap_or_default();
+                let ents = entries_rc2.borrow();
+                let checks = checks_rc.borrow();
+                for (i, entry) in ents.iter().enumerate() {
+                    let active = entry.variant == sel_variant || sel_variant.is_empty();
+                    if let Some(cb) = checks.get(i) {
+                        cb.set_active(active);
+                    }
+                }
+            });
+        }
+
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .vexpand(true)
+            .child(&list_box)
+            .build();
+        let list_frame = gtk::Frame::new(None);
+        list_frame.add_css_class("view");
+        list_frame.add_css_class("card");
+        list_frame.set_child(Some(&scroll));
+        list_frame.set_vexpand(true);
+        content.append(&list_frame);
+
+        // Folder selector
+        let folder_rc = std::rc::Rc::new(std::cell::RefCell::new(default_folder.clone()));
+        let folder_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+
+        let folder_open_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let folder_icon = gtk::Image::from_icon_name("folder-symbolic");
+        let folder_lbl = gtk::Label::new(Some(&default_folder.to_string_lossy()));
+        folder_lbl.set_hexpand(true);
+        folder_lbl.set_xalign(0.0);
+        folder_lbl.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        folder_lbl.add_css_class("dim-label");
+        folder_open_box.append(&folder_icon);
+        folder_open_box.append(&folder_lbl);
+
+        let folder_open_btn = gtk::Button::builder()
+            .child(&folder_open_box)
+            .tooltip_text(default_folder.to_string_lossy())
+            .hexpand(true)
+            .build();
+        folder_open_btn.add_css_class("flat");
+
+        {
+            let folder_rc2 = folder_rc.clone();
+            folder_open_btn.connect_clicked(move |_| {
+                let path = folder_rc2.borrow().clone();
+                let file = gtk::gio::File::for_path(&path);
+                let launcher = gtk::FileLauncher::new(Some(&file));
+                launcher.launch(None::<&gtk::Window>, None::<&gtk::gio::Cancellable>, |_| {});
+            });
+        }
+
+        let folder_btn = gtk::Button::with_label("Change…");
+        folder_btn.add_css_class("flat");
+
+        {
+            let folder_rc2 = folder_rc.clone();
+            let folder_lbl2 = folder_lbl.clone();
+            let folder_open_btn2 = folder_open_btn.clone();
+            let dialog_weak = dialog.downgrade();
+            folder_btn.connect_clicked(move |_| {
+                let current = folder_rc2.borrow().clone();
+                let file_dialog = gtk::FileDialog::builder()
+                    .title("Choose folder")
+                    .modal(true)
+                    .initial_folder(&gtk::gio::File::for_path(&current))
+                    .build();
+                let folder_rc3 = folder_rc2.clone();
+                let folder_lbl3 = folder_lbl2.clone();
+                let folder_open_btn3 = folder_open_btn2.clone();
+                let parent = dialog_weak.upgrade().map(|w| w.upcast::<gtk::Window>());
+                file_dialog.select_folder(parent.as_ref(), None::<&gtk::gio::Cancellable>, move |result| {
+                    if let Ok(f) = result {
+                        if let Some(path) = f.path() {
+                            let path_str = path.to_string_lossy().to_string();
+                            *folder_rc3.borrow_mut() = path.clone();
+                            folder_lbl3.set_text(&path_str);
+                            folder_open_btn3.set_tooltip_text(Some(&path_str));
+                        }
+                    }
+                });
+            });
+        }
+
+        folder_box.append(&folder_open_btn);
+        folder_box.append(&folder_btn);
+        content.append(&folder_box);
+
+        // Buttons
+        let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        btn_box.set_homogeneous(true);
+        let cancel_btn = gtk::Button::with_label("Cancel");
+        let extract_btn = gtk::Button::with_label("Extract");
+        extract_btn.add_css_class("suggested-action");
+        btn_box.append(&cancel_btn);
+        btn_box.append(&extract_btn);
+        content.append(&btn_box);
+
+        toolbar_view.set_content(Some(&content));
+        dialog.set_content(Some(&toolbar_view));
+
+        // Cancel
+        {
+            let dialog_weak = dialog.downgrade();
+            cancel_btn.connect_clicked(move |_| {
+                if let Some(d) = dialog_weak.upgrade() { d.close(); }
+            });
+        }
+
+        // Extract
+        {
+            let dialog_weak = dialog.downgrade();
+            let entries_rc2 = entries_rc.clone();
+            let folder_rc2 = folder_rc.clone();
+            let window_weak = self.downgrade();
+            let is_season_pack = matches!(kind, crate::titlovi::ZipContents::SeasonPack | crate::titlovi::ZipContents::SeasonPackMultiEncoding);
+            let rename_first_to_video = matches!(kind, crate::titlovi::ZipContents::MultiEncoding);
+            extract_btn.connect_clicked(move |_| {
+                let ents = entries_rc2.borrow();
+                let selected: Vec<&crate::titlovi::ZipEntry> = ents.iter().filter(|e| e.selected).collect();
+                if selected.is_empty() {
+                    return;
+                }
+                let folder = folder_rc2.borrow().clone();
+
+                let video_stem: Option<String> = window_weak.upgrade().and_then(|w| {
+                    w.imp().current_video_path_thumb.borrow().as_ref().and_then(|vp| {
+                        std::path::Path::new(vp)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_string())
+                    })
+                });
+
+                let mut saved = Vec::new();
+                for (idx, entry) in selected.iter().enumerate() {
+                    let filename = if rename_first_to_video && idx == 0 && video_stem.is_some() {
+                        let ext = std::path::Path::new(&entry.filename)
+                            .extension().and_then(|e| e.to_str()).unwrap_or("srt");
+                        format!("{}.{}", video_stem.as_ref().unwrap(), ext)
+                    } else {
+                        entry.filename.clone()
+                    };
+                    let dest = folder.join(&filename);
+                    if let Err(e) = std::fs::write(&dest, &entry.bytes) {
+                        app_log!("[Titlovi] Failed to write {}: {}", filename, e);
+                    } else {
+                        saved.push(dest);
+                    }
+                }
+                if let Some(d) = dialog_weak.upgrade() { d.close(); }
+                if let Some(window) = window_weak.upgrade() {
+                    let first_saved = saved.first().cloned();
+                    let load_first = !is_season_pack && first_saved.is_some();
+                    if load_first {
+                        let path = first_saved.unwrap();
+                        window.load_subtitle(&path);
+                        if saved.len() > 1 {
+                            window.show_toast(&format!("Extracted {} subtitles, loaded: {}",
+                                saved.len(),
+                                path.file_name().unwrap_or_default().to_string_lossy()));
+                        } else {
+                            window.show_toast(&format!("Loaded: {}",
+                                path.file_name().unwrap_or_default().to_string_lossy()));
+                        }
+                    } else {
+                        window.show_toast(&format!("Extracted {} subtitles to folder", saved.len()));
+                        if let Some(ref label) = *window.imp().osub_status_label.borrow() {
+                            label.set_text(&format!("Extracted {} subtitles", saved.len()));
+                        }
+                    }
+                }
+            });
+        }
+
+        dialog.present();
+    }
+
+    fn titlovi_save_and_load_single(&self, filename: &str, bytes: Vec<u8>) {
+        let imp = self.imp();
+        let video_path = imp.current_video_path_thumb.borrow().clone();
+        let save_path = if let Some(ref vp) = video_path {
+            let vp = std::path::Path::new(vp);
+            let ext = std::path::Path::new(filename)
+                .extension().and_then(|e| e.to_str()).unwrap_or("srt");
+            let name = format!("{}.{}", vp.file_stem().and_then(|s| s.to_str()).unwrap_or("subtitle"), ext);
+            vp.parent().map(|d| d.to_path_buf()).unwrap_or_else(std::env::temp_dir).join(name)
+        } else {
+            std::env::temp_dir().join(filename)
+        };
+
+        if let Err(e) = std::fs::write(&save_path, &bytes) {
+            app_log!("[Titlovi] Failed to write subtitle: {}", e);
+            self.show_toast("Failed to save subtitle file");
+            return;
+        }
+        app_log!("[Titlovi] Saved single: {}", save_path.display());
+        self.load_subtitle(&save_path);
+        self.show_toast(&format!("Loaded: {}", filename));
     }
 }
