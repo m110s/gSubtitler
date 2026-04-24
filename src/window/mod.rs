@@ -4032,8 +4032,10 @@ impl GSubtitlerWindow {
 
         let languages = crate::settings::SETTINGS.lock().unwrap().titlovi_languages.clone();
 
-        let query = crate::titlovi::clean_query(&query);
-        app_log!("[Titlovi] Cleaned query: {}", query);
+        let cleaned = crate::titlovi::clean_query(&query);
+        let (show_query, season, episode) = crate::titlovi::parse_series(&cleaned);
+        app_log!("[Titlovi] Cleaned query: {} (show={:?} S={:?} E={:?})",
+                 cleaned, show_query, season, episode);
 
         if let Some(ref label) = *imp.osub_status_label.borrow() {
             label.set_text("Searching Titlovi.com…");
@@ -4042,13 +4044,47 @@ impl GSubtitlerWindow {
             btn.set_sensitive(false);
         }
 
-        let params = crate::titlovi::SearchParams { query, languages, season: None, episode: None };
+        let is_series = season.is_some() && episode.is_some();
         let result_slot: Arc<Mutex<Option<Result<Vec<crate::titlovi::TitloviResult>, String>>>> =
             Arc::new(Mutex::new(None));
         let result_slot2 = result_slot.clone();
+        let languages2 = languages.clone();
         std::thread::spawn(move || {
-            let r = crate::titlovi::search(&params).map_err(|e| e.to_string());
-            *result_slot2.lock().unwrap() = Some(r);
+            let r = if is_series {
+                // Episode search + season-pack search, merged
+                let params_ep = crate::titlovi::SearchParams {
+                    query: show_query.clone(),
+                    languages: languages.clone(),
+                    season,
+                    episode,
+                };
+                let params_pack = crate::titlovi::SearchParams {
+                    query: show_query.clone(),
+                    languages: languages2,
+                    season,
+                    episode: None,
+                };
+                match (crate::titlovi::search(&params_ep), crate::titlovi::search(&params_pack)) {
+                    (Ok(mut ep), Ok(pack)) => {
+                        let mut seen: std::collections::HashSet<i64> =
+                            ep.iter().map(|r| r.id).collect();
+                        for r in pack {
+                            if seen.insert(r.id) {
+                                ep.push(r);
+                            }
+                        }
+                        Ok(ep)
+                    }
+                    (Ok(r), Err(_)) | (Err(_), Ok(r)) => Ok(r),
+                    (Err(e1), Err(_)) => Err(e1),
+                }
+            } else {
+                let params = crate::titlovi::SearchParams {
+                    query: cleaned, languages, season, episode,
+                };
+                crate::titlovi::search(&params)
+            };
+            *result_slot2.lock().unwrap() = Some(r.map_err(|e| e.to_string()));
         });
 
         let window_weak = self.downgrade();
