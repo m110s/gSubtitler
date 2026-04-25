@@ -43,6 +43,20 @@ pub struct AppSettings {
     pub titlovi_user_id: i64,
     pub titlovi_languages: String, // pipe-separated: "Srpski|Hrvatski|Engleski"
 
+    // Titlovi.com — sorting (3 ordered priorities, each independently toggleable)
+    #[serde(default = "default_true")]
+    pub titlovi_sort1_enabled: bool,
+    #[serde(default = "default_sort1_mode")]
+    pub titlovi_sort1_mode: String, // "season_pack" | "episode"
+    #[serde(default = "default_true")]
+    pub titlovi_sort2_enabled: bool,
+    #[serde(default = "default_sort2_first_lang")]
+    pub titlovi_sort2_first_language: String, // "Srpski" | "Cirilica" | "Hrvatski" | "Bosanski" | "Engleski"
+    #[serde(default = "default_true")]
+    pub titlovi_sort3_enabled: bool,
+    #[serde(default = "default_sort3_mode")]
+    pub titlovi_sort3_mode: String, // "date" | "rating" | "downloads"
+
     // QC
     pub max_chars_per_line: u32,
     pub min_subtitle_duration_ms: u32,
@@ -67,6 +81,11 @@ pub struct AppSettings {
     pub sub_margin_y: u32,
 }
 
+fn default_true() -> bool { true }
+fn default_sort1_mode() -> String { "season_pack".to_string() }
+fn default_sort2_first_lang() -> String { "Srpski".to_string() }
+fn default_sort3_mode() -> String { "date".to_string() }
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -87,6 +106,12 @@ impl Default for AppSettings {
             titlovi_token_expires: 0,
             titlovi_user_id: 0,
             titlovi_languages: "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string(),
+            titlovi_sort1_enabled: true,
+            titlovi_sort1_mode: "season_pack".to_string(),
+            titlovi_sort2_enabled: true,
+            titlovi_sort2_first_language: "Srpski".to_string(),
+            titlovi_sort3_enabled: true,
+            titlovi_sort3_mode: "date".to_string(),
             hwdec: "auto".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),

@@ -21,6 +21,7 @@ pub struct TitloviResult {
     pub download_count: i64,
     pub rating: f64,
     pub year: i64,
+    pub date: String, // upload date as returned by API (used as opaque sort key)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -55,6 +56,8 @@ struct SubtitleItem {
     rating: Option<f64>,
     #[serde(rename = "Year")]
     year: Option<i64>,
+    #[serde(rename = "Date")]
+    date: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -198,6 +201,7 @@ pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
                 download_count: item.download_count.unwrap_or(0),
                 rating: item.rating.unwrap_or(0.0),
                 year: item.year.unwrap_or(0),
+                date: item.date.unwrap_or_default(),
             });
         }
 
@@ -461,6 +465,77 @@ pub fn parse_series(query: &str) -> (String, Option<u32>, Option<u32>) {
     (query.to_string(), None, None)
 }
 
+// ── Sorting ────────────────────────────────────────────────────
+
+/// Sort results by user's configured priorities.
+/// Priority order: Sort1 (pack vs episode) > Sort2 (language grouping) > Sort3 (date/rating/downloads).
+/// Each priority can be independently enabled/disabled in settings.
+pub fn sort_results(results: &mut Vec<TitloviResult>) {
+    let s = crate::settings::SETTINGS.lock().unwrap();
+    let sort1_enabled = s.titlovi_sort1_enabled;
+    let sort1_pack_first = s.titlovi_sort1_mode == "season_pack";
+    let sort2_enabled = s.titlovi_sort2_enabled;
+    let sort2_first_lang_norm = normalize_lang(&s.titlovi_sort2_first_language);
+    let lang_order: Vec<String> = s.titlovi_languages
+        .split('|')
+        .map(|x| normalize_lang(x.trim()))
+        .filter(|x| !x.is_empty())
+        .collect();
+    let sort3_enabled = s.titlovi_sort3_enabled;
+    let sort3_mode = s.titlovi_sort3_mode.clone();
+    drop(s);
+
+    // Build language priority map: chosen-first lang gets rank 0, then settings order, then unknown.
+    let mut lang_rank = std::collections::HashMap::<String, usize>::new();
+    if !sort2_first_lang_norm.is_empty() {
+        lang_rank.insert(sort2_first_lang_norm.clone(), 0);
+    }
+    let mut next = lang_rank.len();
+    for l in &lang_order {
+        if !lang_rank.contains_key(l) {
+            lang_rank.insert(l.clone(), next);
+            next += 1;
+        }
+    }
+
+    // Stable sort preserves API order as final tiebreaker.
+    results.sort_by(|a, b| {
+        // Sort 1: season pack (episode==0 with season>0) vs individual.
+        if sort1_enabled {
+            let a_pack = a.season > 0 && a.episode == 0;
+            let b_pack = b.season > 0 && b.episode == 0;
+            if a_pack != b_pack {
+                return if sort1_pack_first {
+                    b_pack.cmp(&a_pack) // pack first → true>false
+                } else {
+                    a_pack.cmp(&b_pack)
+                };
+            }
+        }
+
+        // Sort 2: language grouping.
+        if sort2_enabled {
+            let unknown = lang_rank.len();
+            let a_rank = *lang_rank.get(&normalize_lang(&a.language)).unwrap_or(&unknown);
+            let b_rank = *lang_rank.get(&normalize_lang(&b.language)).unwrap_or(&unknown);
+            if a_rank != b_rank {
+                return a_rank.cmp(&b_rank);
+            }
+        }
+
+        // Sort 3: within group, by chosen criterion.
+        if sort3_enabled {
+            match sort3_mode.as_str() {
+                "rating" => return b.rating.partial_cmp(&a.rating).unwrap_or(std::cmp::Ordering::Equal),
+                "downloads" => return b.download_count.cmp(&a.download_count),
+                "date" | _ => return b.date.cmp(&a.date), // newest first (lex sort works for ISO/numeric)
+            }
+        }
+
+        std::cmp::Ordering::Equal
+    });
+}
+
 // ── Helpers ────────────────────────────────────────────────────
 
 fn parse_expiration_date(date_str: &str) -> i64 {
@@ -479,6 +554,29 @@ fn parse_expiration_date(date_str: &str) -> i64 {
         .unwrap_or_default()
         .as_secs() as i64
         + 7 * 24 * 3600
+}
+
+/// Returns Pango markup with the language word colored.
+/// Picks lighter/darker variants per current theme for readability.
+pub fn lang_markup(language: &str) -> String {
+    let escaped = language
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let dark = adw::StyleManager::default().is_dark();
+    let color = match normalize_lang(language).as_str() {
+        // (dark_theme — lighter, light_theme — darker)
+        "srpski" => Some(if dark { "#33d17a" } else { "#1a6e47" }),
+        "cirilica" => Some(if dark { "#f6d32d" } else { "#8a5e00" }),
+        "hrvatski" => Some(if dark { "#62a0ea" } else { "#1a5fb4" }),
+        "bosanski" => Some(if dark { "#ff9d3b" } else { "#a83800" }),
+        "engleski" => Some(if dark { "#c061cb" } else { "#5e2d75" }),
+        _ => None,
+    };
+    match color {
+        Some(c) => format!("<span foreground=\"{}\" weight=\"bold\" size=\"larger\">{}</span>", c, escaped),
+        None => escaped,
+    }
 }
 
 /// Normalize Titlovi language names to canonical lowercase key.

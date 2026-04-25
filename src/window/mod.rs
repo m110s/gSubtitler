@@ -4106,10 +4106,11 @@ impl GSubtitlerWindow {
             btn.set_sensitive(true);
         }
         match result {
-            Ok(results) => {
+            Ok(mut results) => {
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
                     label.set_text(&format!("{} results found", results.len()));
                 }
+                crate::titlovi::sort_results(&mut results);
                 self.titlovi_populate_results(&results);
                 *imp.titlovi_results.borrow_mut() = results;
             }
@@ -4142,14 +4143,17 @@ impl GSubtitlerWindow {
 
             let ep_info = if sub.season > 0 && sub.episode > 0 {
                 format!("S{:02}E{:02} · ", sub.season, sub.episode)
+            } else if sub.season > 0 {
+                format!("Season {:02} pack · ", sub.season)
             } else if sub.year > 0 {
                 format!("{} · ", sub.year)
             } else {
                 String::new()
             };
+            let lang_colored = crate::titlovi::lang_markup(&sub.language);
             let subtitle_info = format!(
                 "{}{} · {} downloads · ★ {:.1}",
-                ep_info, sub.language, sub.download_count, sub.rating
+                ep_info, lang_colored, sub.download_count, sub.rating
             );
             row.set_subtitle(&subtitle_info);
 

@@ -2394,6 +2394,17 @@ impl ObjectImpl for GSubtitlerWindow {
             self.fix_max_duration_button.replace(Some(btn));
         }
 
+        // Re-render Titlovi result colors when theme changes (light↔dark)
+        let window_weak = obj.downgrade();
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            if let Some(w) = window_weak.upgrade() {
+                let results = w.imp().titlovi_results.borrow().clone();
+                if !results.is_empty() {
+                    w.titlovi_populate_results(&results);
+                }
+            }
+        });
+
         // Setup actions
         obj.setup_actions();
     }

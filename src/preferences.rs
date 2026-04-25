@@ -905,6 +905,136 @@ fn build_subtitle_page(
     titlovi_group.add(&titlovi_lang_row);
     page.add(&titlovi_group);
 
+    // ── Titlovi.com — Sorting ─────────────────────────────────────────────────
+    let sort_group = adw::PreferencesGroup::builder()
+        .title("Titlovi.com — Result sorting")
+        .description("Three priorities applied in order. Disable any to fall back to the next priority.")
+        .build();
+
+    // Sort 1: Season pack vs individual
+    let sort1_switch = adw::SwitchRow::builder()
+        .title("Group by type")
+        .subtitle("Season packs and individual files are grouped separately")
+        .active(settings.titlovi_sort1_enabled)
+        .build();
+    let sort1_combo = adw::ComboRow::builder()
+        .title("Show first")
+        .build();
+    let sort1_model = gtk::StringList::new(&["Season pack first", "Individual episode/movie first"]);
+    sort1_combo.set_model(Some(&sort1_model));
+    sort1_combo.set_selected(if settings.titlovi_sort1_mode == "episode" { 1 } else { 0 });
+    sort1_combo.set_sensitive(settings.titlovi_sort1_enabled);
+
+    sort1_switch.connect_active_notify(glib::clone!(
+        #[weak] sort1_combo,
+        move |sw| {
+            let active = sw.is_active();
+            sort1_combo.set_sensitive(active);
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.titlovi_sort1_enabled = active;
+                s.save();
+            }
+        }
+    ));
+    sort1_combo.connect_selected_notify(|combo| {
+        let mode = if combo.selected() == 1 { "episode" } else { "season_pack" };
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.titlovi_sort1_mode = mode.to_string();
+            s.save();
+        }
+    });
+
+    // Sort 2: Language grouping
+    let sort2_switch = adw::SwitchRow::builder()
+        .title("Group by language")
+        .subtitle("Pick which language goes first; the rest follow the order from the Languages field above")
+        .active(settings.titlovi_sort2_enabled)
+        .build();
+    let sort2_combo = adw::ComboRow::builder()
+        .title("First language")
+        .build();
+    let lang_options = ["Srpski", "Cirilica", "Hrvatski", "Bosanski", "Engleski"];
+    let sort2_model = gtk::StringList::new(&lang_options);
+    sort2_combo.set_model(Some(&sort2_model));
+    let sort2_idx = lang_options
+        .iter()
+        .position(|l| *l == settings.titlovi_sort2_first_language)
+        .unwrap_or(0) as u32;
+    sort2_combo.set_selected(sort2_idx);
+    sort2_combo.set_sensitive(settings.titlovi_sort2_enabled);
+
+    sort2_switch.connect_active_notify(glib::clone!(
+        #[weak] sort2_combo,
+        move |sw| {
+            let active = sw.is_active();
+            sort2_combo.set_sensitive(active);
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.titlovi_sort2_enabled = active;
+                s.save();
+            }
+        }
+    ));
+    sort2_combo.connect_selected_notify(|combo| {
+        let opts = ["Srpski", "Cirilica", "Hrvatski", "Bosanski", "Engleski"];
+        let idx = combo.selected() as usize;
+        if let Some(val) = opts.get(idx) {
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.titlovi_sort2_first_language = val.to_string();
+                s.save();
+            }
+        }
+    });
+
+    // Sort 3: Date / rating / downloads
+    let sort3_switch = adw::SwitchRow::builder()
+        .title("Sort within group")
+        .subtitle("Final tiebreaker after type and language groupings")
+        .active(settings.titlovi_sort3_enabled)
+        .build();
+    let sort3_combo = adw::ComboRow::builder()
+        .title("Sort by")
+        .build();
+    let sort3_model = gtk::StringList::new(&["Newest first", "Highest rating", "Most downloads"]);
+    sort3_combo.set_model(Some(&sort3_model));
+    let sort3_idx = match settings.titlovi_sort3_mode.as_str() {
+        "rating" => 1,
+        "downloads" => 2,
+        _ => 0,
+    };
+    sort3_combo.set_selected(sort3_idx);
+    sort3_combo.set_sensitive(settings.titlovi_sort3_enabled);
+
+    sort3_switch.connect_active_notify(glib::clone!(
+        #[weak] sort3_combo,
+        move |sw| {
+            let active = sw.is_active();
+            sort3_combo.set_sensitive(active);
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.titlovi_sort3_enabled = active;
+                s.save();
+            }
+        }
+    ));
+    sort3_combo.connect_selected_notify(|combo| {
+        let mode = match combo.selected() {
+            1 => "rating",
+            2 => "downloads",
+            _ => "date",
+        };
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.titlovi_sort3_mode = mode.to_string();
+            s.save();
+        }
+    });
+
+    sort_group.add(&sort1_switch);
+    sort_group.add(&sort1_combo);
+    sort_group.add(&sort2_switch);
+    sort_group.add(&sort2_combo);
+    sort_group.add(&sort3_switch);
+    sort_group.add(&sort3_combo);
+    page.add(&sort_group);
+
     page
 }
 
