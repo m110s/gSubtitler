@@ -846,6 +846,73 @@ fn build_subtitle_page(
     osub_group.add(&lang_row);
     page.add(&osub_group);
 
+    // ── OpenSubtitles — Filtering & sorting ───────────────────────────────────
+    let osub_sort_group = adw::PreferencesGroup::builder()
+        .title("OpenSubtitles — Filtering & sorting")
+        .description("Reduce noise from off-topic results and group by language")
+        .build();
+
+    // Filter by title (drop mismatches)
+    let osub_filter_switch = adw::SwitchRow::builder()
+        .title("Filter mismatched results")
+        .subtitle("Drop subtitles whose title or year doesn't match the search query")
+        .active(settings.opensub_filter_by_title)
+        .build();
+    osub_filter_switch.connect_active_notify(|sw| {
+        let active = sw.is_active();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.opensub_filter_by_title = active;
+            s.save();
+        }
+    });
+
+    // Group by language
+    let osub_lang_switch = adw::SwitchRow::builder()
+        .title("Group by language")
+        .subtitle("Pick which language goes first; the rest follow the order from the Default languages field above")
+        .active(settings.opensub_sort_by_lang)
+        .build();
+    let osub_lang_combo = adw::ComboRow::builder()
+        .title("First language")
+        .build();
+    let osub_lang_options_iso = ["sr", "hr", "bs", "sl", "mk", "en"];
+    let osub_lang_options_label = ["Srpski (sr)", "Hrvatski (hr)", "Bosanski (bs)", "Slovenski (sl)", "Makedonski (mk)", "Engleski (en)"];
+    let osub_lang_model = gtk::StringList::new(&osub_lang_options_label);
+    osub_lang_combo.set_model(Some(&osub_lang_model));
+    let osub_lang_idx = osub_lang_options_iso
+        .iter()
+        .position(|c| *c == settings.opensub_first_language.to_lowercase())
+        .unwrap_or(0) as u32;
+    osub_lang_combo.set_selected(osub_lang_idx);
+    osub_lang_combo.set_sensitive(settings.opensub_sort_by_lang);
+
+    osub_lang_switch.connect_active_notify(glib::clone!(
+        #[weak] osub_lang_combo,
+        move |sw| {
+            let active = sw.is_active();
+            osub_lang_combo.set_sensitive(active);
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.opensub_sort_by_lang = active;
+                s.save();
+            }
+        }
+    ));
+    osub_lang_combo.connect_selected_notify(|combo| {
+        let opts = ["sr", "hr", "bs", "sl", "mk", "en"];
+        let idx = combo.selected() as usize;
+        if let Some(val) = opts.get(idx) {
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.opensub_first_language = val.to_string();
+                s.save();
+            }
+        }
+    });
+
+    osub_sort_group.add(&osub_filter_switch);
+    osub_sort_group.add(&osub_lang_switch);
+    osub_sort_group.add(&osub_lang_combo);
+    page.add(&osub_sort_group);
+
     // ── Titlovi.com ────────────────────────────────────────────────────────────
     let titlovi_group = adw::PreferencesGroup::builder()
         .title("Titlovi.com")

@@ -331,29 +331,14 @@ pub struct ZipEntry {
 }
 
 pub fn analyze_zip_entries(files: Vec<(String, Vec<u8>)>) -> (ZipContents, Vec<ZipEntry>) {
-    let re_ep =
-        regex::Regex::new(r"(?i)[sS](\d{1,2})[eE](\d{1,2})").unwrap_or_else(|_| unreachable!());
-
     let mut entries: Vec<ZipEntry> = files
         .into_iter()
         .map(|(filename, bytes)| {
-            let episode_key = re_ep
-                .captures(&filename)
-                .map(|c| {
-                    format!(
-                        "S{:02}E{:02}",
-                        c[1].parse::<u32>().unwrap_or(0),
-                        c[2].parse::<u32>().unwrap_or(0)
-                    )
-                })
-                .unwrap_or_default();
-
             let variant = detect_variant(&filename);
-
             ZipEntry {
                 filename,
                 bytes,
-                episode_key,
+                episode_key: String::new(),
                 variant,
                 selected: false,
             }
@@ -365,12 +350,43 @@ pub fn analyze_zip_entries(files: Vec<(String, Vec<u8>)>) -> (ZipContents, Vec<Z
         return (ZipContents::Single, entries);
     }
 
-    let unique_episodes: std::collections::HashSet<&str> =
-        entries.iter().map(|e| e.episode_key.as_str()).collect();
+    // Try episode-marker patterns in priority order. Use the first pattern that
+    // matches ≥2 entries — single isolated matches are likely false positives
+    // (e.g. resolution "1080" or codec "x265") and don't justify season-pack mode.
+    let names: Vec<String> = entries.iter().map(|e| e.filename.clone()).collect();
+    let patterns: [fn(&str) -> Option<String>; 5] = [
+        match_se_full,        // "S07E01"
+        match_nxn,            // "07x01"
+        match_leading_num,    // "01. Title", "01 - Title", "01_title"
+        match_numeric_se,     // "101 - Title" → S01E01, "212" → S02E12
+        match_part,           // "Part 1", "part_2"
+    ];
+    for pat in patterns {
+        let keys: Vec<String> = names.iter().map(|n| pat(n).unwrap_or_default()).collect();
+        let unique_non_empty: std::collections::HashSet<&str> = keys
+            .iter()
+            .map(|k| k.as_str())
+            .filter(|k| !k.is_empty())
+            .collect();
+        if unique_non_empty.len() >= 2 {
+            for (e, k) in entries.iter_mut().zip(keys.into_iter()) {
+                e.episode_key = k;
+            }
+            break;
+        }
+    }
+
+    let non_empty_keys: std::collections::HashSet<&str> = entries
+        .iter()
+        .map(|e| e.episode_key.as_str())
+        .filter(|k| !k.is_empty())
+        .collect();
     let unique_variants: std::collections::HashSet<&str> =
         entries.iter().map(|e| e.variant.as_str()).collect();
 
-    let is_season_pack = unique_episodes.len() > 1 || unique_episodes.iter().any(|e| !e.is_empty());
+    // Season pack only when ≥2 distinct episode markers detected — single shared
+    // marker (e.g. all entries are "E01" with different encodings) stays MultiEncoding.
+    let is_season_pack = non_empty_keys.len() > 1;
     let has_multi_encoding = unique_variants.len() > 1;
 
     let kind = match (is_season_pack, has_multi_encoding) {
@@ -391,6 +407,78 @@ pub fn analyze_zip_entries(files: Vec<(String, Vec<u8>)>) -> (ZipContents, Vec<Z
     }
 
     (kind, entries)
+}
+
+fn basename(filename: &str) -> String {
+    std::path::Path::new(filename)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| filename.to_string())
+}
+
+/// Standard "S07E01" pattern.
+fn match_se_full(filename: &str) -> Option<String> {
+    let name = basename(filename);
+    let re = regex::Regex::new(r"(?i)\bS(\d{1,2})E(\d{1,3})\b").unwrap();
+    let c = re.captures(&name)?;
+    Some(format!(
+        "S{:02}E{:02}",
+        c[1].parse::<u32>().unwrap_or(0),
+        c[2].parse::<u32>().unwrap_or(0)
+    ))
+}
+
+/// "07x01" pattern (alternate season-pack convention).
+fn match_nxn(filename: &str) -> Option<String> {
+    let name = basename(filename);
+    let re = regex::Regex::new(r"(?i)\b(\d{1,2})x(\d{1,3})\b").unwrap();
+    let c = re.captures(&name)?;
+    Some(format!(
+        "S{:02}E{:02}",
+        c[1].parse::<u32>().unwrap_or(0),
+        c[2].parse::<u32>().unwrap_or(0)
+    ))
+}
+
+/// Leading number prefix: "01.", "01 -", "01_", "01 ".
+fn match_leading_num(filename: &str) -> Option<String> {
+    let name = basename(filename);
+    let re = regex::Regex::new(r"^\s*0*(\d{1,2})[\s\.\-_]").unwrap();
+    let c = re.captures(&name)?;
+    let n = c[1].parse::<u32>().ok()?;
+    if (1..=99).contains(&n) {
+        Some(format!("E{:02}", n))
+    } else {
+        None
+    }
+}
+
+/// Numeric S+E code at start: "101 - Title" → S01E01, "212 - X" → S02E12.
+/// First digit = season, last two = episode. Must be at start, followed by non-digit.
+fn match_numeric_se(filename: &str) -> Option<String> {
+    let name = basename(filename);
+    let re = regex::Regex::new(r"^(\d)(\d{2})(?:\D|$)").unwrap();
+    let c = re.captures(&name)?;
+    let s = c[1].parse::<u32>().unwrap_or(0);
+    let e = c[2].parse::<u32>().unwrap_or(0);
+    if s >= 1 && e >= 1 {
+        Some(format!("S{:02}E{:02}", s, e))
+    } else {
+        None
+    }
+}
+
+/// "Part 1", "Part_2", "part-3", "part.4" → episode N.
+fn match_part(filename: &str) -> Option<String> {
+    let name = basename(filename);
+    let re = regex::Regex::new(r"(?i)part[-_.\s]?(\d+)").unwrap();
+    let c = re.captures(&name)?;
+    let n = c[1].parse::<u32>().ok()?;
+    if (1..=999).contains(&n) {
+        Some(format!("E{:02}", n))
+    } else {
+        None
+    }
 }
 
 fn detect_variant(filename: &str) -> String {

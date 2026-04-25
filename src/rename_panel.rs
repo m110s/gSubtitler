@@ -459,6 +459,8 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
     let re_numeric = Regex::new(r"^(\d)(\d{2})(?:\D|$)").unwrap();
     // Pattern: "part1", "part_1", "part-1", "part.1", "part 1" → episode number only
     let re_part = Regex::new(r"(?i)part[-_.\s]?(\d+)").unwrap();
+    // Pattern: leading number prefix "01.", "01 -", "01_", "01 " — episode number only
+    let re_leading = Regex::new(r"^\s*0*(\d{1,2})[\s\.\-_]").unwrap();
 
     let video_exts = ["mkv", "mp4", "avi", "mov", "wmv", "m4v", "ts"];
     let sub_exts = ["srt", "ass", "ssa", "vtt"];
@@ -536,6 +538,17 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
         // video_map already has S##E## keys from the S##E## regex — reuse it
         numeric_video_map = video_map.clone();
     }
+
+    // Count subtitles matching the leading-number pattern ("01. Title", "01 - Title").
+    // Activate Algo 1.8 only when ≥2 matches to avoid false positives on isolated files.
+    let leading_match_count = subtitle_files
+        .iter()
+        .filter(|p| {
+            let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+            // Skip files that already match S##E## or NxN — those use Algo 1
+            re_leading.is_match(&stem) && re.captures(&stem).is_none()
+        })
+        .count();
 
     subtitle_files.sort();
 
@@ -712,6 +725,60 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                 if let Some(caps) = re.captures(&*sub_stem) {
                     let (_, e) = se_from_caps(&caps);
                     if let Some(video_path) = video_part_map.get(&e) {
+                        let video_stem = video_path
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        let target_name = format!("{}.{}", video_stem, sub_ext);
+
+                        let sub_name = sub_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        if sub_name == target_name {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: Some(video_path.clone()),
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: true,
+                            };
+                        }
+
+                        let target_path =
+                            sub_path.parent().unwrap_or(Path::new("/")).join(&target_name);
+                        if target_path.exists() {
+                            return RenamePair {
+                                subtitle_path: sub_path,
+                                video_path: None,
+                                target_name: None,
+                                is_matched: false,
+                                is_already_correct: false,
+                            };
+                        }
+
+                        return RenamePair {
+                            subtitle_path: sub_path,
+                            video_path: Some(video_path.clone()),
+                            target_name: Some(target_name),
+                            is_matched: true,
+                            is_already_correct: false,
+                        };
+                    }
+                }
+            }
+
+            // ── Algorithm 1.8: leading-number subtitle ("01. Title") → S##E## ─
+            // Only active when ≥2 subtitles match this pattern (pre-checked above)
+            if leading_match_count >= 2 && !video_map.is_empty() && re.captures(&*sub_stem).is_none() {
+                if let Some(caps) = re_leading.captures(&*sub_stem) {
+                    let ep: u32 = caps[1].parse().unwrap_or(0);
+                    let ep_suffix = format!("E{:02}", ep);
+                    if let Some(video_path) = video_map.iter()
+                        .find(|(k, _)| k.ends_with(&ep_suffix))
+                        .map(|(_, v)| v) {
                         let video_stem = video_path
                             .file_stem()
                             .unwrap_or_default()

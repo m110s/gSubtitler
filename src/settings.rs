@@ -35,6 +35,14 @@ pub struct AppSettings {
     pub opensubtitles_api_key: String,
     pub opensubtitles_languages: String,
 
+    // OpenSubtitles — sorting & filtering
+    #[serde(default = "default_true")]
+    pub opensub_filter_by_title: bool,
+    #[serde(default = "default_true")]
+    pub opensub_sort_by_lang: bool,
+    #[serde(default = "default_opensub_first_lang")]
+    pub opensub_first_language: String, // ISO code: "sr"|"hr"|"bs"|"sl"|"mk"|"en"
+
     // Titlovi.com
     pub titlovi_username: String,
     pub titlovi_password: String,
@@ -85,6 +93,7 @@ fn default_true() -> bool { true }
 fn default_sort1_mode() -> String { "season_pack".to_string() }
 fn default_sort2_first_lang() -> String { "Srpski".to_string() }
 fn default_sort3_mode() -> String { "date".to_string() }
+fn default_opensub_first_lang() -> String { "sr".to_string() }
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -100,6 +109,9 @@ impl Default for AppSettings {
             vad_threads: 0,
             opensubtitles_api_key: String::new(),
             opensubtitles_languages: "sr,hr,en".to_string(),
+            opensub_filter_by_title: true,
+            opensub_sort_by_lang: true,
+            opensub_first_language: "sr".to_string(),
             titlovi_username: String::new(),
             titlovi_password: String::new(),
             titlovi_token: String::new(),

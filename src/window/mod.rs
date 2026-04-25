@@ -3793,15 +3793,23 @@ impl GSubtitlerWindow {
         }
 
         let params = crate::opensubtitles::SearchParams {
-            query,
+            query: query.clone(),
             moviehash,
             languages,
         };
 
+        let filter_enabled = crate::settings::SETTINGS.lock().unwrap().opensub_filter_by_title;
+        let filter_query = query.clone();
         let search_result: Arc<Mutex<Option<Result<Vec<crate::opensubtitles::SubtitleResult>, String>>>> = Arc::new(Mutex::new(None));
         let search_result2 = search_result.clone();
         std::thread::spawn(move || {
             let result = crate::opensubtitles::search(&api_key, &params)
+                .map(|mut r| {
+                    if filter_enabled {
+                        r = crate::opensubtitles::filter_by_title(r, &filter_query);
+                    }
+                    r
+                })
                 .map_err(|e| e.to_string());
             *search_result2.lock().unwrap() = Some(result);
         });
@@ -3825,10 +3833,11 @@ impl GSubtitlerWindow {
         }
 
         match result {
-            Ok(results) => {
+            Ok(mut results) => {
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
                     label.set_text(&format!("{} results found", results.len()));
                 }
+                crate::opensubtitles::sort_results(&mut results);
                 self.osub_populate_results(&results);
                 *imp.osub_results.borrow_mut() = results;
             }
@@ -3864,10 +3873,10 @@ impl GSubtitlerWindow {
             let row = adw::ActionRow::new();
             row.set_title(&sub.release);
 
-            let lang_upper = sub.language.to_uppercase();
+            let lang_colored = crate::opensubtitles::lang_markup(&sub.language);
             let subtitle_info = format!(
                 "{} · {} · {} downloads{}",
-                lang_upper,
+                lang_colored,
                 sub.format.to_uppercase(),
                 sub.download_count,
                 if sub.hearing_impaired { " · HI" } else { "" },
