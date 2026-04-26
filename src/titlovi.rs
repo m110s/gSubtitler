@@ -166,6 +166,7 @@ pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
         url
     };
 
+    let label = format!("S={:?} E={:?}", params.season, params.episode);
     let mut all_results: Vec<TitloviResult> = Vec::new();
     let mut seen_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
     let mut page = 1i64;
@@ -205,8 +206,8 @@ pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
             });
         }
 
-        app_log!("[Titlovi] pg={}/{}: {} items (total found={})",
-                 page, total_pages, count, results_found);
+        app_log!("[Titlovi] [{}] pg={}/{}: {} items (total found={})",
+                 label, page, total_pages, count, results_found);
 
         if page >= total_pages || count == 0 {
             break;
@@ -328,6 +329,24 @@ pub struct ZipEntry {
     pub variant: String,
     /// Pre-selected by auto-detection
     pub selected: bool,
+}
+
+/// Group entries by season key. Returns Some(map) only when ≥2 distinct
+/// seasons are detected from S##E## episode_keys. Map: season_num → entry indices.
+/// Used to render multi-season ZIPs (e.g. "Sve sezone" packs) as a tree.
+pub fn group_by_season(entries: &[ZipEntry]) -> Option<std::collections::BTreeMap<u32, Vec<usize>>> {
+    let mut groups: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    let re = regex::Regex::new(r"(?i)^S(\d{1,2})E\d{1,3}$").unwrap();
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(c) = re.captures(&e.episode_key) {
+            let s = c[1].parse::<u32>().unwrap_or(0);
+            groups.entry(s).or_default().push(i);
+        }
+    }
+    if groups.len() < 2 {
+        return None;
+    }
+    Some(groups)
 }
 
 pub fn analyze_zip_entries(files: Vec<(String, Vec<u8>)>) -> (ZipContents, Vec<ZipEntry>) {
@@ -555,10 +574,22 @@ pub fn parse_series(query: &str) -> (String, Option<u32>, Option<u32>) {
 
 // ── Sorting ────────────────────────────────────────────────────
 
+/// Scope rank when an episode is being searched:
+///   0 = series-wide pack ("Sve sezone": season==0)
+///   1 = season-N pack (season==N, episode==0)
+///   2 = individual episode in season N
+///   3 = anything else (other-season noise — should be filtered before sorting)
+fn scope_rank(r: &TitloviResult, req_season: i64) -> u32 {
+    if r.season == 0 { 0 }
+    else if r.season == req_season && r.episode == 0 { 1 }
+    else if r.season == req_season { 2 }
+    else { 3 }
+}
+
 /// Sort results by user's configured priorities.
-/// Priority order: Sort1 (pack vs episode) > Sort2 (language grouping) > Sort3 (date/rating/downloads).
-/// Each priority can be independently enabled/disabled in settings.
-pub fn sort_results(results: &mut Vec<TitloviResult>) {
+/// `search_ctx` is `Some((season, episode))` for series searches; the binary "pack vs episode"
+/// rank is replaced by a 3-tier scope rank (series pack → season pack → episode).
+pub fn sort_results(results: &mut Vec<TitloviResult>, search_ctx: Option<(u32, u32)>) {
     let s = crate::settings::SETTINGS.lock().unwrap();
     let sort1_enabled = s.titlovi_sort1_enabled;
     let sort1_pack_first = s.titlovi_sort1_mode == "season_pack";
@@ -586,18 +617,30 @@ pub fn sort_results(results: &mut Vec<TitloviResult>) {
         }
     }
 
+    let req_season = search_ctx.map(|(s, _)| s as i64);
+
     // Stable sort preserves API order as final tiebreaker.
     results.sort_by(|a, b| {
-        // Sort 1: season pack (episode==0 with season>0) vs individual.
+        // Sort 1: scope rank for series searches; binary pack/episode otherwise.
         if sort1_enabled {
-            let a_pack = a.season > 0 && a.episode == 0;
-            let b_pack = b.season > 0 && b.episode == 0;
-            if a_pack != b_pack {
-                return if sort1_pack_first {
-                    b_pack.cmp(&a_pack) // pack first → true>false
-                } else {
-                    a_pack.cmp(&b_pack)
-                };
+            if let Some(req_s) = req_season {
+                let a_rank = scope_rank(a, req_s);
+                let b_rank = scope_rank(b, req_s);
+                if a_rank != b_rank {
+                    // Always series-pack → season-pack → episode regardless of pack_first
+                    // (when episode is searched the natural order is broadest → narrowest).
+                    return a_rank.cmp(&b_rank);
+                }
+            } else {
+                let a_pack = a.season > 0 && a.episode == 0;
+                let b_pack = b.season > 0 && b.episode == 0;
+                if a_pack != b_pack {
+                    return if sort1_pack_first {
+                        b_pack.cmp(&a_pack)
+                    } else {
+                        a_pack.cmp(&b_pack)
+                    };
+                }
             }
         }
 

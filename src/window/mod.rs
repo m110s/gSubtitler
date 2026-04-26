@@ -4057,36 +4057,59 @@ impl GSubtitlerWindow {
         let result_slot: Arc<Mutex<Option<Result<Vec<crate::titlovi::TitloviResult>, String>>>> =
             Arc::new(Mutex::new(None));
         let result_slot2 = result_slot.clone();
-        let languages2 = languages.clone();
         std::thread::spawn(move || {
             let r = if is_series {
-                // Episode search + season-pack search, merged
-                let params_ep = crate::titlovi::SearchParams {
+                let req_season = season.unwrap() as i64;
+                // Three queries: series-wide (no filter), season pack (S only), episode (S+E).
+                // Each query is filtered client-side to its scope so other-season noise is dropped.
+                let p_series = crate::titlovi::SearchParams {
+                    query: show_query.clone(),
+                    languages: languages.clone(),
+                    season: None,
+                    episode: None,
+                };
+                let p_pack = crate::titlovi::SearchParams {
+                    query: show_query.clone(),
+                    languages: languages.clone(),
+                    season,
+                    episode: None,
+                };
+                let p_ep = crate::titlovi::SearchParams {
                     query: show_query.clone(),
                     languages: languages.clone(),
                     season,
                     episode,
                 };
-                let params_pack = crate::titlovi::SearchParams {
-                    query: show_query.clone(),
-                    languages: languages2,
-                    season,
-                    episode: None,
-                };
-                match (crate::titlovi::search(&params_ep), crate::titlovi::search(&params_pack)) {
-                    (Ok(mut ep), Ok(pack)) => {
-                        let mut seen: std::collections::HashSet<i64> =
-                            ep.iter().map(|r| r.id).collect();
-                        for r in pack {
-                            if seen.insert(r.id) {
-                                ep.push(r);
+                let series_res = crate::titlovi::search(&p_series);
+                let pack_res = crate::titlovi::search(&p_pack);
+                let ep_res = crate::titlovi::search(&p_ep);
+
+                let mut merged: Vec<crate::titlovi::TitloviResult> = Vec::new();
+                let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+                let mut had_any = false;
+                let mut last_err: Option<String> = None;
+
+                // Order matters for default display when sort1 is disabled: series → pack → episode.
+                let groups: Vec<(Result<Vec<crate::titlovi::TitloviResult>, _>, Box<dyn Fn(&crate::titlovi::TitloviResult) -> bool>)> = vec![
+                    (series_res, Box::new(|r: &crate::titlovi::TitloviResult| r.season == 0)),
+                    (pack_res, Box::new(move |r: &crate::titlovi::TitloviResult| r.season == req_season && r.episode == 0)),
+                    (ep_res, Box::new(move |r: &crate::titlovi::TitloviResult| r.season == req_season && r.episode != 0)),
+                ];
+                for (res, keep) in groups {
+                    match res {
+                        Ok(items) => {
+                            had_any = true;
+                            for r in items {
+                                if !keep(&r) { continue; }
+                                if seen.insert(r.id) {
+                                    merged.push(r);
+                                }
                             }
                         }
-                        Ok(ep)
+                        Err(e) => last_err = Some(e.to_string()),
                     }
-                    (Ok(r), Err(_)) | (Err(_), Ok(r)) => Ok(r),
-                    (Err(e1), Err(_)) => Err(e1),
                 }
+                if had_any { Ok(merged) } else { Err(anyhow::anyhow!(last_err.unwrap_or_default())) }
             } else {
                 let params = crate::titlovi::SearchParams {
                     query: cleaned, languages, season, episode,
@@ -4103,13 +4126,13 @@ impl GSubtitlerWindow {
             }
             let result = result_slot.lock().unwrap().take().unwrap();
             if let Some(window) = window_weak.upgrade() {
-                window.titlovi_on_search_result(result.map_err(|e| anyhow::anyhow!(e)));
+                window.titlovi_on_search_result(result.map_err(|e| anyhow::anyhow!(e)), season, episode);
             }
             glib::ControlFlow::Break
         });
     }
 
-    fn titlovi_on_search_result(&self, result: Result<Vec<crate::titlovi::TitloviResult>, anyhow::Error>) {
+    fn titlovi_on_search_result(&self, result: Result<Vec<crate::titlovi::TitloviResult>, anyhow::Error>, season: Option<u32>, episode: Option<u32>) {
         let imp = self.imp();
         if let Some(ref btn) = *imp.osub_search_btn.borrow() {
             btn.set_sensitive(true);
@@ -4119,7 +4142,11 @@ impl GSubtitlerWindow {
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
                     label.set_text(&format!("{} results found", results.len()));
                 }
-                crate::titlovi::sort_results(&mut results);
+                let ctx = match (season, episode) {
+                    (Some(s), Some(e)) => Some((s, e)),
+                    _ => None,
+                };
+                crate::titlovi::sort_results(&mut results, ctx);
                 self.titlovi_populate_results(&results);
                 *imp.titlovi_results.borrow_mut() = results;
             }
@@ -4148,9 +4175,13 @@ impl GSubtitlerWindow {
         }
         for (i, sub) in results.iter().enumerate() {
             let row = adw::ActionRow::new();
-            row.set_title(&sub.release);
+            // AdwActionRow titles parse Pango markup — escape & < > so release strings
+            // like "HDTV.x264 & x265" don't trigger markup errors.
+            row.set_title(&glib::markup_escape_text(&sub.release));
 
-            let ep_info = if sub.season > 0 && sub.episode > 0 {
+            let ep_info = if sub.season == 0 && sub.episode == 0 {
+                "All seasons pack · ".to_string()
+            } else if sub.season > 0 && sub.episode > 0 {
                 format!("S{:02}E{:02} · ", sub.season, sub.episode)
             } else if sub.season > 0 {
                 format!("Season {:02} pack · ", sub.season)
@@ -4304,38 +4335,173 @@ impl GSubtitlerWindow {
             content.append(&row);
         }
 
-        // File list with checkboxes
+        // Detect multi-season pack: when ≥2 distinct seasons in S##E## keys,
+        // render grouped tree with per-season select-all checkboxes.
+        let season_groups = crate::titlovi::group_by_season(&entries);
+
+        // Determine preferred season from current search query (e.g. "Show S03E05" → 3).
+        let preferred_season: Option<u32> = {
+            let q = imp.osub_search_label.borrow().as_ref()
+                .map(|l| l.text().to_string()).unwrap_or_default();
+            let cleaned = crate::titlovi::clean_query(&q);
+            crate::titlovi::parse_series(&cleaned).1
+        };
+
+        // For multi-season packs, override default selection: only preferred season's
+        // entries are selected (or first season if no preference detected).
+        let mut entries = entries;
+        if let Some(ref groups) = season_groups {
+            let target_season = preferred_season
+                .filter(|s| groups.contains_key(s))
+                .or_else(|| groups.keys().next().copied());
+            for (s, idxs) in groups.iter() {
+                let pick = Some(*s) == target_season;
+                for &i in idxs {
+                    if let Some(e) = entries.get_mut(i) {
+                        e.selected = pick;
+                    }
+                }
+            }
+        }
+
         let entries_rc = std::rc::Rc::new(std::cell::RefCell::new(entries));
         let list_box = gtk::ListBox::new();
         list_box.set_selection_mode(gtk::SelectionMode::None);
+        list_box.add_css_class("boxed-list");
 
         let check_widgets: std::rc::Rc<std::cell::RefCell<Vec<gtk::CheckButton>>> =
             std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        // Pre-fill with placeholder so per-entry indices stay stable across grouping.
+        check_widgets.borrow_mut().resize_with(
+            entries_rc.borrow().len(), gtk::CheckButton::new);
 
-        for (i, entry) in entries_rc.borrow().iter().enumerate() {
-            let row = adw::ActionRow::new();
-            row.set_title(&entry.filename);
-            if !entry.episode_key.is_empty() {
-                row.set_subtitle(&entry.episode_key);
-            }
-            let check = gtk::CheckButton::new();
-            check.set_active(entry.selected);
-            check.set_valign(gtk::Align::Center);
-            unsafe { check.set_data("entry_index", i); }
-            let entries_rc2 = entries_rc.clone();
-            check.connect_toggled(move |cb| {
-                let active = cb.is_active();
-                let idx = unsafe { cb.data::<usize>("entry_index") }
-                    .map(|p| unsafe { *p.as_ref() }).unwrap_or(0);
-                if let Ok(mut ents) = entries_rc2.try_borrow_mut() {
-                    if let Some(e) = ents.get_mut(idx) {
-                        e.selected = active;
+        if let Some(ref groups) = season_groups {
+            // ── Tree mode: AdwExpanderRow per season with select-all check ──
+            for (season, indices) in groups.iter() {
+                let expander = adw::ExpanderRow::new();
+                expander.set_title(&format!("Season {:02} ({} subtitle{})",
+                    season, indices.len(),
+                    if indices.len() == 1 { "" } else { "s" }));
+
+                let header_check = gtk::CheckButton::new();
+                header_check.set_valign(gtk::Align::Center);
+                header_check.set_tooltip_text(Some("Select all in season"));
+                expander.add_prefix(&header_check);
+
+                let group_indices = indices.clone();
+                let is_preferred = preferred_season == Some(*season)
+                    || (preferred_season.is_none() && groups.keys().next() == Some(season));
+                expander.set_expanded(is_preferred);
+                header_check.set_active(is_preferred);
+
+                let child_checks_for_header: std::rc::Rc<std::cell::RefCell<Vec<gtk::CheckButton>>> =
+                    std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                // Suppress flag prevents header→child→header recursion during programmatic syncs.
+                let suppress_sync: std::rc::Rc<std::cell::Cell<bool>> =
+                    std::rc::Rc::new(std::cell::Cell::new(false));
+
+                for &i in indices {
+                    let entry = &entries_rc.borrow()[i];
+                    let row = adw::ActionRow::new();
+                    row.set_title(&glib::markup_escape_text(&entry.filename));
+                    if !entry.episode_key.is_empty() {
+                        row.set_subtitle(&entry.episode_key);
                     }
+                    let check = gtk::CheckButton::new();
+                    check.set_active(entry.selected);
+                    check.set_valign(gtk::Align::Center);
+                    unsafe { check.set_data("entry_index", i); }
+                    let entries_rc2 = entries_rc.clone();
+                    let header_check_weak = header_check.downgrade();
+                    let child_checks_weak = std::rc::Rc::downgrade(&child_checks_for_header);
+                    let suppress_weak = std::rc::Rc::downgrade(&suppress_sync);
+                    check.connect_toggled(move |cb| {
+                        let active = cb.is_active();
+                        let idx = unsafe { cb.data::<usize>("entry_index") }
+                            .map(|p| unsafe { *p.as_ref() }).unwrap_or(0);
+                        if let Ok(mut ents) = entries_rc2.try_borrow_mut() {
+                            if let Some(e) = ents.get_mut(idx) {
+                                e.selected = active;
+                            }
+                        }
+                        // Skip header sync if this toggle came from header→children loop.
+                        if let Some(s) = suppress_weak.upgrade() {
+                            if s.get() { return; }
+                        }
+                        if let (Some(header), Some(children), Some(s)) =
+                            (header_check_weak.upgrade(),
+                             child_checks_weak.upgrade(),
+                             suppress_weak.upgrade())
+                        {
+                            let all = children.borrow().iter().all(|c| c.is_active());
+                            if header.is_active() != all {
+                                s.set(true);
+                                header.set_active(all);
+                                s.set(false);
+                            }
+                        }
+                    });
+                    row.add_prefix(&check);
+                    child_checks_for_header.borrow_mut().push(check.clone());
+                    if let Some(slot) = check_widgets.borrow_mut().get_mut(i) {
+                        *slot = check.clone();
+                    }
+                    expander.add_row(&row);
                 }
-            });
-            row.add_prefix(&check);
-            check_widgets.borrow_mut().push(check);
-            list_box.append(&row);
+
+                let entries_rc2 = entries_rc.clone();
+                let children_rc = child_checks_for_header.clone();
+                let suppress_for_header = suppress_sync.clone();
+                header_check.connect_toggled(move |cb| {
+                    if suppress_for_header.get() { return; }
+                    let active = cb.is_active();
+                    if let Ok(mut ents) = entries_rc2.try_borrow_mut() {
+                        for &i in &group_indices {
+                            if let Some(e) = ents.get_mut(i) {
+                                e.selected = active;
+                            }
+                        }
+                    }
+                    suppress_for_header.set(true);
+                    for c in children_rc.borrow().iter() {
+                        if c.is_active() != active {
+                            c.set_active(active);
+                        }
+                    }
+                    suppress_for_header.set(false);
+                });
+
+                list_box.append(&expander);
+            }
+        } else {
+            // ── Flat mode: original single-list rendering ──
+            for (i, entry) in entries_rc.borrow().iter().enumerate() {
+                let row = adw::ActionRow::new();
+                row.set_title(&glib::markup_escape_text(&entry.filename));
+                if !entry.episode_key.is_empty() {
+                    row.set_subtitle(&entry.episode_key);
+                }
+                let check = gtk::CheckButton::new();
+                check.set_active(entry.selected);
+                check.set_valign(gtk::Align::Center);
+                unsafe { check.set_data("entry_index", i); }
+                let entries_rc2 = entries_rc.clone();
+                check.connect_toggled(move |cb| {
+                    let active = cb.is_active();
+                    let idx = unsafe { cb.data::<usize>("entry_index") }
+                        .map(|p| unsafe { *p.as_ref() }).unwrap_or(0);
+                    if let Ok(mut ents) = entries_rc2.try_borrow_mut() {
+                        if let Some(e) = ents.get_mut(idx) {
+                            e.selected = active;
+                        }
+                    }
+                });
+                row.add_prefix(&check);
+                if let Some(slot) = check_widgets.borrow_mut().get_mut(i) {
+                    *slot = check.clone();
+                }
+                list_box.append(&row);
+            }
         }
 
         // Update checkboxes when variant changes
