@@ -555,19 +555,36 @@ pub fn clean_query(raw: &str) -> String {
     cleaned
 }
 
-/// Detect S##E## in a query/filename and return (show_name, season, episode).
-/// Show name = everything BEFORE the S##E## marker (the episode title after it is dropped).
+/// Detect S##E## or NxN in a query/filename and return (show_name, season, episode).
+/// Show name = everything BEFORE the marker (the episode title after it is dropped).
 /// "Game of Thrones S01E01 Winter Is Coming" → ("Game of Thrones", Some(1), Some(1))
+/// "Boardwalk Empire 01x01 BluRay" → ("Boardwalk Empire", Some(1), Some(1))
 /// "Frozen II 2019" → ("Frozen II 2019", None, None)
 pub fn parse_series(query: &str) -> (String, Option<u32>, Option<u32>) {
-    let re = regex::Regex::new(r"(?i)\bS(\d{1,2})E(\d{1,3})\b").unwrap();
-    if let Some(caps) = re.captures(query) {
+    // Try S##E## first (most explicit).
+    let re_se = regex::Regex::new(r"(?i)\bS(\d{1,2})E(\d{1,3})\b").unwrap();
+    if let Some(caps) = re_se.captures(query) {
         let season = caps[1].parse::<u32>().ok();
         let episode = caps[2].parse::<u32>().ok();
         let m = caps.get(0).unwrap();
         let show = query[..m.start()].trim()
             .split_whitespace().collect::<Vec<_>>().join(" ");
         return (show, season, episode);
+    }
+    // Fallback: NxN (e.g. "01x01"). Constrained to season 1-99, episode 1-999
+    // so resolutions like "1080x720" can't accidentally match (rejected by episode>999 check).
+    let re_nxn = regex::Regex::new(r"\b(\d{1,2})x(\d{1,3})\b").unwrap();
+    if let Some(caps) = re_nxn.captures(query) {
+        let s = caps[1].parse::<u32>().ok();
+        let e = caps[2].parse::<u32>().ok();
+        if let (Some(sn), Some(ep)) = (s, e) {
+            if (1..=99).contains(&sn) && (1..=999).contains(&ep) {
+                let m = caps.get(0).unwrap();
+                let show = query[..m.start()].trim()
+                    .split_whitespace().collect::<Vec<_>>().join(" ");
+                return (show, Some(sn), Some(ep));
+            }
+        }
     }
     (query.to_string(), None, None)
 }

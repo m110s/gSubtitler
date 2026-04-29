@@ -4060,6 +4060,7 @@ impl GSubtitlerWindow {
         std::thread::spawn(move || {
             let r = if is_series {
                 let req_season = season.unwrap() as i64;
+                let req_episode = episode.unwrap() as i64;
                 // Three queries: series-wide (no filter), season pack (S only), episode (S+E).
                 // Each query is filtered client-side to its scope so other-season noise is dropped.
                 let p_series = crate::titlovi::SearchParams {
@@ -4093,7 +4094,7 @@ impl GSubtitlerWindow {
                 let groups: Vec<(Result<Vec<crate::titlovi::TitloviResult>, _>, Box<dyn Fn(&crate::titlovi::TitloviResult) -> bool>)> = vec![
                     (series_res, Box::new(|r: &crate::titlovi::TitloviResult| r.season == 0)),
                     (pack_res, Box::new(move |r: &crate::titlovi::TitloviResult| r.season == req_season && r.episode == 0)),
-                    (ep_res, Box::new(move |r: &crate::titlovi::TitloviResult| r.season == req_season && r.episode != 0)),
+                    (ep_res, Box::new(move |r: &crate::titlovi::TitloviResult| r.season == req_season && r.episode == req_episode)),
                 ];
                 for (res, keep) in groups {
                     match res {
