@@ -968,6 +968,23 @@ impl GSubtitlerWindow {
         self.update_sync_ui();
         self.reset_auto_sync();
 
+        // If a *different* video is about to be auto-loaded, the existing VAD analysis
+        // belongs to the old video's audio and is invalid for the new pair. Drop it now
+        // so we don't briefly paint the new subtitle list with stale scores before the
+        // new video resets state.
+        let will_load_new_video = !imp.auto_loading.get()
+            && Self::find_matching_video(path)
+                .map(|vp| {
+                    !imp.current_video_path_thumb.borrow()
+                        .as_ref()
+                        .map_or(false, |cur| cur == &vp.to_string_lossy().to_string())
+                })
+                .unwrap_or(false);
+        if will_load_new_video {
+            imp.vad_analysis_done.set(false);
+            imp.vad_scores.borrow_mut().clear();
+        }
+
         // If VAD analysis is still valid, keep it active for new subtitle
         if imp.vad_analysis_done.get() {
             // Re-enable auto-sync list (reset_auto_sync disabled it)
@@ -1173,6 +1190,16 @@ impl GSubtitlerWindow {
                 }
             } else {
                 return;
+            }
+        }
+
+        // Keep VAD scores aligned with subtitle_entries — without this, the parallel
+        // Vec drifts and rows below the deleted line read wrong / out-of-bounds scores,
+        // wiping their colored indicator bar.
+        {
+            let mut scores = imp.vad_scores.borrow_mut();
+            if idx < scores.len() {
+                scores.remove(idx);
             }
         }
 
