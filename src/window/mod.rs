@@ -293,6 +293,10 @@ impl GSubtitlerWindow {
 
             // Clear OpenSubtitles search results
             self.osub_clear_results();
+
+            // Refresh sidebar stats + QC checks against the now-empty subtitle list
+            // (badge, red tab dot, per-section status rows all reset to empty state).
+            self.update_sidebar_stats();
         }
 
         // Store path for seek thumbnail generation
