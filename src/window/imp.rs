@@ -1859,9 +1859,15 @@ impl ObjectImpl for GSubtitlerWindow {
             btn.connect_clicked(move |_| {
                 if let Some(window) = window_weak.upgrade() {
                     let imp = window.imp();
+                    // Gate on VAAPI warm-up: starting ffmpeg here while the decoder
+                    // is still running its first frames will starve the GPU and
+                    // crash on the next seek. Wait until pause_countdown hits 0.
+                    if imp.pause_countdown.load(Ordering::Relaxed) > 0 {
+                        window.show_toast("Video is still initializing, please wait…");
+                        return;
+                    }
                     let video_path = imp.current_video_path_thumb.borrow().clone();
                     if let Some(path_str) = video_path {
-                        // Auto-switch to Sync+VAD Silero mode when analysis starts
                         if imp.sync_mode.get() == 0 {
                             imp.sync_mode.set(2);
                             if let Some(ref radio) = *imp.sync_mode_vad_radio.borrow() {
@@ -1885,6 +1891,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let play_pause_btn = self.play_pause_btn.borrow().clone();
             let seek_buttons = self.seek_buttons.borrow().clone();
             let controls_enabled = self.playback_controls_enabled.clone();
+            let pause_countdown = self.pause_countdown.clone();
             let window_weak = obj.downgrade();
             let waveform_data = self.waveform_data.clone();
             let waveform_loading = self.waveform_loading.clone();
@@ -1901,8 +1908,12 @@ impl ObjectImpl for GSubtitlerWindow {
                     return glib::ControlFlow::Continue;
                 }
 
-                // Enable controls once video is loaded
-                if !controls_enabled.get() {
+                // Enable controls once VAAPI warm-up has completed (decoder
+                // is paused on a real frame). Seeking before this with a
+                // parallel ffmpeg load running can crash the GPU decoder.
+                if !controls_enabled.get()
+                    && pause_countdown.load(Ordering::Relaxed) <= 0
+                {
                     controls_enabled.set(true);
                     if let Some(ref scale) = position_scale {
                         scale.set_sensitive(true);
