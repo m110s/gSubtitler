@@ -222,19 +222,6 @@ impl GSubtitlerWindow {
         }
         self.reset_auto_sync();
 
-        // Lock playback controls until VAAPI warm-up finishes for the new file.
-        // The 250ms tick re-enables them once pause_countdown reaches 0.
-        imp.playback_controls_enabled.set(false);
-        if let Some(ref scale) = *imp.position_scale.borrow() {
-            scale.set_sensitive(false);
-        }
-        if let Some(ref btn) = *imp.play_pause_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-        for btn in imp.seek_buttons.borrow().iter() {
-            btn.set_sensitive(false);
-        }
-
         // Reset volume tracking for new video
         imp.current_volume.set(100.0);
 
