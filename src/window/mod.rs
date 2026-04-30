@@ -222,8 +222,10 @@ impl GSubtitlerWindow {
         }
         self.reset_auto_sync();
 
-        // Lock playback controls until VAAPI warm-up finishes for the new file.
-        // The 250ms tick re-enables them once pause_countdown reaches 0.
+        // Lock playback controls until VAAPI warm-up + grace period finish
+        // for the new file. The 250ms tick re-enables them once
+        // warmup_complete flips to true.
+        imp.warmup_complete.store(false, std::sync::atomic::Ordering::Relaxed);
         imp.playback_controls_enabled.set(false);
         if let Some(ref scale) = *imp.position_scale.borrow() {
             scale.set_sensitive(false);
@@ -402,6 +404,7 @@ impl GSubtitlerWindow {
         imp.playback_controls_enabled.set(false);
         *imp.current_video_path_thumb.borrow_mut() = None;
         imp.pause_countdown.store(0, std::sync::atomic::Ordering::Relaxed);
+        imp.warmup_complete.store(false, std::sync::atomic::Ordering::Relaxed);
 
         // Clear content title
         if let Some(ref title) = *imp.content_title.borrow() {

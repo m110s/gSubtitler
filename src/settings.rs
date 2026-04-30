@@ -124,7 +124,7 @@ impl Default for AppSettings {
             titlovi_sort2_first_language: "Srpski".to_string(),
             titlovi_sort3_enabled: true,
             titlovi_sort3_mode: "date".to_string(),
-            hwdec: "auto".to_string(),
+            hwdec: "auto-safe".to_string(),
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
             seek_preview_delay_ms: 500,

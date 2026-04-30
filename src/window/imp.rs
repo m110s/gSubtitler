@@ -45,6 +45,9 @@ pub struct GSubtitlerWindow {
     pub player: Rc<RefCell<PlayerWrapper>>,
     pub has_video: Rc<Cell<bool>>,
     pub pause_countdown: Arc<std::sync::atomic::AtomicI32>,
+    // Set true ~1s after VAAPI warm-up + initial pause settle. Anything
+    // touching mpv state (sub-add, seek, controls) must wait for this.
+    pub warmup_complete: Arc<AtomicBool>,
     pub auto_loading: Cell<bool>,
 
     // Volume OSD
@@ -255,6 +258,7 @@ impl Default for GSubtitlerWindow {
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
             has_video: Rc::new(Cell::new(false)),
             pause_countdown: Arc::new(std::sync::atomic::AtomicI32::new(0)),
+            warmup_complete: Arc::new(AtomicBool::new(false)),
             auto_loading: Cell::new(false),
             volume_osd_label: RefCell::new(None),
             current_volume: Rc::new(Cell::new(100.0)),
@@ -1149,6 +1153,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let player_render = self.player.clone();
             let has_video_render = self.has_video.clone();
             let pause_countdown = self.pause_countdown.clone();
+            let warmup_complete_render = self.warmup_complete.clone();
             gl_area.connect_render(move |widget, _context| {
                 let width = widget.width();
                 let height = widget.height();
@@ -1175,14 +1180,36 @@ impl ObjectImpl for GSubtitlerWindow {
                         if p.has_render_context() {
                             let _ = p.render_opengl(widget, fb_width, fb_height);
                         }
-                        // Auto-pause after N rendered frames (VAAPI decoder warm-up)
-                        let prev = pause_countdown.fetch_sub(1, Ordering::Relaxed);
-                        if prev == 1 {
-                            // Countdown just hit 0 — decoder is warm, pause now
-                            let _ = p.pause();
-                        }
                     }
                     Err(_) => {}
+                }
+                // Auto-pause after N rendered frames (VAAPI decoder warm-up).
+                // Defer the pause to the next idle tick — calling mpv API
+                // while the GL context is still bound to this render thread
+                // is unsafe and can crash the VAAPI HEVC decoder.
+                let prev = pause_countdown.fetch_sub(1, Ordering::Relaxed);
+                if prev == 1 {
+                    let player_pause = player_render.clone();
+                    let warmup_complete2 = warmup_complete_render.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Ok(mut p) = player_pause.try_borrow_mut() {
+                            let _ = p.pause();
+                        }
+                        // After the pause settles, give VAAPI an extra
+                        // grace period before declaring the decoder safe
+                        // for sub-add / seek. Frame counting alone is too
+                        // optimistic for HEVC 1080p.
+                        let warmup_complete3 = warmup_complete2.clone();
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(1000),
+                            move || {
+                                warmup_complete3.store(true, Ordering::Relaxed);
+                            },
+                        );
+                    });
+                } else if prev <= -100 {
+                    // Clamp so the counter can't underflow over a long session.
+                    pause_countdown.store(0, Ordering::Relaxed);
                 }
 
                 glib::Propagation::Stop
@@ -1859,10 +1886,10 @@ impl ObjectImpl for GSubtitlerWindow {
             btn.connect_clicked(move |_| {
                 if let Some(window) = window_weak.upgrade() {
                     let imp = window.imp();
-                    // Gate on VAAPI warm-up: starting ffmpeg here while the decoder
-                    // is still running its first frames will starve the GPU and
-                    // crash on the next seek. Wait until pause_countdown hits 0.
-                    if imp.pause_countdown.load(Ordering::Relaxed) > 0 {
+                    // Gate on full VAAPI warm-up + grace period. Starting
+                    // ffmpeg here while the decoder is still warming up
+                    // starves the GPU and crashes on the next seek.
+                    if !imp.warmup_complete.load(Ordering::Relaxed) {
                         window.show_toast("Video is still initializing, please wait…");
                         return;
                     }
@@ -1891,7 +1918,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let play_pause_btn = self.play_pause_btn.borrow().clone();
             let seek_buttons = self.seek_buttons.borrow().clone();
             let controls_enabled = self.playback_controls_enabled.clone();
-            let pause_countdown = self.pause_countdown.clone();
+            let warmup_complete_tick = self.warmup_complete.clone();
             let window_weak = obj.downgrade();
             let waveform_data = self.waveform_data.clone();
             let waveform_loading = self.waveform_loading.clone();
@@ -1908,11 +1935,19 @@ impl ObjectImpl for GSubtitlerWindow {
                     return glib::ControlFlow::Continue;
                 }
 
-                // Enable controls once VAAPI warm-up has completed (decoder
-                // is paused on a real frame). Seeking before this with a
-                // parallel ffmpeg load running can crash the GPU decoder.
+                // Enable controls once VAAPI warm-up has fully completed AND
+                // any pending sub-add has been dispatched. Seeking while
+                // mpv is mid-sub-add or still warming HEVC VAAPI crashes
+                // the decoder. The pending check defers controls by one
+                // tick after sub-add fires, so the user can't seek into
+                // an unstable mpv state.
+                let pending_clear = window_weak
+                    .upgrade()
+                    .map(|w| w.imp().pending_subtitle_load.borrow().is_none())
+                    .unwrap_or(true);
                 if !controls_enabled.get()
-                    && pause_countdown.load(Ordering::Relaxed) <= 0
+                    && warmup_complete_tick.load(Ordering::Relaxed)
+                    && pending_clear
                 {
                     controls_enabled.set(true);
                     if let Some(ref scale) = position_scale {
@@ -1960,18 +1995,23 @@ impl ObjectImpl for GSubtitlerWindow {
                         label.set_text(&format_time(duration, show_hours));
                     }
 
-                    // Load pending subtitle once video is ready (duration > 0 means demuxed)
-                    if let Some(window) = window_weak.upgrade() {
-                        let pending = window.imp().pending_subtitle_load.borrow().clone();
-                        if let Some(sub_path) = pending {
-                            window.imp().pending_subtitle_load.replace(None);
-                            if let Ok(mut p) = player.try_borrow_mut() {
-                                match p.load_subtitle(&sub_path) {
-                                    Ok(track_id) => {
-                                        app_log!("[pending] loaded subtitle track id={}", track_id);
-                                        window.imp().ext_sub_track_id.set(Some(track_id));
+                    // Load pending subtitle once the video is fully ready —
+                    // duration > 0 (demuxed) AND warm-up + grace complete.
+                    // Calling sub-add while the HEVC VAAPI decoder is still
+                    // warming up crashes mpv.
+                    if warmup_complete_tick.load(Ordering::Relaxed) {
+                        if let Some(window) = window_weak.upgrade() {
+                            let pending = window.imp().pending_subtitle_load.borrow().clone();
+                            if let Some(sub_path) = pending {
+                                window.imp().pending_subtitle_load.replace(None);
+                                if let Ok(mut p) = player.try_borrow_mut() {
+                                    match p.load_subtitle(&sub_path) {
+                                        Ok(track_id) => {
+                                            app_log!("[pending] loaded subtitle track id={}", track_id);
+                                            window.imp().ext_sub_track_id.set(Some(track_id));
+                                        }
+                                        Err(e) => app_log!("[pending] subtitle load failed: {}", e.0),
                                     }
-                                    Err(e) => app_log!("[pending] subtitle load failed: {}", e.0),
                                 }
                             }
                         }
