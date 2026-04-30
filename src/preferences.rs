@@ -333,9 +333,8 @@ fn build_video_page(
         .description("Video decoding and GPU acceleration")
         .build();
 
-    let hwdec_values = ["auto-safe", "auto", "vaapi", "nvdec", "auto-copy", "vaapi-copy", "nvdec-copy", "no"];
+    let hwdec_values = ["auto", "vaapi", "nvdec", "auto-copy", "vaapi-copy", "nvdec-copy", "no"];
     let hwdec_labels = [
-        "Auto (safe)",
         "Auto (direct)",
         "VAAPI — AMD/Intel (direct)",
         "NVDEC — NVIDIA (direct)",
