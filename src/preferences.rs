@@ -476,6 +476,24 @@ fn build_video_page(
     });
     playback_group.add(&delay_row);
 
+    let timing_adj = gtk::Adjustment::new(
+        settings.video_timing_offset_ms as f64,
+        0.0, 200.0, 10.0, 20.0, 0.0,
+    );
+    let timing_row = adw::SpinRow::builder()
+        .title("Video Timing Offset")
+        .subtitle("mpv pre-render buffer in ms. Default 60 (mpv default, absorbs render hitches). Set to 0 for smoother sidebar animation. Restart required.")
+        .adjustment(&timing_adj)
+        .build();
+    timing_row.connect_changed(move |row| {
+        let value = row.value() as u32;
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.video_timing_offset_ms = value;
+            s.save();
+        }
+    });
+    playback_group.add(&timing_row);
+
     page.add(&playback_group);
 
     page

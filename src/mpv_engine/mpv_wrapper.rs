@@ -205,6 +205,10 @@ impl MpvWrapper {
             set_opt("hr-seek", "yes");
             set_opt("hwdec", &s.hwdec);
             set_opt("video-sync", &s.video_sync);
+            // video-timing-offset: mpv default is 0.060 (60ms pre-render buffer).
+            // 0 disables it — measurably smoother sidebar animation here, default
+            // for new installs. User-tunable in Preferences > Video.
+            set_opt("video-timing-offset", &format!("{:.3}", s.video_timing_offset_ms as f64 / 1000.0));
             set_opt("scale", &s.scale);
 
             set_opt("load-stats-overlay", "yes");

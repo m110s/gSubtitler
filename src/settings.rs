@@ -30,6 +30,12 @@ pub struct AppSettings {
     pub video_sync: String,
     pub scale: String,
     pub seek_preview_delay_ms: u32,
+    /// mpv `video-timing-offset` in milliseconds. mpv default is 60.
+    /// 0 disables the pre-render buffer entirely — visibly improves sidebar
+    /// slide animation smoothness on this widget tree, at the cost of less
+    /// hitch absorption during render-callback spikes.
+    #[serde(default = "default_video_timing_offset_ms")]
+    pub video_timing_offset_ms: u32,
 
     // OpenSubtitles
     pub opensubtitles_api_key: String,
@@ -94,6 +100,7 @@ fn default_sort1_mode() -> String { "season_pack".to_string() }
 fn default_sort2_first_lang() -> String { "Srpski".to_string() }
 fn default_sort3_mode() -> String { "date".to_string() }
 fn default_opensub_first_lang() -> String { "sr".to_string() }
+fn default_video_timing_offset_ms() -> u32 { 60 }
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -128,6 +135,7 @@ impl Default for AppSettings {
             video_sync: "display-resample".to_string(),
             scale: "lanczos".to_string(),
             seek_preview_delay_ms: 500,
+            video_timing_offset_ms: default_video_timing_offset_ms(),
             max_chars_per_line: 42,
             min_subtitle_duration_ms: 1000,
             max_subtitle_duration_ms: 6000,
