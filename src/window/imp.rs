@@ -193,6 +193,8 @@ pub struct GSubtitlerWindow {
     pub qc_badge_label: RefCell<Option<gtk::Label>>,
     pub qc_filter_revealer: RefCell<Option<gtk::Revealer>>,
     pub qc_tab_dot: RefCell<Option<gtk::Box>>,
+    /// Mali brojači grešaka u QC filter toggle-ima: (filter mode, label).
+    pub qc_filter_count_labels: RefCell<Vec<(u8, gtk::Label)>>,
     // 0 = show all, 1 = overlaps only, 2 = line count only, 3 = char count only
     pub qc_filter_mode: Cell<u8>,
 
@@ -361,6 +363,7 @@ impl Default for GSubtitlerWindow {
             qc_badge_label: RefCell::new(None),
             qc_filter_revealer: RefCell::new(None),
             qc_tab_dot: RefCell::new(None),
+            qc_filter_count_labels: RefCell::new(Vec::new()),
             qc_filter_mode: Cell::new(0),
             invalid_ts_status_row: RefCell::new(None),
             invalid_ts_status_icon: RefCell::new(None),
@@ -2269,11 +2272,24 @@ impl ObjectImpl for GSubtitlerWindow {
                             .can_shrink(true)
                             .hexpand(true)
                             .build();
-                        for (name, label, tooltip, _) in row {
+                        for (name, label, tooltip, mode) in row {
+                            // Naziv u sredini + mali broj grešaka uz desnu ivicu
+                            // (popunjava ga run_qc_checks; sakriven kad je 0).
+                            let title = gtk::Label::new(Some(label));
+                            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                            let count = gtk::Label::new(None);
+                            count.add_css_class("qc-filter-count");
+                            count.set_visible(false);
+                            let content = gtk::CenterBox::new();
+                            content.set_center_widget(Some(&title));
+                            content.set_end_widget(Some(&count));
+                            content.set_margin_start(8);
+                            content.set_margin_end(8);
+                            self.qc_filter_count_labels.borrow_mut().push((*mode, count));
                             group.add(
                                 adw::Toggle::builder()
                                     .name(*name)
-                                    .label(*label)
+                                    .child(&content)
                                     .tooltip(*tooltip)
                                     .build(),
                             );

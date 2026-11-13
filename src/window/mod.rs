@@ -2961,6 +2961,24 @@ impl GSubtitlerWindow {
             any.iter().filter(|&&f| f).count()
         };
 
+        // Mali brojači po filteru u QC Filter panelu (sakriveni kad je 0).
+        {
+            let n = |flags: &[bool]| flags.iter().filter(|&&f| f).count();
+            let counts = [
+                (0u8, total),
+                (1, n(&overlap_flags)),
+                (2, n(&line_flags)),
+                (3, n(&char_flags)),
+                (4, n(&min_dur_flags)),
+                (5, n(&max_dur_flags)),
+            ];
+            for (mode, label) in imp.qc_filter_count_labels.borrow().iter() {
+                let c = counts.iter().find(|(m, _)| m == mode).map(|(_, c)| *c).unwrap_or(0);
+                label.set_text(&c.to_string());
+                label.set_visible(c > 0);
+            }
+        }
+
         // Update QC badge label (subtitle panel header)
         if let Some(ref badge) = *imp.qc_badge_label.borrow() {
             if total > 0 {

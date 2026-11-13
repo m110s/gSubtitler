@@ -233,6 +233,14 @@ row.qc-issue-row:selected:hover {
     background-color: alpha(@success_color, 0.2);
 }
 
+/* Mali broj grešaka uz desnu ivicu QC filter toggle-a (sakriven kad je 0). */
+.qc-filter-count {
+    color: @error_color;
+    font-size: 0.8em;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+}
+
 
 /* ========== QC tab red dot indicator ========== */
 .qc-red-dot {
