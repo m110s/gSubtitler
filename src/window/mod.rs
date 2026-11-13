@@ -1456,19 +1456,9 @@ impl GSubtitlerWindow {
         let mid_ms = start_ms + duration / 2;
         let gap_ms: u64 = 80;
 
-        // Find split at space nearest to text midpoint (no char limit — each half becomes its own subtitle)
-        let text_mid = full_text.len() / 2;
-        let mut best_text_split = None;
-        let mut best_dist = usize::MAX;
-        for (i, ch) in full_text.char_indices() {
-            if ch == ' ' {
-                let dist = if i > text_mid { i - text_mid } else { text_mid - i };
-                if dist < best_dist {
-                    best_dist = dist;
-                    best_text_split = Some(i);
-                }
-            }
-        }
+        // Find split at space nearest to text midpoint (no char limit — each half becomes its own subtitle).
+        // Sredina se meri u znakovima (ne bajtovima); vraća bajt-indeks za sečenje.
+        let best_text_split = utils::space_nearest_middle(full_text);
 
         if let Some(split_pos) = best_text_split {
             let mut text1 = full_text[..split_pos].to_string();
@@ -1498,8 +1488,8 @@ impl GSubtitlerWindow {
 
             app_log!("[{}] #{} Algo2 → split into 2 subs: \"{}\" ({}ch, {}ms) + \"{}\" ({}ch, {}ms)",
                 log_tag, idx + 1,
-                text1.replace('\n', " | "), text1.len(), mid_ms - start_ms,
-                text2.replace('\n', " | "), text2.len(), end_ms - mid_ms - gap_ms);
+                text1.replace('\n', " | "), utils::char_len(&text1), mid_ms - start_ms,
+                text2.replace('\n', " | "), utils::char_len(&text2), end_ms - mid_ms - gap_ms);
             (1, 0)
         } else {
             app_log!("[{}] #{} UNFIXABLE (no space found in text)", log_tag, idx + 1);
@@ -1509,24 +1499,10 @@ impl GSubtitlerWindow {
 
     /// If text exceeds max_chars, try to split into 2 balanced lines within max_chars each.
     fn rebalance_to_two_lines(text: &str, max_chars: usize) -> String {
-        if text.len() <= max_chars {
+        if utils::char_len(text) <= max_chars {
             return text.to_string();
         }
-        let total_len = text.len();
-        let mut best_split = None;
-        let mut best_diff = usize::MAX;
-        for (i, ch) in text.char_indices() {
-            if ch == ' ' {
-                let l1 = i;
-                let l2 = total_len - i - 1;
-                let diff = if l1 > l2 { l1 - l2 } else { l2 - l1 };
-                if l1 <= max_chars && l2 <= max_chars && diff < best_diff {
-                    best_diff = diff;
-                    best_split = Some(i);
-                }
-            }
-        }
-        if let Some(pos) = best_split {
+        if let Some(pos) = utils::best_balanced_split(text, max_chars) {
             format!("{}\n{}", &text[..pos], &text[pos + 1..])
         } else {
             text.to_string()
@@ -2564,11 +2540,11 @@ impl GSubtitlerWindow {
         for (i, entry) in entries.iter().enumerate() {
             if entry.start_ms == 0 && entry.end_ms == 0 { continue; }
             for line in entry.text.lines() {
-                if line.len() > threshold {
-                    app_log!("[qc:chars] #{} line has {} chars (threshold {}): \"{}\"", i + 1, line.len(), threshold, line);
+                if utils::char_len(line) > threshold {
+                    app_log!("[qc:chars] #{} line has {} chars (threshold {}): \"{}\"", i + 1, utils::char_len(line), threshold, line);
                 }
             }
-            if entry.text.lines().any(|l| l.len() > threshold) {
+            if entry.text.lines().any(|l| utils::char_len(l) > threshold) {
                 count += 1;
             }
         }
@@ -2936,7 +2912,7 @@ impl GSubtitlerWindow {
         let mut char_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
             if invalid_ts_flags[i] { continue; }
-            if entry.text.lines().any(|l| l.len() > char_threshold) {
+            if entry.text.lines().any(|l| utils::char_len(l) > char_threshold) {
                 char_flags[i] = true;
             }
         }
@@ -3091,12 +3067,12 @@ impl GSubtitlerWindow {
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
             for (idx, entry) in entries.iter_mut().enumerate() {
-                if !entry.text.lines().any(|l| l.len() > max_chars) {
+                if !entry.text.lines().any(|l| utils::char_len(l) > max_chars) {
                     continue;
                 }
                 // Join all lines into one, then split balanced
                 let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
-                let total_len = full_text.len();
+                let total_len = utils::char_len(&full_text);
 
                 if total_len <= max_chars {
                     entry.text = full_text.clone();
@@ -3106,29 +3082,14 @@ impl GSubtitlerWindow {
                 }
 
                 // Algo 1: split into 2 lines within hard_max
-                let mut best_split = None;
-                let mut best_diff = usize::MAX;
-                for (i, ch) in full_text.char_indices() {
-                    if ch == ' ' {
-                        let line1_len = i;
-                        let line2_len = total_len - i - 1;
-                        let diff = if line1_len > line2_len {
-                            line1_len - line2_len
-                        } else {
-                            line2_len - line1_len
-                        };
-                        if line1_len <= hard_max && line2_len <= hard_max && diff < best_diff {
-                            best_diff = diff;
-                            best_split = Some(i);
-                        }
-                    }
-                }
+                // Dužine u znakovima (ne bajtovima); vraća bajt-indeks razmaka.
+                let best_split = utils::best_balanced_split(&full_text, hard_max);
 
                 if let Some(split_pos) = best_split {
                     let line1 = &full_text[..split_pos];
                     let line2 = &full_text[split_pos + 1..];
                     entry.text = format!("{}\n{}", line1, line2);
-                    app_log!("[qc:fix-chars] #{} Algo1 split → L1={}ch L2={}ch", idx + 1, line1.len(), line2.len());
+                    app_log!("[qc:fix-chars] #{} Algo1 split → L1={}ch L2={}ch", idx + 1, utils::char_len(line1), utils::char_len(line2));
                     fixed += 1;
                 } else {
                     // Algo 2: Split into 2 separate subtitle entries with half duration
@@ -3209,7 +3170,7 @@ impl GSubtitlerWindow {
                 }
                 // Join all lines into one, then try to split into 2 balanced lines
                 let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
-                let total_len = full_text.len();
+                let total_len = utils::char_len(&full_text);
 
                 if total_len <= max_chars {
                     // Fits in one line
@@ -3220,29 +3181,14 @@ impl GSubtitlerWindow {
                 }
 
                 // Algo 1: Try to split at a space near the midpoint for balanced 2 lines
-                let mut best_split = None;
-                let mut best_diff = usize::MAX;
-                for (i, ch) in full_text.char_indices() {
-                    if ch == ' ' {
-                        let line1_len = i;
-                        let line2_len = total_len - i - 1;
-                        let diff = if line1_len > line2_len {
-                            line1_len - line2_len
-                        } else {
-                            line2_len - line1_len
-                        };
-                        if line1_len <= hard_max && line2_len <= hard_max && diff < best_diff {
-                            best_diff = diff;
-                            best_split = Some(i);
-                        }
-                    }
-                }
+                // Dužine u znakovima (ne bajtovima); vraća bajt-indeks razmaka.
+                let best_split = utils::best_balanced_split(&full_text, hard_max);
 
                 if let Some(split_pos) = best_split {
                     let line1 = &full_text[..split_pos];
                     let line2 = &full_text[split_pos + 1..];
                     entry.text = format!("{}\n{}", line1, line2);
-                    app_log!("[qc:fix-lines] #{} ({} lines) Algo1 → L1={}ch L2={}ch", idx + 1, line_count, line1.len(), line2.len());
+                    app_log!("[qc:fix-lines] #{} ({} lines) Algo1 → L1={}ch L2={}ch", idx + 1, line_count, utils::char_len(line1), utils::char_len(line2));
                     fixed += 1;
                 } else {
                     // Algo 2: Split into 2 separate subtitle entries with half duration

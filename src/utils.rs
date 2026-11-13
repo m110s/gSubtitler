@@ -1623,3 +1623,88 @@ pub fn is_video_file(path: &Path) -> bool {
     }
     false
 }
+
+// ---------------------------------------------------------------------------
+// Dužina teksta titla (QC: max chars per line, prelamanje)
+// ---------------------------------------------------------------------------
+
+/// Broj znakova u tekstu — NE bajtova. `str::len()` vraća UTF-8 bajtove, pa bi
+/// š/č/ć/ž/đ brojao kao 2, ćirilicu kao 2, "…" kao 3. Standard (42 znaka po
+/// redu) broji svako slovo kao jedan znak, sa kvačicom ili bez.
+pub fn char_len(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Najbolja tačka preloma u 2 reda: razmak takav da obe polovine imaju
+/// ≤ `max_chars` znakova, a razlika u dužini je najmanja.
+/// Vraća BAJT-indeks razmaka (za sečenje `&text[..i]` / `&text[i + 1..]`).
+pub fn best_balanced_split(text: &str, max_chars: usize) -> Option<usize> {
+    let total = char_len(text);
+    let mut best = None;
+    let mut best_diff = usize::MAX;
+    for (char_idx, (byte_idx, ch)) in text.char_indices().enumerate() {
+        if ch == ' ' {
+            let l1 = char_idx;
+            let l2 = total - char_idx - 1;
+            let diff = l1.abs_diff(l2);
+            if l1 <= max_chars && l2 <= max_chars && diff < best_diff {
+                best_diff = diff;
+                best = Some(byte_idx);
+            }
+        }
+    }
+    best
+}
+
+/// Razmak najbliži sredini teksta (mereno u znakovima), bez ograničenja dužine.
+/// Vraća BAJT-indeks razmaka.
+pub fn space_nearest_middle(text: &str) -> Option<usize> {
+    let mid = char_len(text) / 2;
+    let mut best = None;
+    let mut best_dist = usize::MAX;
+    for (char_idx, (byte_idx, ch)) in text.char_indices().enumerate() {
+        if ch == ' ' {
+            let dist = char_idx.abs_diff(mid);
+            if dist < best_dist {
+                best_dist = dist;
+                best = Some(byte_idx);
+            }
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod char_len_tests {
+    use super::*;
+
+    #[test]
+    fn counts_serbian_letters_as_one_char() {
+        // Primeri iz stvarnog titla: ranije 43 i 45 "znakova" (bajtova) → lažne greške.
+        assert_eq!(char_len("...posebno za vaše prvo noćno dežurstvo."), 40);
+        assert_eq!(char_len("Kada izađeš, pobrini se da pozoveš pandure"), 42);
+        assert_eq!(char_len("Ђорђе"), 5);
+        assert_eq!(char_len("…"), 1);
+    }
+
+    #[test]
+    fn balanced_split_uses_chars_and_returns_byte_index() {
+        let text = "Kada izađeš, pobrini se da pozoveš pandure i javiš mi";
+        let i = best_balanced_split(text, 42).expect("split");
+        let (a, b) = (&text[..i], &text[i + 1..]);
+        assert!(char_len(a) <= 42 && char_len(b) <= 42);
+        assert_eq!(format!("{} {}", a, b), text);
+        // "š š" = 3 znaka (5 bajtova): sa limitom 1 po polovini prelom postoji
+        // samo ako se broje znakovi (bajtovski bi polovine bile po 2).
+        assert_eq!(best_balanced_split("š š", 1), Some("š".len()));
+    }
+
+    #[test]
+    fn middle_split_is_char_based() {
+        let text = "ššššš ččččč žžžžž";
+        let i = space_nearest_middle(text).expect("split");
+        // Sredina u znakovima = 8 → razmak na znaku 5 ili 11; oba su na distanci 3,
+        // uzima se prvi. Sečenje po bajt-indeksu mora biti validno.
+        assert_eq!(&text[..i], "ššššš");
+    }
+}

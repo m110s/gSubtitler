@@ -197,6 +197,15 @@ popover.seek-preview-popover label {
 .qc-issue-row:selected label {
     color: unset;
 }
+/* Selektovan red SA greškom: svetlocrvena umesto svetloplave (Adwaita) selekcije —
+   inače se greška na selektovanom redu (npr. prvi titl posle učitavanja) ne vidi.
+   App CSS ima veći prioritet od teme, pa ovo nadjačava standardnu selekciju. */
+row.qc-issue-row:selected {
+    background-color: alpha(@error_color, 0.20);
+}
+row.qc-issue-row:selected:hover {
+    background-color: alpha(@error_color, 0.26);
+}
 
 /* ========== QC badge indicator ========== */
 .qc-badge,
