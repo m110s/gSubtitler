@@ -2236,55 +2236,113 @@ impl ObjectImpl for GSubtitlerWindow {
                 self.qc_tab_dot.replace(Some(dot));
             }
 
-            // Build filter buttons — click to select, click again to deselect (back to All)
+            // QC filter: tri AdwToggleGroup reda po dve opcije (isti obrazac kao Sort
+            // Options u torrenter-sidebar-u, standardna visina 34px). Redosled kao u
+            // sidebaru (levo → desno, pa red niže), prvo "All Errors". Uvek je aktivna
+            // tačno jedna opcija: redovi se međusobno isključuju (set_active(u32::MAX)
+            // = nijedan aktivan u tom redu), a klik na aktivnu opciju ništa ne menja.
+            // Pri svakom otvaranju panela izbor se vraća na "All Errors".
+            // Invalid timestamps namerno nema filter — uvek su očigledni (na početku liste).
             // Filter modes: 0=all, 1=overlaps, 2=lines, 3=chars, 4=min_dur, 5=max_dur
             if let Some(btn_box) = builder.object::<gtk::Box>("qc_filter_buttons") {
-                let make_btn = |label: &str| {
-                    let b = gtk::Button::with_label(label);
-                    b.set_hexpand(true);
-                    b.add_css_class("qc-filter-inactive");
-                    b
-                };
-                let btn_overlap = make_btn("Ovrlp");
-                let btn_chars   = make_btn("Chars");
-                let btn_lines   = make_btn("Lines");
-                let btn_min_dur = make_btn("Min Dr");
-                let btn_max_dur = make_btn("Max Dr");
-
-                btn_box.append(&btn_overlap);
-                btn_box.append(&btn_chars);
-                btn_box.append(&btn_lines);
-                btn_box.append(&btn_min_dur);
-                btn_box.append(&btn_max_dur);
-
-                let all_buttons = vec![
-                    btn_overlap.clone(), btn_chars.clone(), btn_lines.clone(),
-                    btn_min_dur.clone(), btn_max_dur.clone(),
+                // (name, label, tooltip, mode)
+                const ROWS: [[(&str, &str, &str, u8); 2]; 3] = [
+                    [
+                        ("all", "All Errors", "Highlight all QC issues", 0),
+                        ("overlaps", "Overlaps", "Overlapping subs or gaps shorter than 80 ms", 1),
+                    ],
+                    [
+                        ("chars", "Chars per Line", "Lines longer than the max chars per line", 3),
+                        ("lines", "Line Count", "Subs with more than 2 lines", 2),
+                    ],
+                    [
+                        ("min_dur", "Min Duration", "Subs shorter than the minimum duration", 4),
+                        ("max_dur", "Max Duration", "Subs longer than the maximum duration", 5),
+                    ],
                 ];
 
-                let pairs: &[(gtk::Button, u8)] = &[
-                    (btn_overlap, 1), (btn_chars, 3), (btn_lines, 2),
-                    (btn_min_dur, 4), (btn_max_dur, 5),
-                ];
-                for (btn, mode) in pairs {
-                    let buttons = all_buttons.clone();
+                let groups: Vec<adw::ToggleGroup> = ROWS
+                    .iter()
+                    .map(|row| {
+                        let group = adw::ToggleGroup::builder()
+                            .homogeneous(true)
+                            .can_shrink(true)
+                            .hexpand(true)
+                            .build();
+                        for (name, label, tooltip, _) in row {
+                            group.add(
+                                adw::Toggle::builder()
+                                    .name(*name)
+                                    .label(*label)
+                                    .tooltip(*tooltip)
+                                    .build(),
+                            );
+                        }
+                        btn_box.append(&group);
+                        group
+                    })
+                    .collect();
+
+                // Guard za programske set_active pozive (da ne okinu handler ponovo).
+                let updating = Rc::new(Cell::new(false));
+
+                // Postavi "All Errors" (prvi red, prva opcija), ostale redove isprazni.
+                let select_all = {
+                    let groups = groups.clone();
+                    let updating = updating.clone();
                     let window_weak = obj.downgrade();
-                    let mode = *mode;
-                    btn.connect_clicked(move |clicked| {
+                    move || {
+                        updating.set(true);
+                        groups[0].set_active(0);
+                        for g in &groups[1..] {
+                            g.set_active(u32::MAX);
+                        }
+                        updating.set(false);
                         if let Some(w) = window_weak.upgrade() {
-                            if clicked.has_css_class("qc-filter-active") {
-                                clicked.remove_css_class("qc-filter-active");
-                                clicked.add_css_class("qc-filter-inactive");
+                            if w.imp().qc_filter_mode.get() != 0 {
                                 w.imp().qc_filter_mode.set(0);
-                            } else {
-                                for b in &buttons {
-                                    b.remove_css_class("qc-filter-active");
-                                    b.add_css_class("qc-filter-inactive");
-                                }
-                                clicked.remove_css_class("qc-filter-inactive");
-                                clicked.add_css_class("qc-filter-active");
-                                w.imp().qc_filter_mode.set(mode);
+                                w.run_qc_checks();
                             }
+                        }
+                    }
+                };
+                select_all();
+
+                // Pri otvaranju panela uvek kreni od "All Errors".
+                if let Some(ref revealer) = *self.qc_filter_revealer.borrow() {
+                    let select_all = select_all.clone();
+                    revealer.connect_reveal_child_notify(move |r| {
+                        if r.reveals_child() {
+                            select_all();
+                        }
+                    });
+                }
+
+                for (i, group) in groups.iter().enumerate() {
+                    let modes = ROWS[i].map(|t| t.3);
+                    let others: Vec<adw::ToggleGroup> = groups
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| *j != i)
+                        .map(|(_, g)| g.clone())
+                        .collect();
+                    let window_weak = obj.downgrade();
+                    let updating_c = updating.clone();
+                    group.connect_active_notify(move |group| {
+                        if updating_c.get() {
+                            return;
+                        }
+                        // u32::MAX (nijedan aktivan u ovom redu) → nema moda.
+                        let Some(&mode) = modes.get(group.active() as usize) else {
+                            return;
+                        };
+                        updating_c.set(true);
+                        for o in &others {
+                            o.set_active(u32::MAX);
+                        }
+                        updating_c.set(false);
+                        if let Some(w) = window_weak.upgrade() {
+                            w.imp().qc_filter_mode.set(mode);
                             w.run_qc_checks();
                         }
                     });

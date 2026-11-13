@@ -1673,10 +1673,10 @@
                           </object>
                         </child>
                         <child>
+                          <!-- 3 AdwToggleGroup reda po 2 opcije (grade se u imp.rs) -->
                           <object class="GtkBox" id="qc_filter_buttons">
-                            <property name="orientation">horizontal</property>
-                            <property name="spacing">6</property>
-                            <property name="homogeneous">true</property>
+                            <property name="orientation">vertical</property>
+                            <property name="spacing">8</property>
                           </object>
                         </child>
                       </object>

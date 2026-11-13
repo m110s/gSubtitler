@@ -225,26 +225,6 @@ popover.seek-preview-popover label {
 }
 
 
-.qc-filter-inactive {
-    background-color: alpha(currentColor, 0.04);
-    border: 1px solid alpha(currentColor, 0.08);
-    border-radius: 6px;
-}
-.qc-filter-inactive:hover {
-    background-color: alpha(currentColor, 0.13);
-    border-color: alpha(currentColor, 0.15);
-}
-.qc-filter-active {
-    background-color: alpha(currentColor, 0.15);
-    border: 1px solid alpha(currentColor, 0.25);
-    border-radius: 6px;
-    color: inherit;
-}
-.qc-filter-active:hover {
-    background-color: alpha(currentColor, 0.2);
-    border-color: alpha(currentColor, 0.3);
-}
-
 /* ========== QC tab red dot indicator ========== */
 .qc-red-dot {
     background-color: @error_color;
