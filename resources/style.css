@@ -253,15 +253,16 @@ popover.seek-preview-popover label {
     border-radius: 4px;
 }
 
-/* ========== Sidebar Tab Switcher ========== */
-.tabs-background {
-    background: @card_bg_color;
-    border-radius: 8px;
-    padding: 8px;
+/* ========== Sidebar Tab Switcher ==========
+   Standardni AdwInlineViewSwitcher (toggle-group), viši od default-a (34px):
+   40px = 2 × 3px padding grupe + 34px toggle. Ikonice u accent boji kao ostala
+   dugmad (toggle nije "button" čvor, pa ga `button image` pravilo ne hvata). */
+.sidebar-switcher toggle-group > toggle {
+    min-height: 34px;
 }
 
-#sidebar_view_switcher button {
-    padding: 6px 16px;
+.sidebar-switcher toggle-group > toggle image {
+    color: @accent_color;
 }
 
 /* ========== OpenSubtitles search box ========== */

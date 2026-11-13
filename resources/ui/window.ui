@@ -54,34 +54,24 @@
             <property name="orientation">vertical</property>
             <property name="spacing">0</property>
 
-            <!-- Tab Switcher -->
+            <!-- Tab Switcher: standardni AdwInlineViewSwitcher (AdwToggleGroup vezan
+                 za AdwViewStack); visina 40px u style.css. Overlay nosi QC crvenu tačku. -->
             <child>
-              <object class="GtkBox" id="sidebar_tabs_container">
-                <property name="orientation">horizontal</property>
+              <object class="GtkOverlay" id="sidebar_switcher_overlay">
                 <property name="hexpand">true</property>
                 <property name="margin-top">12</property>
                 <property name="margin-bottom">8</property>
                 <property name="margin-start">12</property>
                 <property name="margin-end">12</property>
-                <style>
-                  <class name="card" />
-                  <class name="tabs-background" />
-                </style>
                 <child>
-                  <object class="GtkOverlay" id="sidebar_switcher_overlay">
+                  <object class="AdwInlineViewSwitcher" id="sidebar_view_switcher">
+                    <property name="stack">sidebar_view_stack</property>
+                    <property name="display-mode">both</property>
+                    <property name="homogeneous">true</property>
                     <property name="hexpand">true</property>
-                    <child>
-                      <object
-                                                class="AdwViewSwitcher"
-                                                id="sidebar_view_switcher"
-                                            >
-                        <property name="stack">sidebar_view_stack</property>
-                        <property name="policy">wide</property>
-                        <property name="hexpand">true</property>
-                        <property name="margin-start">4</property>
-                        <property name="margin-end">4</property>
-                      </object>
-                    </child>
+                    <style>
+                      <class name="sidebar-switcher" />
+                    </style>
                   </object>
                 </child>
               </object>
