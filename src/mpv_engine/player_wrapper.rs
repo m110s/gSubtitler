@@ -59,13 +59,19 @@ impl PlayerWrapper {
         self.force_render = true;
     }
 
-    pub fn render_opengl(&mut self, _widget: &gtk::GLArea, width: i32, height: i32) -> Result<(), MpvEngineError> {
-        // Always render: mpv blits its cached frame (cheap when paused).
-        // This ensures the image is visible whenever GTK asks for a redraw
-        // (e.g. after sidebar animation uncovers the GLArea).
+    /// Returns (and clears) the "redraw requested" flag (set after seek).
+    pub fn take_force_render(&mut self) -> bool {
+        std::mem::take(&mut self.force_render)
+    }
+
+    /// Render the current/next mpv frame into `fbo` (the offscreen frame cache).
+    pub fn render_to_fbo(&mut self, fbo: u32, width: i32, height: i32) {
         self.force_render = false;
-        self.mpv_wrapper.render_frame(width, height);
-        Ok(())
+        self.mpv_wrapper.render_frame(fbo, width, height);
+    }
+
+    pub fn video_aspect(&self) -> Option<f64> {
+        self.mpv_wrapper.video_aspect()
     }
 
     pub fn load_file(&mut self, path: &str) -> Result<(), MpvEngineError> {

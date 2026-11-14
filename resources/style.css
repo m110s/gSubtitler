@@ -262,6 +262,11 @@ row.qc-issue-row:selected:hover {
     color: @accent_color;
 }
 
+/* Preferences > Appearance: Light/Auto/Dark AdwToggleGroup, ista mera (40px grupa, 34px toggle). */
+toggle-group.theme-toggle-group > toggle {
+    min-height: 34px;
+}
+
 /* ========== OpenSubtitles search box ========== */
 .osub-search-box {
     min-height: 56px;

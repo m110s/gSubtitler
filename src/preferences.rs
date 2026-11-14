@@ -40,57 +40,35 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
         .description("Customize the look and feel")
         .build();
 
-    // Theme toggle buttons (Light / Auto / Dark) — Flacsmith-style
-    let light_btn = gtk::ToggleButton::with_label("Light");
-    let auto_btn = gtk::ToggleButton::with_label("Auto");
-    let dark_btn = gtk::ToggleButton::with_label("Dark");
-
-    light_btn.add_css_class("flat");
-    auto_btn.add_css_class("flat");
-    dark_btn.add_css_class("flat");
-    light_btn.set_hexpand(true);
-    auto_btn.set_hexpand(true);
-    dark_btn.set_hexpand(true);
-    auto_btn.set_group(Some(&light_btn));
-    dark_btn.set_group(Some(&light_btn));
-
-    match settings.color_scheme {
-        ColorScheme::Light => light_btn.set_active(true),
-        ColorScheme::Auto => auto_btn.set_active(true),
-        ColorScheme::Dark => dark_btn.set_active(true),
+    // Theme: AdwToggleGroup (Light / Auto / Dark) — standardna kontrola, 40px grupa
+    // sa 34px toggle-ovima (.theme-toggle-group u style.css), bez kartice oko nje.
+    let theme_group = adw::ToggleGroup::builder()
+        .homogeneous(true)
+        .hexpand(true)
+        .build();
+    theme_group.add_css_class("theme-toggle-group");
+    for (name, label) in [("light", "Light"), ("auto", "Auto"), ("dark", "Dark")] {
+        theme_group.add(adw::Toggle::builder().name(name).label(label).build());
     }
+    theme_group.set_active_name(Some(match settings.color_scheme {
+        ColorScheme::Light => "light",
+        ColorScheme::Auto => "auto",
+        ColorScheme::Dark => "dark",
+    }));
+    theme_group.connect_active_name_notify(|g| {
+        let scheme = match g.active_name().as_deref() {
+            Some("light") => ColorScheme::Light,
+            Some("dark") => ColorScheme::Dark,
+            _ => ColorScheme::Auto,
+        };
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.color_scheme = scheme;
+            s.apply_color_scheme();
+            s.save();
+        }
+    });
 
-    let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    btn_box.set_halign(gtk::Align::Fill);
-    btn_box.set_homogeneous(true);
-    btn_box.set_margin_top(8);
-    btn_box.set_margin_bottom(8);
-    btn_box.set_margin_start(8);
-    btn_box.set_margin_end(8);
-    btn_box.append(&light_btn);
-    btn_box.append(&auto_btn);
-    btn_box.append(&dark_btn);
-
-    let theme_row = adw::ActionRow::new();
-    theme_row.set_child(Some(&btn_box));
-
-    let connect_theme = |btn: &gtk::ToggleButton, scheme: ColorScheme| {
-        btn.connect_toggled(move |btn| {
-            if !btn.is_active() {
-                return;
-            }
-            if let Ok(mut s) = SETTINGS.lock() {
-                s.color_scheme = scheme;
-                s.apply_color_scheme();
-                s.save();
-            }
-        });
-    };
-    connect_theme(&light_btn, ColorScheme::Light);
-    connect_theme(&auto_btn, ColorScheme::Auto);
-    connect_theme(&dark_btn, ColorScheme::Dark);
-
-    appearance_group.add(&theme_row);
+    appearance_group.add(&theme_group);
     page.add(&appearance_group);
 
     // ── Interface ───────────────────────────────────────────────────────────

@@ -484,6 +484,56 @@ impl ObjectImpl for GSubtitlerWindow {
         // --- Layout widgets ---
 
         if let Some(split) = builder.object::<adw::NavigationSplitView>("inner_split_view") {
+            // Desni panel (titlovi) fiksne širine, nezavisne od levog sidebar-a.
+            // Ranije: širina = sidebar-width-fraction × unutrašnji prostor, pa se pri
+            // otvaranju/zatvaranju levog sidebar-a menjala na SVAKOM frejmu animacije
+            // i lista (~1000 redova sa prelomom teksta) se ponovo merila → ~35 ms po
+            // frejmu, animacija ~18 fps. Sada: fraction × (prozor − levi sidebar),
+            // tj. ista širina kao kad je levi sidebar otvoren; prostor oslobođen
+            // zatvaranjem levog sidebar-a dobija video. Računa se samo pri promeni
+            // veličine prozora (GdkSurface::layout), ne tokom animacije.
+            if let Some(outer) = builder.object::<adw::OverlaySplitView>("overlay_split_view") {
+                let fraction = split.sidebar_width_fraction();
+                let min_width = split.min_sidebar_width();
+                let inner_weak = split.downgrade();
+                let outer_weak = outer.downgrade();
+                let update_pending = Rc::new(Cell::new(false));
+                let update = Rc::new(move || {
+                    let (Some(inner), Some(outer)) = (inner_weak.upgrade(), outer_weak.upgrade())
+                    else {
+                        return;
+                    };
+                    let total = outer.width() as f64;
+                    if total <= 0.0 {
+                        return;
+                    }
+                    let left = outer.max_sidebar_width();
+                    let width = ((total - left) * fraction).round().max(min_width);
+                    if (inner.max_sidebar_width() - width).abs() >= 1.0
+                        || (inner.min_sidebar_width() - width).abs() >= 1.0
+                    {
+                        inner.set_min_sidebar_width(width);
+                        inner.set_max_sidebar_width(width);
+                    }
+                });
+                obj.connect_realize(move |win| {
+                    let Some(surface) = win.surface() else { return };
+                    let update = update.clone();
+                    let update_pending = update_pending.clone();
+                    surface.connect_layout(move |_, _, _| {
+                        // Posle alokacije (idle), kad outer.width() već ima novu vrednost.
+                        if update_pending.replace(true) {
+                            return;
+                        }
+                        let update = update.clone();
+                        let update_pending = update_pending.clone();
+                        glib::idle_add_local_once(move || {
+                            update_pending.set(false);
+                            update();
+                        });
+                    });
+                });
+            }
             self.inner_split_view.replace(Some(split));
         }
 
@@ -1137,10 +1187,15 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
 
-            // Poll for new frames every 4ms (only when video is loaded)
+            // Poll for new frames every 4ms (only when video is loaded).
+            // `frame_pending` tells the render callback that mpv has a NEW frame
+            // (vs. a redraw caused only by a size change).
+            let frame_pending = Rc::new(Cell::new(false));
             let has_video_poll = self.has_video.clone();
+            let frame_pending_poll = frame_pending.clone();
             glib::timeout_add_local(std::time::Duration::from_millis(4), move || {
                 if has_video_poll.get() && needs_render_poll.swap(false, Ordering::Relaxed) {
+                    frame_pending_poll.set(true);
                     if let Some(gl_area) = gl_area_weak.upgrade() {
                         gl_area.queue_render();
                     }
@@ -1148,7 +1203,20 @@ impl ObjectImpl for GSubtitlerWindow {
                 glib::ControlFlow::Continue
             });
 
-            // --- GLArea render: draw frame ---
+            // --- GLArea render: mpv → offscreen frame cache → blit into GLArea ---
+            // Dok se veličina menja (animacija sidebar-a, resize prozora), mpv NE
+            // renderuje na svaku novu veličinu: renderuje samo nove video frame-ove na
+            // poslednjoj smirenoj veličini, a GLArea skalira keš. Kad veličina miruje
+            // RESIZE_SETTLE, jedan mpv render na novoj veličini. Vidi frame_cache.rs.
+            const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
+            let frame_cache = Rc::new(RefCell::new(
+                crate::mpv_engine::frame_cache::FrameCache::default(),
+            ));
+            let last_fb_size = Rc::new(Cell::new((0i32, 0i32)));
+            let last_resize_at: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
+            let was_resizing = Rc::new(Cell::new(false));
+            let settle_scheduled = Rc::new(Cell::new(false));
+
             let player_render = self.player.clone();
             let has_video_render = self.has_video.clone();
             let pause_countdown = self.pause_countdown.clone();
@@ -1160,8 +1228,12 @@ impl ObjectImpl for GSubtitlerWindow {
                     return glib::Propagation::Stop;
                 }
 
+                let mut dst_fbo: i32 = 0;
+                unsafe { gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut dst_fbo) };
+
                 // Clear to black when no video
                 if !has_video_render.get() {
+                    frame_cache.borrow_mut().valid = false;
                     unsafe {
                         gl::ClearColor(0.0, 0.0, 0.0, 1.0);
                         gl::Clear(gl::COLOR_BUFFER_BIT);
@@ -1170,29 +1242,86 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
 
                 let scale = widget.scale_factor();
-                let fb_width = width * scale;
-                let fb_height = height * scale;
+                let fb = (width * scale, height * scale);
 
-                match player_render.try_borrow_mut() {
-                    Ok(mut p) => {
-                        if p.has_render_context() {
-                            let _ = p.render_opengl(widget, fb_width, fb_height);
-                        }
-                        // Auto-pause after N rendered frames (VAAPI decoder warm-up)
-                        let prev = pause_countdown.fetch_sub(1, Ordering::Relaxed);
-                        if prev == 1 {
-                            // Countdown just hit 0 — decoder is warm, pause now
-                            let _ = p.pause();
-                        }
+                // Track size changes; after the size stops changing, re-render sharp.
+                let now = std::time::Instant::now();
+                if fb != last_fb_size.get() {
+                    last_fb_size.set(fb);
+                    last_resize_at.set(Some(now));
+                    if !settle_scheduled.get() {
+                        settle_scheduled.set(true);
+                        let gl_weak = widget.downgrade();
+                        let last_resize_at = last_resize_at.clone();
+                        let settle_scheduled = settle_scheduled.clone();
+                        glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
+                            let settled = last_resize_at
+                                .get()
+                                .map_or(true, |t| t.elapsed() >= RESIZE_SETTLE);
+                            if !settled {
+                                return glib::ControlFlow::Continue;
+                            }
+                            settle_scheduled.set(false);
+                            if let Some(gl) = gl_weak.upgrade() {
+                                gl.queue_render();
+                            }
+                            glib::ControlFlow::Break
+                        });
                     }
-                    Err(_) => {}
                 }
+                let resizing = last_resize_at
+                    .get()
+                    .map_or(false, |t| now.duration_since(t) < RESIZE_SETTLE);
+
+                let Ok(mut p) = player_render.try_borrow_mut() else {
+                    frame_cache.borrow().blit_to(dst_fbo as u32, fb.0, fb.1);
+                    return glib::Propagation::Stop;
+                };
+                if !p.has_render_context() {
+                    frame_cache.borrow().blit_to(dst_fbo as u32, fb.0, fb.1);
+                    return glib::Propagation::Stop;
+                }
+
+                let mut cache = frame_cache.borrow_mut();
+                // Start of a resize: remember the video's display aspect so the
+                // scaled cache is laid out exactly like mpv would lay it out.
+                if resizing && !was_resizing.get() {
+                    cache.video_aspect = p.video_aspect();
+                }
+                was_resizing.set(resizing);
+
+                let target = if cache.valid && resizing {
+                    (cache.width, cache.height)
+                } else {
+                    fb
+                };
+                let new_frame = frame_pending.replace(false);
+                let force = p.take_force_render();
+                let need_mpv = !cache.valid
+                    || new_frame
+                    || force
+                    || target != (cache.width, cache.height);
+
+                if need_mpv {
+                    cache.ensure_size(target.0, target.1);
+                    p.render_to_fbo(cache.fbo(), target.0, target.1);
+                    cache.valid = true;
+                    // Auto-pause after N rendered frames (VAAPI decoder warm-up)
+                    let prev = pause_countdown.fetch_sub(1, Ordering::Relaxed);
+                    if prev == 1 {
+                        // Countdown just hit 0 — decoder is warm, pause now
+                        let _ = p.pause();
+                    }
+                }
+                drop(p);
+
+                cache.blit_to(dst_fbo as u32, fb.0, fb.1);
 
                 glib::Propagation::Stop
             });
 
             // --- GLArea resize: queue re-render at new size ---
-            // render_opengl always renders, so no explicit request_render() needed.
+            // Render callback decides: scaled cache while resizing, sharp mpv render once settled.
             let gl_area_resize = gl_area.clone();
             gl_area.connect_resize(move |_, _, _| {
                 gl_area_resize.queue_render();

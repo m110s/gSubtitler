@@ -332,21 +332,18 @@ impl MpvWrapper {
         }
     }
 
-    /// Render frame to current FBO
-    pub fn render_frame(&mut self, width: i32, height: i32) {
+    /// Render frame into the given FBO (our offscreen GL_RGBA8 frame cache).
+    pub fn render_frame(&mut self, fbo: u32, width: i32, height: i32) {
         unsafe {
             if self.render_ctx.is_null() {
                 return;
             }
 
-            let mut fbo: i32 = -1;
-            gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut fbo);
-
             let opengl_fbo = mpv_opengl_fbo {
-                fbo,
+                fbo: fbo as i32,
                 w: width,
                 h: height,
-                internal_format: 0,
+                internal_format: gl::RGBA8 as i32,
             };
 
             let flip_y = 1i32;
@@ -651,6 +648,29 @@ impl MpvWrapper {
             let cmd = CString::new("stop").unwrap();
             let args = [cmd.as_ptr(), ptr::null()];
             mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
+        }
+    }
+
+    /// Display aspect ratio of the video as it is shown (dw/dh), if known.
+    pub fn video_aspect(&self) -> Option<f64> {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return None;
+            }
+            for name in ["video-out-params/aspect", "video-params/aspect"] {
+                let prop = CString::new(name).unwrap();
+                let mut v: f64 = 0.0;
+                let rc = mpv_get_property(
+                    self.mpv_ctx,
+                    prop.as_ptr(),
+                    mpv_format_MPV_FORMAT_DOUBLE,
+                    &mut v as *mut _ as *mut c_void,
+                );
+                if rc >= 0 && v.is_finite() && v > 0.0 {
+                    return Some(v);
+                }
+            }
+            None
         }
     }
 
