@@ -55,6 +55,8 @@ pub struct GSubtitlerWindow {
     // Video status bar
     pub video_status_label: RefCell<Option<gtk::Label>>,
     pub video_codec_label: RefCell<Option<gtk::Label>>,
+    /// "VAAPI" / "SW" next to the codec label (decoder in use)
+    pub video_hwdec_label: RefCell<Option<gtk::Label>>,
 
     // Playback controls
     pub position_scale: RefCell<Option<gtk::Scale>>,
@@ -263,6 +265,7 @@ impl Default for GSubtitlerWindow {
             volume_osd_version: Rc::new(Cell::new(0u32)),
             video_status_label: RefCell::new(None),
             video_codec_label: RefCell::new(None),
+            video_hwdec_label: RefCell::new(None),
             position_scale: RefCell::new(None),
             play_pause_btn: RefCell::new(None),
             current_time_label: RefCell::new(None),
@@ -562,6 +565,16 @@ impl ObjectImpl for GSubtitlerWindow {
         }
 
         if let Some(label) = builder.object::<gtk::Label>("video_codec_label") {
+            // Decoder badge right of the codec label: "VAAPI" (hw) / "SW" (software)
+            if let Some(bar) = label.parent().and_downcast::<gtk::Box>() {
+                let hw = gtk::Label::builder()
+                    .valign(gtk::Align::Center)
+                    .visible(false)
+                    .css_classes(["caption", "monospace", "hwdec-badge"])
+                    .build();
+                bar.insert_child_after(&hw, Some(&label));
+                self.video_hwdec_label.replace(Some(hw));
+            }
             self.video_codec_label.replace(Some(label));
         }
 
@@ -1437,13 +1450,22 @@ impl ObjectImpl for GSubtitlerWindow {
             let player = self.player.clone();
             let has_video = self.has_video.clone();
             let gl_area_seek = self.gl_area.borrow().as_ref().map(|g| g.downgrade());
+            let obj_weak_info = obj.downgrade();
             glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
                 if !has_video.get() {
                     return glib::ControlFlow::Continue;
                 }
 
                 if let Ok(mut p) = player.try_borrow_mut() {
-                    p.drain_events();
+                    if p.drain_events().video_info_changed {
+                        // Update after this tick — the label update borrows the player
+                        let obj_weak = obj_weak_info.clone();
+                        glib::idle_add_local_once(move || {
+                            if let Some(w) = obj_weak.upgrade() {
+                                w.update_video_info_label();
+                            }
+                        });
+                    }
 
                     if let Some(seek_time) = pending_seek.take() {
                         let _ = p.seek_absolute(seek_time);

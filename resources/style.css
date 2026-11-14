@@ -304,3 +304,8 @@ tooltip {
 .vad-unknown {
     background-color: alpha(currentColor, 0.2);
 }
+
+/* Video status bar: decoder badge ("VAAPI" success / "SW" warning boja) */
+.hwdec-badge {
+    font-weight: bold;
+}

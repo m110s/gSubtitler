@@ -1,6 +1,6 @@
 // PlayerWrapper - Adapter that wraps MpvWrapper to provide a player API
 // Adapted from mpvg project
-use super::mpv_wrapper::{MpvEvents, MpvWrapper, SubtitleTrack, AudioTrack};
+use super::mpv_wrapper::{AudioTrack, MpvEvents, MpvWrapper, SubtitleTrack, VideoInfo};
 use libmpv_sys::*;
 use std::ffi::{CString, c_void};
 use std::ptr;
@@ -68,6 +68,10 @@ impl PlayerWrapper {
     pub fn render_to_fbo(&mut self, fbo: u32, width: i32, height: i32) {
         self.force_render = false;
         self.mpv_wrapper.render_frame(fbo, width, height);
+    }
+
+    pub fn video_info(&self) -> Option<VideoInfo> {
+        self.mpv_wrapper.video_info()
     }
 
     /// Video frame rate (container fps, else estimated), if a video is loaded.

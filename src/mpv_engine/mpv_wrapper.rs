@@ -80,6 +80,45 @@ impl std::fmt::Debug for MpvWrapper {
 pub struct MpvEvents {
     pub file_loaded: bool,
     pub eof_reached: bool,
+    /// hwdec-current / video-params / video-format changed (decoder info label).
+    pub video_info_changed: bool,
+}
+
+/// Bit depth from an FFmpeg/mpv pixel format name: nv12/nv21/nv16/nv24 → 8,
+/// nv20 → 10, p010/p012/p016/p210… → last two digits, yuv420p10(le) → 10,
+/// yuv420p → 8. None for an empty name.
+pub fn pixel_format_depth(fmt: &str) -> Option<u32> {
+    let f = fmt.trim_end_matches("le").trim_end_matches("be");
+    if f.is_empty() {
+        return None;
+    }
+    if let Some(rest) = f.strip_prefix("nv") {
+        return Some(if rest == "20" { 10 } else { 8 });
+    }
+    if f.len() == 4 && f.starts_with('p') && f[1..].bytes().all(|b| b.is_ascii_digit()) {
+        return f[2..].parse().ok();
+    }
+    let tail = &f[f.rfind('p').map_or(f.len(), |i| i + 1)..];
+    Some(tail.parse().unwrap_or(8))
+}
+
+/// Decoder info for the video status bar (see `MpvWrapper::video_info`).
+#[derive(Debug, Clone, Default)]
+pub struct VideoInfo {
+    /// "HEVC", "H264", "AV1", …
+    pub codec: String,
+    /// Bit depth from the (hw) pixel format, e.g. 8 / 10 / 12
+    pub bit_depth: Option<u32>,
+    /// "HDR" (PQ), "HLG" or empty
+    pub hdr: String,
+    pub width: i64,
+    pub height: i64,
+    pub fps: Option<f64>,
+    /// Active hw decoder ("vaapi", "nvdec", …) or None for software decoding
+    pub hwdec: Option<String>,
+    /// Full decoder description from mpv, e.g. "hevc (hevc)"
+    pub decoder: String,
+    pub pixelformat: String,
 }
 
 pub struct MpvWrapper {
@@ -228,6 +267,12 @@ impl MpvWrapper {
             let rc = mpv_initialize(self.mpv_ctx);
             if rc < 0 {
                 return Err(format!("mpv_initialize failed: {}", rc));
+            }
+
+            // Change notifications (no value) for the decoder info label
+            for name in ["hwdec-current", "video-params", "video-format"] {
+                let n = CString::new(name).unwrap();
+                mpv_observe_property(self.mpv_ctx, 0, n.as_ptr(), mpv_format_MPV_FORMAT_NONE);
             }
 
             println!("MPV initialized successfully");
@@ -651,6 +696,62 @@ impl MpvWrapper {
         }
     }
 
+    /// Read a property as string (None if unavailable or empty).
+    pub fn get_property_str(&self, name: &str) -> Option<String> {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return None;
+            }
+            let prop = CString::new(name).ok()?;
+            let val = mpv_get_property_string(self.mpv_ctx, prop.as_ptr());
+            if val.is_null() {
+                return None;
+            }
+            let s = std::ffi::CStr::from_ptr(val).to_string_lossy().to_string();
+            mpv_free(val as *mut c_void);
+            (!s.is_empty()).then_some(s)
+        }
+    }
+
+    /// Current decoder info, or None if no video track is decoding yet.
+    pub fn video_info(&self) -> Option<VideoInfo> {
+        let width = self.get_property_str("video-params/w")?.parse().ok()?;
+        let height = self.get_property_str("video-params/h")?.parse().ok()?;
+        // With hwdec, "pixelformat" is the hw format (e.g. "vaapi") and
+        // "hw-pixelformat" the real one (e.g. "p010").
+        let pixelformat = self
+            .get_property_str("video-params/hw-pixelformat")
+            .or_else(|| self.get_property_str("video-params/pixelformat"))
+            .unwrap_or_default();
+        let bit_depth = pixel_format_depth(&pixelformat);
+        let hdr = match self.get_property_str("video-params/gamma").as_deref() {
+            Some("pq") => "HDR",
+            Some("hlg") => "HLG",
+            _ => "",
+        }
+        .to_string();
+        let hwdec = self
+            .get_property_str("hwdec-current")
+            .filter(|h| h != "no");
+        Some(VideoInfo {
+            codec: self
+                .get_property_str("video-format")
+                .unwrap_or_default()
+                .to_uppercase(),
+            bit_depth,
+            hdr,
+            width,
+            height,
+            fps: self
+                .get_property_f64("container-fps")
+                .or_else(|| self.get_property_f64("estimated-vf-fps"))
+                .filter(|f| *f > 0.0),
+            hwdec,
+            decoder: self.get_property_str("video-codec").unwrap_or_default(),
+            pixelformat,
+        })
+    }
+
     /// Read a double property (None if unavailable).
     pub fn get_property_f64(&self, name: &str) -> Option<f64> {
         unsafe {
@@ -717,6 +818,9 @@ impl MpvWrapper {
                 if (*event).event_id == mpv_event_id_MPV_EVENT_FILE_LOADED {
                     events.file_loaded = true;
                 }
+                if (*event).event_id == mpv_event_id_MPV_EVENT_PROPERTY_CHANGE {
+                    events.video_info_changed = true;
+                }
                 if (*event).event_id == mpv_event_id_MPV_EVENT_END_FILE {
                     let data = (*event).data as *const mpv_event_end_file;
                     if !data.is_null() && (*data).reason == mpv_end_file_reason_MPV_END_FILE_REASON_EOF as i32 {
@@ -739,5 +843,20 @@ impl Drop for MpvWrapper {
                 mpv_destroy(self.mpv_ctx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pixfmt_tests {
+    use super::pixel_format_depth as d;
+
+    #[test]
+    fn depths() {
+        for (f, e) in [("nv12", 8), ("nv21", 8), ("nv20", 10), ("p010", 10), ("p012", 12), ("p016", 16),
+                       ("p210", 10), ("yuv420p", 8), ("yuv420p10", 10), ("yuv420p10le", 10),
+                       ("yuv444p12be", 12), ("gbrp", 8), ("rgba", 8)] {
+            assert_eq!(d(f), Some(e), "{f}");
+        }
+        assert_eq!(d(""), None);
     }
 }

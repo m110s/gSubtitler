@@ -249,6 +249,10 @@ impl GSubtitlerWindow {
                     label.set_text(&ext_str.to_uppercase());
                 }
             }
+            label.set_tooltip_text(None);
+        }
+        if let Some(ref label) = *imp.video_hwdec_label.borrow() {
+            label.set_visible(false);
         }
 
         // Clear previous subtitle data and restore empty state
@@ -372,6 +376,87 @@ impl GSubtitlerWindow {
 
     }
 
+    /// Video status bar, right side: "MKV · HEVC 10-bit HDR · 2160p" + decoder badge
+    /// ("VAAPI" in success color, "SW" in warning color). Driven by mpv property
+    /// change events (hwdec-current, video-params, video-format), so it also follows
+    /// a hwdec change in Preferences or a fallback to software decoding.
+    pub fn update_video_info_label(&self) {
+        let imp = self.imp();
+        if !imp.has_video.get() {
+            return;
+        }
+        let Some(info) = imp.player.try_borrow().ok().and_then(|p| p.video_info()) else {
+            return;
+        };
+
+        let container = imp
+            .current_video_path_thumb
+            .borrow()
+            .as_ref()
+            .and_then(|p| {
+                std::path::Path::new(p)
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_uppercase())
+            })
+            .unwrap_or_default();
+        let mut format = info.codec.clone();
+        if let Some(d) = info.bit_depth.filter(|d| *d > 8) {
+            format.push_str(&format!(" {}-bit", d));
+        }
+        if !info.hdr.is_empty() {
+            format.push(' ');
+            format.push_str(&info.hdr);
+        }
+        // Name by resolution class, not raw height: a 1920×800 scope film is "1080p"
+        let (w, h) = (info.width, info.height);
+        let resolution = if w >= 3800 || h >= 2100 {
+            "2160p".to_string()
+        } else if w >= 1900 || h >= 1060 {
+            "1080p".to_string()
+        } else if w >= 1260 || h >= 700 {
+            "720p".to_string()
+        } else {
+            format!("{}p", h)
+        };
+        let text: Vec<&str> = [container.as_str(), format.trim(), resolution.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let decoder_line = match info.hwdec {
+            Some(ref hw) => format!("Hardware ({})", hw),
+            None => "Software".to_string(),
+        };
+        let tooltip = format!(
+            "Decoding: {}\nDecoder: {}\nPixel format: {}\nResolution: {}×{}{}",
+            decoder_line,
+            info.decoder,
+            info.pixelformat,
+            info.width,
+            info.height,
+            info.fps.map(|f| format!("\nFrame rate: {:.3} fps", f)).unwrap_or_default()
+        );
+
+        if let Some(ref label) = *imp.video_codec_label.borrow() {
+            label.set_text(&text.join(" · "));
+            label.set_tooltip_text(Some(&tooltip));
+        }
+        if let Some(ref label) = *imp.video_hwdec_label.borrow() {
+            let hw = info.hwdec.is_some();
+            label.set_text(&info.hwdec.as_deref().unwrap_or("SW").to_uppercase());
+            label.set_tooltip_text(Some(&tooltip));
+            if hw {
+                label.remove_css_class("warning");
+                label.add_css_class("success");
+            } else {
+                label.remove_css_class("success");
+                label.add_css_class("warning");
+            }
+            label.set_visible(true);
+        }
+        app_log!("[video] {} | {}", text.join(" · "), decoder_line);
+    }
+
     fn close_video(&self) {
         let imp = self.imp();
 
@@ -402,6 +487,10 @@ impl GSubtitlerWindow {
         }
         if let Some(ref label) = *imp.video_codec_label.borrow() {
             label.set_text("");
+            label.set_tooltip_text(None);
+        }
+        if let Some(ref label) = *imp.video_hwdec_label.borrow() {
+            label.set_visible(false);
         }
 
         // Reset time labels
