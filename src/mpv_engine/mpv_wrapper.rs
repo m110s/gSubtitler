@@ -411,22 +411,25 @@ impl MpvWrapper {
         }
     }
 
-    /// Load a file (Celluloid-style: unpause first, disable END_FILE during load)
-    /// Port of Celluloid's load_file from celluloid-mpv.c
-    /// Unpause before loadfile to prevent VAAPI crash on paused→load transition.
+    /// Load a file paused: mpv decodes and shows the first frame (hw decoder
+    /// initialized as usual) without starting playback — no audio, position stays
+    /// at 0. Replaces the old "unpause, count 10 rendered frames, pause" warm-up,
+    /// which played ~0.3 s with sound, depended on the window being drawn and
+    /// didn't help the known VAAPI seek crash anyway (see CLAUDE.md).
     pub fn load_file(&self, path: &str) -> Result<(), String> {
         unsafe {
             if self.mpv_ctx.is_null() {
                 return Err("MPV not initialized".into());
             }
 
-            // Step 1: Unpause before loading (prevents VAAPI crash with x265)
-            let zero = 0i32;
+            // Step 1: Start paused
+            let one = 1i32;
+            let pause = CString::new("pause").unwrap();
             mpv_set_property(
                 self.mpv_ctx,
-                CString::new("pause").unwrap().as_ptr(),
+                pause.as_ptr(),
                 mpv_format_MPV_FORMAT_FLAG,
-                &zero as *const _ as *mut c_void,
+                &one as *const _ as *mut c_void,
             );
 
             // Step 2: Disable END_FILE events during load

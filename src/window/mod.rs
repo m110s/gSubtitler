@@ -309,60 +309,20 @@ impl GSubtitlerWindow {
         // Auto-fill OpenSubtitles search + compute hash
         self.osub_on_video_loaded(&path.to_string_lossy());
 
-        // Load video into mpv with 500ms delay for VAAPI stability
+        // Load into mpv now; if mpv/GL isn't initialized yet (GLArea not realized,
+        // e.g. "Open With" at startup), the realize handler loads it afterwards.
         let path_str = path.to_string_lossy().to_string();
-        let player = imp.player.clone();
-        let has_video = imp.has_video.clone();
-        let toast_overlay = imp.toast_overlay.borrow().clone();
-        let filename = path.file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let window_weak = self.downgrade();
-        let pause_countdown = imp.pause_countdown.clone();
-
-        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
-            match player.try_borrow_mut() {
-                Ok(mut p) => {
-                    if let Err(e) = p.load_file(&path_str) {
-                        app_log!("Failed to load video: {:?}", e);
-                        if let Some(ref overlay) = toast_overlay {
-                            let toast = adw::Toast::new(&format!("Failed to load video: {:?}", e));
-                            toast.set_timeout(3);
-                            overlay.add_toast(toast);
-                        }
-                        return;
-                    }
-                    has_video.set(true);
-                    // Reset volume to 100% on each new video load
-                    p.set_volume(100.0);
-                    crate::recent_files::add(&path_str);
-                    // Auto-pause after 10 rendered frames (VAAPI decoder warm-up)
-                    pause_countdown.store(10, std::sync::atomic::Ordering::Relaxed);
-                    println!("Video loaded: {}", filename);
-
-                }
-                Err(_) => {
-                    app_log!("Could not borrow player for video load");
-                }
-            }
-
-            // Queue subtitle load — mpv needs time to finish loading the video
-            // before sub-add will work. The 250ms timer will pick this up once duration > 0.
-            if let Some(window) = window_weak.upgrade() {
-                // Enable close-video action now that a video is loaded
-                if let Some(ref a) = *window.imp().close_video_action.borrow() {
-                    a.set_enabled(true);
-                }
-
-                let sub_path = window.imp().subtitle_path.borrow().clone();
-                if let Some(sp) = sub_path {
-                    if let Some(sp_str) = sp.to_str() {
-                        window.imp().pending_subtitle_load.replace(Some(sp_str.to_string()));
-                        println!("Queued subtitle for mpv: {}", sp_str);
-                    }
-                }
-            }
-        });
+        let ready = imp
+            .player
+            .try_borrow()
+            .map(|p| p.has_render_context())
+            .unwrap_or(false);
+        if ready {
+            self.start_mpv_load(path_str);
+        } else {
+            app_log!("[video] mpv not ready yet, deferring load");
+            imp.pending_video_load.replace(Some(path_str));
+        }
 
         // Auto-load matching subtitle if exists (guard against recursion)
         if !imp.auto_loading.get() {
@@ -437,8 +397,11 @@ impl GSubtitlerWindow {
             info.fps.map(|f| format!("\nFrame rate: {:.3} fps", f)).unwrap_or_default()
         );
 
+        let text = text.join(" · ");
+        let mut changed = true;
         if let Some(ref label) = *imp.video_codec_label.borrow() {
-            label.set_text(&text.join(" · "));
+            changed = label.text() != text || label.tooltip_text().as_deref() != Some(tooltip.as_str());
+            label.set_text(&text);
             label.set_tooltip_text(Some(&tooltip));
         }
         if let Some(ref label) = *imp.video_hwdec_label.borrow() {
@@ -454,7 +417,71 @@ impl GSubtitlerWindow {
             }
             label.set_visible(true);
         }
-        app_log!("[video] {} | {}", text.join(" · "), decoder_line);
+        if changed {
+            app_log!("[video] {} | {}", text, decoder_line);
+        }
+    }
+
+    /// Issue `loadfile` (paused, see `MpvWrapper::load_file`). The subtitle is added
+    /// to mpv later, in `on_mpv_file_loaded()` — sub-add fails before FILE_LOADED.
+    pub(crate) fn start_mpv_load(&self, path_str: String) {
+        let imp = self.imp();
+        imp.video_file_loaded.set(false);
+        let result = match imp.player.try_borrow_mut() {
+            Ok(mut p) => p.load_file(&path_str).map(|_| p.set_volume(100.0)),
+            Err(_) => Err(crate::mpv_engine::player_wrapper::MpvEngineError(
+                "player busy".into(),
+            )),
+        };
+        if let Err(e) = result {
+            app_log!("Failed to load video: {:?}", e);
+            self.show_toast(&format!("Failed to load video: {}", e.0));
+            return;
+        }
+        imp.has_video.set(true);
+        crate::recent_files::add(&path_str);
+        if let Some(ref a) = *imp.close_video_action.borrow() {
+            a.set_enabled(true);
+        }
+        app_log!("[video] loadfile (paused): {}", path_str);
+    }
+
+    /// mpv FILE_LOADED: the video is open, so the current subtitle (if any) can
+    /// be added as an external track. Uses `subtitle_path` at this moment, so a
+    /// subtitle auto-loaded or opened while the video was loading is picked up.
+    pub(crate) fn on_mpv_file_loaded(&self) {
+        let imp = self.imp();
+        if !imp.has_video.get() {
+            return;
+        }
+        imp.video_file_loaded.set(true);
+        // `loadfile replace` dropped all external tracks of the previous file
+        imp.ext_sub_track_id.set(None);
+        let path = imp.subtitle_path.borrow().clone();
+        if let Some(path) = path {
+            self.add_subtitle_to_mpv(&path);
+        }
+    }
+
+    /// Add `path` to mpv as the external subtitle track (replacing the previous one).
+    fn add_subtitle_to_mpv(&self, path: &std::path::Path) {
+        let imp = self.imp();
+        let Some(path_str) = path.to_str() else { return };
+        let Ok(mut p) = imp.player.try_borrow_mut() else {
+            app_log!("[subtitle] player busy, not added to mpv");
+            return;
+        };
+        if let Some(old_id) = imp.ext_sub_track_id.take() {
+            app_log!("[subtitle] removing old track id={}", old_id);
+            p.remove_subtitle_track(old_id);
+        }
+        match p.load_subtitle(path_str) {
+            Ok(track_id) => {
+                app_log!("[subtitle] loaded track id={}", track_id);
+                imp.ext_sub_track_id.set(Some(track_id));
+            }
+            Err(e) => app_log!("[subtitle] load failed: {}", e.0),
+        }
     }
 
     fn close_video(&self) {
@@ -473,7 +500,8 @@ impl GSubtitlerWindow {
         imp.has_video.set(false);
         imp.playback_controls_enabled.set(false);
         *imp.current_video_path_thumb.borrow_mut() = None;
-        imp.pause_countdown.store(0, std::sync::atomic::Ordering::Relaxed);
+        imp.video_file_loaded.set(false);
+        imp.pending_video_load.replace(None);
 
         // Clear content title
         if let Some(ref title) = *imp.content_title.borrow() {
@@ -531,7 +559,6 @@ impl GSubtitlerWindow {
         imp.subtitle_modified.set(false);
         imp.sync_points.borrow_mut().clear();
         *imp.waveform_subtitles.borrow_mut() = Vec::new();
-        imp.pending_subtitle_load.replace(None);
 
         // Clear subtitle content box and restore empty state widget
         if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
@@ -1030,25 +1057,10 @@ impl GSubtitlerWindow {
         drop(entries);
         self.update_sidebar_stats();
 
-        // Load subtitle into mpv for on-screen display (replace previous external track)
-        if imp.has_video.get() {
-            if let Some(path_str) = path.to_str() {
-                if let Ok(mut p) = imp.player.try_borrow_mut() {
-                    // Remove previous external subtitle track first
-                    if let Some(old_id) = imp.ext_sub_track_id.get() {
-                        app_log!("[subtitle] removing old track id={}", old_id);
-                        p.remove_subtitle_track(old_id);
-                        imp.ext_sub_track_id.set(None);
-                    }
-                    match p.load_subtitle(path_str) {
-                        Ok(track_id) => {
-                            app_log!("[subtitle] loaded track id={}", track_id);
-                            imp.ext_sub_track_id.set(Some(track_id));
-                        }
-                        Err(e) => app_log!("[subtitle] load failed: {}", e.0),
-                    }
-                }
-            }
+        // Load subtitle into mpv for on-screen display (replace previous external
+        // track). While the video is still loading, on_mpv_file_loaded() adds it.
+        if imp.video_file_loaded.get() {
+            self.add_subtitle_to_mpv(path);
         }
 
         // Record in recent files

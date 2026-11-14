@@ -44,7 +44,10 @@ pub struct GSubtitlerWindow {
     pub video_overlay: RefCell<Option<gtk::Overlay>>,
     pub player: Rc<RefCell<PlayerWrapper>>,
     pub has_video: Rc<Cell<bool>>,
-    pub pause_countdown: Arc<std::sync::atomic::AtomicI32>,
+    /// mpv emitted FILE_LOADED for the current video (sub-add works only after this)
+    pub video_file_loaded: Cell<bool>,
+    /// Video requested before mpv/GL was initialized (loaded right after GLArea realize)
+    pub pending_video_load: RefCell<Option<String>>,
     pub auto_loading: Cell<bool>,
 
     // Volume OSD
@@ -91,7 +94,6 @@ pub struct GSubtitlerWindow {
     pub subtitle_line_ending: RefCell<String>,
 
     // Pending subtitle to load into mpv after video is ready
-    pub pending_subtitle_load: RefCell<Option<String>>,
 
     // Subtitle track selector
     pub subtitle_track_button: RefCell<Option<gtk::MenuButton>>,
@@ -258,7 +260,8 @@ impl Default for GSubtitlerWindow {
             video_overlay: RefCell::new(None),
             player: Rc::new(RefCell::new(PlayerWrapper::new())),
             has_video: Rc::new(Cell::new(false)),
-            pause_countdown: Arc::new(std::sync::atomic::AtomicI32::new(0)),
+            video_file_loaded: Cell::new(false),
+            pending_video_load: RefCell::new(None),
             auto_loading: Cell::new(false),
             volume_osd_label: RefCell::new(None),
             current_volume: Rc::new(Cell::new(100.0)),
@@ -290,7 +293,6 @@ impl Default for GSubtitlerWindow {
             temp_subtitle_path: RefCell::new(None),
             subtitle_encoding: RefCell::new("UTF-8".to_string()),
             subtitle_line_ending: RefCell::new("LF".to_string()),
-            pending_subtitle_load: RefCell::new(None),
             subtitle_track_button: RefCell::new(None),
             subtitle_track_box: RefCell::new(None),
             subtitle_tracks: Rc::new(RefCell::new(Vec::new())),
@@ -1168,6 +1170,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 let player = player.clone();
                 let realize_called = realize_called.clone();
                 let needs_render = needs_render.clone();
+                let obj_weak = obj.downgrade();
                 move |widget| {
                     if realize_called.get() {
                         return;
@@ -1197,6 +1200,17 @@ impl ObjectImpl for GSubtitlerWindow {
                     }
 
                     println!("MPV + GL initialized successfully");
+
+                    // Video requested before mpv was ready (e.g. "Open With" at startup)
+                    let obj_weak = obj_weak.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(w) = obj_weak.upgrade() {
+                            let pending = w.imp().pending_video_load.take();
+                            if let Some(path) = pending {
+                                w.start_mpv_load(path);
+                            }
+                        }
+                    });
                 }
             });
 
@@ -1232,7 +1246,6 @@ impl ObjectImpl for GSubtitlerWindow {
 
             let player_render = self.player.clone();
             let has_video_render = self.has_video.clone();
-            let pause_countdown = self.pause_countdown.clone();
             gl_area.connect_render(move |widget, _context| {
                 let width = widget.width();
                 let height = widget.height();
@@ -1319,12 +1332,6 @@ impl ObjectImpl for GSubtitlerWindow {
                     cache.ensure_size(target.0, target.1);
                     p.render_to_fbo(cache.fbo(), target.0, target.1);
                     cache.valid = true;
-                    // Auto-pause after N rendered frames (VAAPI decoder warm-up)
-                    let prev = pause_countdown.fetch_sub(1, Ordering::Relaxed);
-                    if prev == 1 {
-                        // Countdown just hit 0 — decoder is warm, pause now
-                        let _ = p.pause();
-                    }
                 }
                 drop(p);
 
@@ -1457,11 +1464,15 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
 
                 if let Ok(mut p) = player.try_borrow_mut() {
-                    if p.drain_events().video_info_changed {
-                        // Update after this tick — the label update borrows the player
+                    let events = p.drain_events();
+                    if events.file_loaded || events.video_info_changed {
+                        // Handle after this tick — both handlers borrow the player
                         let obj_weak = obj_weak_info.clone();
                         glib::idle_add_local_once(move || {
                             if let Some(w) = obj_weak.upgrade() {
+                                if events.file_loaded {
+                                    w.on_mpv_file_loaded();
+                                }
                                 w.update_video_info_label();
                             }
                         });
@@ -2101,23 +2112,6 @@ impl ObjectImpl for GSubtitlerWindow {
                     }
                     if let Some(ref label) = duration_label {
                         label.set_text(&format_time(duration, show_hours));
-                    }
-
-                    // Load pending subtitle once video is ready (duration > 0 means demuxed)
-                    if let Some(window) = window_weak.upgrade() {
-                        let pending = window.imp().pending_subtitle_load.borrow().clone();
-                        if let Some(sub_path) = pending {
-                            window.imp().pending_subtitle_load.replace(None);
-                            if let Ok(mut p) = player.try_borrow_mut() {
-                                match p.load_subtitle(&sub_path) {
-                                    Ok(track_id) => {
-                                        app_log!("[pending] loaded subtitle track id={}", track_id);
-                                        window.imp().ext_sub_track_id.set(Some(track_id));
-                                    }
-                                    Err(e) => app_log!("[pending] subtitle load failed: {}", e.0),
-                                }
-                            }
-                        }
                     }
                 }
 
