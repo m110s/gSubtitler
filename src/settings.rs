@@ -9,7 +9,10 @@ pub enum ColorScheme {
     Dark,
 }
 
+/// Missing fields (older settings.json) get the value from `Default` — see also
+/// `AppSettings::from_json_lenient` for invalid fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     // General
     pub color_scheme: ColorScheme,
@@ -170,21 +173,80 @@ impl AppSettings {
             .join("settings.json")
     }
 
+    /// Load settings without ever losing them silently:
+    /// - missing fields → defaults (`#[serde(default)]`)
+    /// - a field with a wrong type/value → only that field falls back to default
+    /// - not valid JSON at all → defaults
+    ///
+    /// In the last two cases the original file is first copied to
+    /// `settings.json.corrupt-<unix time>` (the next save overwrites it).
     pub fn load() -> Self {
         let path = Self::config_path();
-        if path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                if let Ok(mut settings) = serde_json::from_str::<Self>(&content) {
-                    if settings.titlovi_languages == "Srpski|Hrvatski|Engleski" {
-                        settings.titlovi_languages =
-                            "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string();
-                        settings.save();
-                    }
-                    return settings;
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        let (mut settings, problem) = Self::from_json_lenient(&content);
+        if let Some(problem) = problem {
+            let backup = path.with_file_name(format!(
+                "settings.json.corrupt-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            ));
+            let copied = std::fs::copy(&path, &backup).is_ok();
+            let msg = format!(
+                "[settings] {} — {}",
+                problem,
+                if copied {
+                    format!("original saved as {}", backup.display())
+                } else {
+                    "backup copy failed".to_string()
                 }
+            );
+            eprintln!("{msg}");
+            app_log!("{msg}");
+        }
+        if settings.titlovi_languages == "Srpski|Hrvatski|Engleski" {
+            settings.titlovi_languages =
+                "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string();
+            settings.save();
+        }
+        settings
+    }
+
+    /// Parse settings JSON leniently. Returns the settings and, if something had
+    /// to be dropped, a description of the problem.
+    pub fn from_json_lenient(content: &str) -> (Self, Option<String>) {
+        let value: serde_json::Value = match serde_json::from_str(content) {
+            Ok(v) => v,
+            Err(e) => return (Self::default(), Some(format!("not valid JSON ({e}), using defaults"))),
+        };
+        if let Ok(settings) = serde_json::from_value::<Self>(value.clone()) {
+            return (settings, None);
+        }
+        let Some(file_map) = value.as_object() else {
+            return (Self::default(), Some("not a JSON object, using defaults".to_string()));
+        };
+        // Field by field on top of the defaults: keep every field that is valid.
+        let serde_json::Value::Object(mut merged) =
+            serde_json::to_value(Self::default()).unwrap_or_default()
+        else {
+            return (Self::default(), Some("internal error, using defaults".to_string()));
+        };
+        let mut dropped = Vec::new();
+        for (key, val) in file_map {
+            let mut candidate = merged.clone();
+            candidate.insert(key.clone(), val.clone());
+            if serde_json::from_value::<Self>(serde_json::Value::Object(candidate)).is_ok() {
+                merged.insert(key.clone(), val.clone());
+            } else {
+                dropped.push(key.clone());
             }
         }
-        Self::default()
+        let settings = serde_json::from_value(serde_json::Value::Object(merged))
+            .unwrap_or_default();
+        (settings, Some(format!("invalid field(s) reset to default: {}", dropped.join(", "))))
     }
 
     pub fn save(&self) {
@@ -222,5 +284,52 @@ pub fn effective_threads() -> usize {
         manual as usize
     } else {
         DETECTED_THREADS.load(std::sync::atomic::Ordering::Relaxed) as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_fields_get_defaults() {
+        let (s, problem) = AppSettings::from_json_lenient(r#"{"hwdec": "vaapi"}"#);
+        assert!(problem.is_none());
+        assert_eq!(s.hwdec, "vaapi");
+        assert_eq!(s.max_recent_files, AppSettings::default().max_recent_files);
+    }
+
+    #[test]
+    fn invalid_field_only_that_one_resets() {
+        let (s, problem) = AppSettings::from_json_lenient(
+            r#"{"hwdec": "nvdec", "titlovi_username": "pera", "max_recent_files": "deset", "color_scheme": "Purple"}"#,
+        );
+        assert_eq!(s.hwdec, "nvdec");
+        assert_eq!(s.titlovi_username, "pera");
+        assert_eq!(s.max_recent_files, AppSettings::default().max_recent_files);
+        assert_eq!(s.color_scheme, ColorScheme::Auto);
+        let p = problem.unwrap();
+        assert!(p.contains("max_recent_files") && p.contains("color_scheme"), "{p}");
+    }
+
+    #[test]
+    fn broken_json_defaults_with_problem() {
+        let (s, problem) = AppSettings::from_json_lenient(r#"{"hwdec": "vaapi", "#);
+        assert!(problem.is_some());
+        assert_eq!(s.hwdec, AppSettings::default().hwdec);
+    }
+
+    #[test]
+    fn unknown_fields_ignored() {
+        let (s, problem) = AppSettings::from_json_lenient(r#"{"hwdec": "vaapi", "removed_option": 5}"#);
+        assert!(problem.is_none());
+        assert_eq!(s.hwdec, "vaapi");
+    }
+
+    #[test]
+    fn current_settings_roundtrip() {
+        let json = serde_json::to_string(&AppSettings::default()).unwrap();
+        let (_, problem) = AppSettings::from_json_lenient(&json);
+        assert!(problem.is_none());
     }
 }

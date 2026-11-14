@@ -32,16 +32,38 @@ fn config_path() -> PathBuf {
         .join("recent_files.json")
 }
 
+/// Load the recent list. Invalid entries are skipped individually (instead of
+/// dropping the whole list, which the next `add()` would then overwrite).
 pub fn load() -> Vec<RecentFile> {
-    let path = config_path();
-    if path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(files) = serde_json::from_str::<Vec<RecentFile>>(&content) {
-                return files;
-            }
+    let Ok(content) = std::fs::read_to_string(config_path()) else {
+        return Vec::new();
+    };
+    parse_lenient(&content)
+}
+
+fn parse_lenient(content: &str) -> Vec<RecentFile> {
+    match serde_json::from_str::<serde_json::Value>(content) {
+        Ok(serde_json::Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value::<RecentFile>(v).ok())
+            .collect(),
+        _ => {
+            app_log!("[recent] recent_files.json is not a valid list, starting empty");
+            Vec::new()
         }
     }
-    Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn skips_only_bad_entries() {
+        let v = super::parse_lenient(
+            r#"[{"path":"/a.mkv","filename":"a.mkv","folder":"/"}, {"path": 5}, {"path":"/b.srt","filename":"b.srt","folder":"/"}]"#,
+        );
+        assert_eq!(v.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["/a.mkv", "/b.srt"]);
+        assert!(super::parse_lenient("[{").is_empty());
+    }
 }
 
 fn save(files: &[RecentFile]) {
