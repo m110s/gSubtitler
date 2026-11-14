@@ -563,7 +563,7 @@ fn score_words(text: &str, cyrillic: bool) -> (usize, usize) {
     let mut clean = 0usize;
     let mut mixed = 0usize;
     let mut word = String::new();
-    let mut flush = |word: &mut String, clean: &mut usize, mixed: &mut usize| {
+    let flush = |word: &mut String, clean: &mut usize, mixed: &mut usize| {
         if word.chars().any(|c| !c.is_ascii()) {
             let ok = if cyrillic {
                 word.chars().all(is_cyr)
@@ -1336,6 +1336,148 @@ pub fn serialize_srt(entries: &[SubtitleEntry]) -> String {
     output
 }
 
+/// Serialize subtitle entries in the given format ("srt", "vtt", "ass", "ssa", "sub").
+/// `fps` is used only for MicroDVD (.sub); the value is written as the `{1}{1}fps` hint.
+/// Line endings are always LF here (the caller converts).
+pub fn serialize_subtitles(entries: &[SubtitleEntry], format: &str, fps: f64) -> String {
+    match format {
+        "vtt" => serialize_vtt(entries),
+        "ass" => serialize_ass(entries, false),
+        "ssa" => serialize_ass(entries, true),
+        "sub" => serialize_microdvd(entries, fps),
+        _ => serialize_srt(entries),
+    }
+}
+
+fn format_vtt_time(ms: u64) -> String {
+    format_srt_time(ms).replace(',', ".")
+}
+
+/// ASS/SSA time: H:MM:SS.cc (centiseconds)
+fn format_ass_time(ms: u64) -> String {
+    let cs = ms / 10;
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        cs / 360_000,
+        (cs % 360_000) / 6_000,
+        (cs % 6_000) / 100,
+        cs % 100
+    )
+}
+
+pub fn serialize_vtt(entries: &[SubtitleEntry]) -> String {
+    let mut out = String::from("WEBVTT\n");
+    for (i, e) in entries.iter().enumerate() {
+        out.push_str(&format!(
+            "\n{}\n{} --> {}\n{}\n",
+            i + 1,
+            format_vtt_time(e.start_ms),
+            format_vtt_time(e.end_ms),
+            // <i>/<b>/<u> are valid WebVTT; other tags (e.g. <font>) are not
+            strip_tags_except(&e.text, &["i", "b", "u"])
+        ));
+    }
+    out
+}
+
+pub fn serialize_ass(entries: &[SubtitleEntry], ssa: bool) -> String {
+    let mut out = String::new();
+    if ssa {
+        out.push_str(
+            "[Script Info]\nScriptType: v4.00\nPlayResX: 1920\nPlayResY: 1080\n\n\
+             [V4 Styles]\n\
+             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding\n\
+             Style: Default,Arial,64,16777215,255,0,0,0,0,1,3,1,2,40,40,50,0,1\n\n\
+             [Events]\n\
+             Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        );
+    } else {
+        out.push_str(
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n\
+             [V4+ Styles]\n\
+             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+             Style: Default,Arial,64,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,40,40,50,1\n\n\
+             [Events]\n\
+             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        );
+    }
+    let first = if ssa { "Marked=0" } else { "0" };
+    for e in entries {
+        let mut text = e.text.clone();
+        for (html, ass) in [
+            ("<i>", "{\\i1}"),
+            ("</i>", "{\\i0}"),
+            ("<b>", "{\\b1}"),
+            ("</b>", "{\\b0}"),
+            ("<u>", "{\\u1}"),
+            ("</u>", "{\\u0}"),
+        ] {
+            text = text.replace(html, ass);
+        }
+        let text = strip_html_tags(&text).replace('\n', "\\N");
+        out.push_str(&format!(
+            "Dialogue: {},{},{},Default,,0,0,0,,{}\n",
+            first,
+            format_ass_time(e.start_ms),
+            format_ass_time(e.end_ms),
+            text
+        ));
+    }
+    out
+}
+
+pub fn serialize_microdvd(entries: &[SubtitleEntry], fps: f64) -> String {
+    let fps = if fps.is_finite() && fps > 0.0 { fps } else { 25.0 };
+    let frame = |ms: u64| (ms as f64 * fps / 1000.0).round() as u64;
+    let mut out = format!("{{1}}{{1}}{}\n", (fps * 1000.0).round() / 1000.0);
+    for e in entries {
+        out.push_str(&format!(
+            "{{{}}}{{{}}}{}\n",
+            frame(e.start_ms),
+            frame(e.end_ms),
+            strip_html_tags(&e.text).replace('\n', "|")
+        ));
+    }
+    out
+}
+
+/// Remove HTML-like tags except the listed ones (e.g. keep <i>, drop <font …>).
+fn strip_tags_except(text: &str, keep: &[&str]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(lt) = rest.find('<') {
+        out.push_str(&rest[..lt]);
+        let Some(gt) = rest[lt..].find('>') else {
+            out.push_str(&rest[lt..]);
+            return out;
+        };
+        let tag = &rest[lt..lt + gt + 1];
+        let name = tag
+            .trim_start_matches('<')
+            .trim_start_matches('/')
+            .trim_end_matches('>')
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if keep.contains(&name.as_str()) {
+            out.push_str(tag);
+        }
+        rest = &rest[lt + gt + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Apply line ending ("LF", "CRLF", "CR") to LF-only text.
+pub fn apply_line_ending(text: &str, line_ending: &str) -> String {
+    match line_ending {
+        "CRLF" => text.replace('\n', "\r\n"),
+        "CR" => text.replace('\n', "\r"),
+        _ => text.to_string(),
+    }
+}
+
 /// Get video file extensions
 pub fn video_extensions() -> Vec<&'static str> {
     vec![
@@ -1537,5 +1679,48 @@ mod parser_tests {
         assert_eq!(parse_sec_ms("05.10"), Some((5, 100)));
         assert_eq!(parse_sec_ms("05.1234"), Some((5, 123)));
         assert_eq!(parse_vtt_time("00:05."), Some(5000));
+    }
+}
+
+#[cfg(test)]
+mod serialize_tests {
+    use super::*;
+
+    fn sample() -> Vec<SubtitleEntry> {
+        vec![
+            SubtitleEntry { index: 1, start_ms: 1_000, end_ms: 2_500, text: "<i>Prvi</i> red\nDrugi, red".into() },
+            SubtitleEntry { index: 2, start_ms: 3_723_450, end_ms: 3_725_000, text: "Šta ćeš?".into() },
+        ]
+    }
+
+    #[test]
+    fn roundtrip_all_formats() {
+        let e = sample();
+        let srt = parse_srt(&serialize_subtitles(&e, "srt", 25.0));
+        let vtt = parse_vtt(&serialize_subtitles(&e, "vtt", 25.0));
+        let ass = parse_ass(&serialize_subtitles(&e, "ass", 25.0));
+        let ssa = parse_ass(&serialize_subtitles(&e, "ssa", 25.0));
+        let sub = parse_sub(&serialize_subtitles(&e, "sub", 23.976));
+        for (name, got) in [("srt", &srt), ("vtt", &vtt), ("ass", &ass), ("ssa", &ssa), ("sub", &sub)] {
+            assert_eq!(got.len(), 2, "{name}: {got:?}");
+            for (a, b) in e.iter().zip(got.iter()) {
+                let tol = if name == "sub" { 42 } else { 0 };
+                assert!(a.start_ms.abs_diff(b.start_ms) <= tol && a.end_ms.abs_diff(b.end_ms) <= tol, "{name}: {a:?} vs {b:?}");
+                assert_eq!(strip_html_tags(&b.text), strip_html_tags(&a.text), "{name}");
+            }
+        }
+        assert_eq!(vtt[0].text, "<i>Prvi</i> red\nDrugi, red");
+    }
+
+    #[test]
+    fn line_endings() {
+        assert_eq!(apply_line_ending("a\nb\n", "CRLF"), "a\r\nb\r\n");
+        assert_eq!(apply_line_ending("a\nb\n", "CR"), "a\rb\r");
+        assert_eq!(apply_line_ending("a\nb\n", "LF"), "a\nb\n");
+    }
+
+    #[test]
+    fn strip_except() {
+        assert_eq!(strip_tags_except("<font color=\"red\"><i>x</i></font>", &["i"]), "<i>x</i>");
     }
 }

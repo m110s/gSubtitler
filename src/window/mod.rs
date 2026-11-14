@@ -635,8 +635,14 @@ impl GSubtitlerWindow {
             }
         };
 
-        // Detect line endings
-        let line_ending = if content.contains("\r\n") { "CRLF" } else { "LF" };
+        // Detect line endings (old Mac "CR" files: normalize so .lines() splits them)
+        let (content, line_ending) = if content.contains("\r\n") {
+            (content, "CRLF")
+        } else if content.contains('\r') && !content.contains('\n') {
+            (content.replace('\r', "\n"), "CR")
+        } else {
+            (content, "LF")
+        };
 
         // Store encoding and line ending for save
         imp.subtitle_encoding.replace(encoding.clone());
@@ -921,7 +927,11 @@ impl GSubtitlerWindow {
             label.set_text(&format!("{} subtitle{}", count, if count == 1 { "" } else { "s" }));
         }
         if let Some(ref label) = *imp.subtitle_line_ending_label.borrow() {
-            let le_display = if line_ending == "CRLF" { "CRLF (Win)" } else { "LF (Lin)" };
+            let le_display = match line_ending {
+                "CRLF" => "CRLF (Win)",
+                "CR" => "CR (Mac)",
+                _ => "LF (Lin)",
+            };
             label.set_text(le_display);
         }
         if let Some(ref label) = *imp.subtitle_encoding_label.borrow() {
@@ -1953,11 +1963,11 @@ impl GSubtitlerWindow {
             p
         };
 
-        let mut content = utils::serialize_srt(&imp.subtitle_entries.borrow());
         let line_ending = imp.subtitle_line_ending.borrow().clone();
-        if line_ending == "CRLF" {
-            content = content.replace('\n', "\r\n");
-        }
+        let content = utils::apply_line_ending(
+            &utils::serialize_srt(&imp.subtitle_entries.borrow()),
+            &line_ending,
+        );
         let encoding = imp.subtitle_encoding.borrow().clone();
         let bytes = utils::encode_string(&content, &encoding);
         app_log!("[sync] writing temp {} bytes ({}, {})", bytes.len(), encoding, line_ending);
@@ -2320,55 +2330,63 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Ctrl+S / Save button. Writes directly only to .srt files: ASS/SSA/VTT/SUB
+    /// loaded files lose styling/cue settings on parse, so overwriting them in place
+    /// would destroy data — for those, Save As is shown instead.
     fn save_subtitle(&self) {
         let imp = self.imp();
-        println!("[SAVE] save_subtitle called");
-
-        let path = imp.subtitle_path.borrow().clone();
-        let path = match path {
-            Some(p) => p,
-            None => {
-                println!("[SAVE] No subtitle path set!");
-                self.show_toast("No subtitle file loaded");
-                return;
-            }
+        let Some(path) = imp.subtitle_path.borrow().clone() else {
+            self.show_toast("No subtitle file loaded");
+            return;
         };
+        let is_srt = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
+        if !is_srt {
+            self.show_save_as_dialog();
+            return;
+        }
+        self.save_subtitle_to(&path, "srt");
+    }
 
-        let entries = imp.subtitle_entries.borrow();
-        let count = entries.len();
-        println!("[SAVE] path={}, entries={}", path.display(), count);
-
+    /// Serialize current entries in `format` with the current encoding/line ending
+    /// and write them to `path`. Returns true on success.
+    fn save_subtitle_to(&self, path: &std::path::Path, format: &str) -> bool {
+        let imp = self.imp();
         let encoding = imp.subtitle_encoding.borrow().clone();
         let line_ending = imp.subtitle_line_ending.borrow().clone();
-        println!("[SAVE] encoding={}, line_ending={}", encoding, line_ending);
+        let fps = imp
+            .player
+            .try_borrow()
+            .ok()
+            .and_then(|p| p.video_fps())
+            .unwrap_or(25.0);
 
-        let mut content = utils::serialize_srt(&entries);
-        drop(entries);
-
-        println!("[SAVE] serialized {} bytes", content.len());
-
-        // Apply original line endings
-        if line_ending == "CRLF" {
-            content = content.replace('\n', "\r\n");
-        }
-
-        // Encode to original encoding
+        let content = utils::serialize_subtitles(&imp.subtitle_entries.borrow(), format, fps);
+        let content = utils::apply_line_ending(&content, &line_ending);
         let bytes = utils::encode_string(&content, &encoding);
-        println!("[SAVE] encoded {} bytes, writing to {}", bytes.len(), path.display());
+        app_log!(
+            "[SAVE] {} ({}, {}, {}, {} bytes)",
+            path.display(),
+            format,
+            encoding,
+            line_ending,
+            bytes.len()
+        );
 
-        match std::fs::write(&path, &bytes) {
+        match std::fs::write(path, &bytes) {
             Ok(_) => {
-                let name = path.file_name()
+                let name = path
+                    .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "file".to_string());
-                let ext = path.extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("srt")
-                    .to_uppercase();
-                println!("[SAVE] Write successful!");
                 self.show_toast(&format!(
                     "Saved: {} ({}, {}, {})",
-                    name, ext, encoding, line_ending
+                    name,
+                    format.to_uppercase(),
+                    encoding,
+                    line_ending
                 ));
                 // Reset modified state and clean up temp file
                 imp.subtitle_modified.set(false);
@@ -2376,10 +2394,12 @@ impl GSubtitlerWindow {
                     btn.set_sensitive(false);
                 }
                 self.cleanup_temp_subtitle();
+                true
             }
             Err(e) => {
-                println!("[SAVE] Write FAILED: {}", e);
+                app_log!("[SAVE] Write FAILED: {}", e);
                 self.show_toast(&format!("Save failed: {}", e));
+                false
             }
         }
     }
@@ -3380,6 +3400,7 @@ impl GSubtitlerWindow {
             file_dialog.set_filters(Some(&filters));
 
             let window_weak2 = window.downgrade();
+            let fmt = fmt.clone();
             let enc_clone = enc.clone();
             let le_clone = le.clone();
             file_dialog.save(Some(&window), gio::Cancellable::NONE, move |result| {
@@ -3389,10 +3410,11 @@ impl GSubtitlerWindow {
                         let imp = window.imp();
                         *imp.subtitle_encoding.borrow_mut() = enc_clone.clone();
                         *imp.subtitle_line_ending.borrow_mut() = le_clone.clone();
-                        *imp.subtitle_path.borrow_mut() = Some(save_path.clone());
-                        window.save_subtitle();
-                        // Reload from the saved file so encoding/content refreshes
-                        window.load_subtitle(&save_path);
+                        if window.save_subtitle_to(&save_path, &fmt) {
+                            // Reload from the saved file so encoding/content refreshes
+                            *imp.subtitle_path.borrow_mut() = Some(save_path.clone());
+                            window.load_subtitle(&save_path);
+                        }
                     }
                 }
             });

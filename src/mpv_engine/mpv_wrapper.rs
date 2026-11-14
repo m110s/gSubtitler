@@ -651,6 +651,24 @@ impl MpvWrapper {
         }
     }
 
+    /// Read a double property (None if unavailable).
+    pub fn get_property_f64(&self, name: &str) -> Option<f64> {
+        unsafe {
+            if self.mpv_ctx.is_null() {
+                return None;
+            }
+            let prop = CString::new(name).ok()?;
+            let mut v: f64 = 0.0;
+            let rc = mpv_get_property(
+                self.mpv_ctx,
+                prop.as_ptr(),
+                mpv_format_MPV_FORMAT_DOUBLE,
+                &mut v as *mut _ as *mut c_void,
+            );
+            (rc >= 0 && v.is_finite()).then_some(v)
+        }
+    }
+
     /// Display aspect ratio of the video as it is shown (dw/dh), if known.
     pub fn video_aspect(&self) -> Option<f64> {
         unsafe {

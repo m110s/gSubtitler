@@ -70,6 +70,14 @@ impl PlayerWrapper {
         self.mpv_wrapper.render_frame(fbo, width, height);
     }
 
+    /// Video frame rate (container fps, else estimated), if a video is loaded.
+    pub fn video_fps(&self) -> Option<f64> {
+        ["container-fps", "estimated-vf-fps"]
+            .iter()
+            .filter_map(|p| self.mpv_wrapper.get_property_f64(p))
+            .find(|v| *v > 0.0)
+    }
+
     pub fn video_aspect(&self) -> Option<f64> {
         self.mpv_wrapper.video_aspect()
     }
