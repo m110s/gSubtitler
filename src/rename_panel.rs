@@ -281,6 +281,11 @@ impl RenamePanel {
                     let mut renamed_paths: Vec<(PathBuf, PathBuf)> = Vec::new();
 
                     for (from, to) in &ops {
+                        // Cilj je možda nastao posle skeniranja — nikad ne prepisuj.
+                        if to.exists() {
+                            app_log!("[rename] skip, target exists: {}", to.display());
+                            continue;
+                        }
                         if let Err(e) = std::fs::rename(from, to) {
                             eprintln!("Rename error {}: {}", from.display(), e);
                         } else {
@@ -552,7 +557,7 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
 
     subtitle_files.sort();
 
-    subtitle_files
+    let mut pairs: Vec<RenamePair> = subtitle_files
         .into_iter()
         .map(|sub_path| {
             let sub_stem = sub_path.file_stem().unwrap_or_default().to_string_lossy();
@@ -894,7 +899,23 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                 is_already_correct: false,
             }
         })
-        .collect()
+        .collect();
+
+    // Jedno video-ime može dobiti najviše jedan titl. Kad se dva titla upare sa istim
+    // videom (npr. Show.S01E01.srt i Show.S01E01.eng.srt), oba bi dobila isto ciljno
+    // ime i drugi rename bi pregazio prvi → prvi (sortirano) dobija ime, ostali ostaju
+    // neupareni.
+    let mut used_targets = std::collections::HashSet::new();
+    for pair in pairs.iter_mut().filter(|p| p.is_matched) {
+        let Some(ref name) = pair.target_name else { continue };
+        let target = pair.subtitle_path.parent().unwrap_or(Path::new("/")).join(name);
+        if !used_targets.insert(target) {
+            pair.is_matched = false;
+            pair.target_name = None;
+            pair.video_path = None;
+        }
+    }
+    pairs
 }
 
 // ── Row builder ───────────────────────────────────────────────────────────────
