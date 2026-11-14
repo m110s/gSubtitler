@@ -3993,22 +3993,34 @@ impl GSubtitlerWindow {
                 } else {
                     (std::env::temp_dir(), filename.clone())
                 };
-                let temp_path = save_dir.join(&save_name);
-                if let Err(e) = std::fs::write(&temp_path, &content) {
-                    app_log!("[OpenSub] Failed to write temp file: {}", e);
-                    self.show_toast("Failed to save subtitle file");
-                    return;
-                }
-
-                app_log!("[OpenSub] Downloaded: {} → {}", filename, temp_path.display());
-                if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    let dl_text = format!("Downloaded: {}", filename);
-                    label.set_text(&dl_text);
-                    label.set_tooltip_text(Some(&dl_text));
-                }
-
-                self.load_subtitle(&temp_path);
-                self.show_toast(&format!("Loaded: {}", filename));
+                let save_path = save_dir.join(&save_name);
+                self.write_downloaded_subtitles(
+                    vec![(save_path, content.into_bytes())],
+                    self.upcast_ref(),
+                    move |window, saved| {
+                        let imp = window.imp();
+                        let status = match saved.as_deref() {
+                            None => {
+                                window.show_toast("Download not saved");
+                                "Download not saved".to_string()
+                            }
+                            Some([]) => {
+                                window.show_toast("Failed to save subtitle file");
+                                "Failed to save subtitle file".to_string()
+                            }
+                            Some([path, ..]) => {
+                                app_log!("[OpenSub] Downloaded: {} → {}", filename, path.display());
+                                window.load_subtitle(path);
+                                window.show_toast(&format!("Loaded: {}", filename));
+                                format!("Downloaded: {}", filename)
+                            }
+                        };
+                        if let Some(ref label) = *imp.osub_status_label.borrow() {
+                            label.set_text(&status);
+                            label.set_tooltip_text(Some(&status));
+                        }
+                    },
+                );
             }
             Err(e) => {
                 app_log!("[OpenSub] Download error: {}", e);
@@ -4667,44 +4679,51 @@ impl GSubtitlerWindow {
                     })
                 });
 
-                let mut saved = Vec::new();
-                for (idx, entry) in selected.iter().enumerate() {
-                    let filename = if rename_first_to_video && idx == 0 && video_stem.is_some() {
-                        let ext = std::path::Path::new(&entry.filename)
-                            .extension().and_then(|e| e.to_str()).unwrap_or("srt");
-                        format!("{}.{}", video_stem.as_ref().unwrap(), ext)
-                    } else {
-                        entry.filename.clone()
-                    };
-                    let dest = folder.join(&filename);
-                    if let Err(e) = std::fs::write(&dest, &entry.bytes) {
-                        app_log!("[Titlovi] Failed to write {}: {}", filename, e);
-                    } else {
-                        saved.push(dest);
-                    }
-                }
-                if let Some(d) = dialog_weak.upgrade() { d.close(); }
-                if let Some(window) = window_weak.upgrade() {
+                let files: Vec<(PathBuf, Vec<u8>)> = selected
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, entry)| {
+                        let filename = match video_stem.as_ref() {
+                            Some(stem) if rename_first_to_video && idx == 0 => {
+                                let ext = std::path::Path::new(&entry.filename)
+                                    .extension().and_then(|e| e.to_str()).unwrap_or("srt");
+                                format!("{}.{}", stem, ext)
+                            }
+                            _ => entry.filename.clone(),
+                        };
+                        (folder.join(&filename), entry.bytes.clone())
+                    })
+                    .collect();
+                drop(ents);
+
+                let Some(window) = window_weak.upgrade() else { return };
+                let Some(picker) = dialog_weak.upgrade() else { return };
+                let dialog_weak = dialog_weak.clone();
+                window.write_downloaded_subtitles(files, picker.upcast_ref(), move |window, saved| {
+                    // Cancelled → keep the picker open so the selection can be changed
+                    let Some(saved) = saved else { return };
+                    if let Some(d) = dialog_weak.upgrade() { d.close(); }
                     let first_saved = saved.first().cloned();
-                    let load_first = !is_season_pack && first_saved.is_some();
-                    if load_first {
-                        let path = first_saved.unwrap();
-                        window.load_subtitle(&path);
-                        if saved.len() > 1 {
-                            window.show_toast(&format!("Extracted {} subtitles, loaded: {}",
-                                saved.len(),
-                                path.file_name().unwrap_or_default().to_string_lossy()));
-                        } else {
-                            window.show_toast(&format!("Loaded: {}",
-                                path.file_name().unwrap_or_default().to_string_lossy()));
+                    match first_saved {
+                        Some(path) if !is_season_pack => {
+                            window.load_subtitle(&path);
+                            if saved.len() > 1 {
+                                window.show_toast(&format!("Extracted {} subtitles, loaded: {}",
+                                    saved.len(),
+                                    path.file_name().unwrap_or_default().to_string_lossy()));
+                            } else {
+                                window.show_toast(&format!("Loaded: {}",
+                                    path.file_name().unwrap_or_default().to_string_lossy()));
+                            }
                         }
-                    } else {
-                        window.show_toast(&format!("Extracted {} subtitles to folder", saved.len()));
-                        if let Some(ref label) = *window.imp().osub_status_label.borrow() {
-                            label.set_text(&format!("Extracted {} subtitles", saved.len()));
+                        _ => {
+                            window.show_toast(&format!("Extracted {} subtitles to folder", saved.len()));
+                            if let Some(ref label) = *window.imp().osub_status_label.borrow() {
+                                label.set_text(&format!("Extracted {} subtitles", saved.len()));
+                            }
                         }
                     }
-                }
+                });
             });
         }
 
@@ -4724,13 +4743,90 @@ impl GSubtitlerWindow {
             std::env::temp_dir().join(filename)
         };
 
-        if let Err(e) = std::fs::write(&save_path, &bytes) {
-            app_log!("[Titlovi] Failed to write subtitle: {}", e);
-            self.show_toast("Failed to save subtitle file");
+        let filename = filename.to_string();
+        self.write_downloaded_subtitles(
+            vec![(save_path, bytes)],
+            self.upcast_ref(),
+            move |window, saved| match saved.as_deref() {
+                None => window.show_toast("Download not saved"),
+                Some([path, ..]) => {
+                    app_log!("[Titlovi] Saved single: {}", path.display());
+                    window.load_subtitle(path);
+                    window.show_toast(&format!("Loaded: {}", filename));
+                }
+                Some([]) => window.show_toast("Failed to save subtitle file"),
+            },
+        );
+    }
+
+    /// Write downloaded subtitle files, then call `on_done(window, Some(written_paths))`.
+    /// Existing files are replaced automatically, or — when Preferences > Subtitle >
+    /// Download > "Ask before replacing" is on — only after confirmation shown over
+    /// `parent`. Cancel → `on_done(window, None)`. With several existing files there
+    /// is also "Skip Existing". Write errors are logged and the path is left out.
+    fn write_downloaded_subtitles(
+        &self,
+        files: Vec<(PathBuf, Vec<u8>)>,
+        parent: &gtk::Widget,
+        on_done: impl Fn(&Self, Option<Vec<PathBuf>>) + 'static,
+    ) {
+        fn write_all(files: &[(PathBuf, Vec<u8>)], skip_existing: bool) -> Vec<PathBuf> {
+            let mut saved = Vec::new();
+            for (path, bytes) in files {
+                if skip_existing && path.exists() {
+                    continue;
+                }
+                match std::fs::write(path, bytes) {
+                    Ok(_) => saved.push(path.clone()),
+                    Err(e) => app_log!("[download] Failed to write {}: {}", path.display(), e),
+                }
+            }
+            saved
+        }
+
+        let existing: Vec<String> = files
+            .iter()
+            .filter(|(p, _)| p.exists())
+            .map(|(p, _)| p.file_name().unwrap_or_default().to_string_lossy().to_string())
+            .collect();
+        let ask = crate::settings::SETTINGS
+            .lock()
+            .map(|s| s.download_ask_overwrite)
+            .unwrap_or(false);
+        if existing.is_empty() || !ask {
+            let saved = write_all(&files, false);
+            on_done(self, Some(saved));
             return;
         }
-        app_log!("[Titlovi] Saved single: {}", save_path.display());
-        self.load_subtitle(&save_path);
-        self.show_toast(&format!("Loaded: {}", filename));
+
+        let body = if existing.len() == 1 {
+            format!("“{}” already exists. Replace it with the downloaded subtitle?", existing[0])
+        } else {
+            let mut list: Vec<String> = existing.iter().take(8).map(|n| format!("• {}", n)).collect();
+            if existing.len() > 8 {
+                list.push(format!("… and {} more", existing.len() - 8));
+            }
+            format!("{} files already exist:\n\n{}", existing.len(), list.join("\n"))
+        };
+        let dialog = adw::AlertDialog::new(Some("Replace Existing Subtitle?"), Some(&body));
+        dialog.add_response("cancel", "Cancel");
+        if existing.len() > 1 && existing.len() < files.len() {
+            dialog.add_response("skip", "Skip Existing");
+        }
+        dialog.add_response("replace", "Replace");
+        dialog.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+
+        let window_weak = self.downgrade();
+        dialog.connect_response(None, move |_, response| {
+            let Some(window) = window_weak.upgrade() else { return };
+            match response {
+                "replace" => on_done(&window, Some(write_all(&files, false))),
+                "skip" => on_done(&window, Some(write_all(&files, true))),
+                _ => on_done(&window, None),
+            }
+        });
+        dialog.present(Some(parent));
     }
 }

@@ -37,6 +37,12 @@ pub struct AppSettings {
     #[serde(default = "default_video_timing_offset_ms")]
     pub video_timing_offset_ms: u32,
 
+    // Subtitle download (OpenSubtitles + Titlovi): false = a downloaded subtitle
+    // replaces an existing file with the same name automatically (default),
+    // true = ask first.
+    #[serde(default)]
+    pub download_ask_overwrite: bool,
+
     // OpenSubtitles
     pub opensubtitles_api_key: String,
     pub opensubtitles_languages: String,
@@ -115,6 +121,7 @@ impl Default for AppSettings {
             use_rnnoise: false,
             vad_threads: 0,
             opensubtitles_api_key: String::new(),
+            download_ask_overwrite: false,
             opensubtitles_languages: "sr,hr,en".to_string(),
             opensub_filter_by_title: true,
             opensub_sort_by_lang: true,

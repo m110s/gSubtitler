@@ -804,6 +804,26 @@ fn build_subtitle_page(
 
     page.add(&saveas_group);
 
+    // ── Download ─────────────────────────────────────────────────────────────
+    let download_group = adw::PreferencesGroup::builder()
+        .title("Download")
+        .description("Downloaded subtitles are saved next to the video with the video's name and loaded right away")
+        .build();
+    let ask_overwrite_switch = adw::SwitchRow::builder()
+        .title("Ask before replacing existing subtitle")
+        .subtitle("When off, an existing subtitle with the same name is replaced automatically")
+        .active(settings.download_ask_overwrite)
+        .build();
+    ask_overwrite_switch.connect_active_notify(|sw| {
+        let active = sw.is_active();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.download_ask_overwrite = active;
+            s.save();
+        }
+    });
+    download_group.add(&ask_overwrite_switch);
+    page.add(&download_group);
+
     // ── OpenSubtitles ──────────────────────────────────────────────────────
     let osub_group = adw::PreferencesGroup::builder()
         .title("OpenSubtitles")
