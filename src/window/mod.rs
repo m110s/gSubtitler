@@ -2533,7 +2533,7 @@ impl GSubtitlerWindow {
             bytes.len()
         );
 
-        match std::fs::write(path, &bytes) {
+        match utils::write_atomic(path, &bytes) {
             Ok(_) => {
                 let name = path
                     .file_name()
@@ -4934,7 +4934,7 @@ impl GSubtitlerWindow {
                 if skip_existing && path.exists() {
                     continue;
                 }
-                match std::fs::write(path, bytes) {
+                match crate::utils::write_atomic(path, bytes) {
                     Ok(_) => saved.push(path.clone()),
                     Err(e) => app_log!("[download] Failed to write {}: {}", path.display(), e),
                 }

@@ -1478,6 +1478,63 @@ pub fn apply_line_ending(text: &str, line_ending: &str) -> String {
     }
 }
 
+/// Write a file atomically: temp file in the same directory → fsync → rename over
+/// the target (+ fsync of the directory). A crash, power loss or full disk while
+/// writing leaves either the old or the new file — never a truncated one.
+/// - Symlinks are followed: the real file is replaced, the link stays.
+/// - Permissions of an existing target are kept.
+/// - If the atomic path fails (e.g. directory not writable while the file is,
+///   filesystems without rename), falls back to a plain in-place write.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    match write_atomic_inner(path, bytes) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            app_log!("[write] atomic write of {} failed ({}), writing in place", path.display(), e);
+            std::fs::write(path, bytes)
+        }
+    }
+}
+
+fn write_atomic_inner(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = target
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = target.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
+    })?;
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp); // stale leftover from a crash
+
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(bytes)?;
+        if let Ok(meta) = std::fs::metadata(&target) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, &target)?;
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Get video file extensions
 pub fn video_extensions() -> Vec<&'static str> {
     vec![
@@ -1722,5 +1779,65 @@ mod serialize_tests {
     #[test]
     fn strip_except() {
         assert_eq!(strip_tags_except("<font color=\"red\"><i>x</i></font>", &["i"]), "<i>x</i>");
+    }
+}
+
+#[cfg(test)]
+mod write_atomic_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn tmpdir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("gsub-wa-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect()
+    }
+
+    #[test]
+    fn creates_and_replaces_keeping_permissions() {
+        let d = tmpdir("replace");
+        let f = d.join("a.srt");
+        write_atomic(&f, b"one").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"one");
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&f, b"two").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"two");
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o640);
+        assert!(leftovers(&d).is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn follows_symlink() {
+        let d = tmpdir("link");
+        let real = d.join("real.srt");
+        let link = d.join("link.srt");
+        std::fs::write(&real, b"old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, b"new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn falls_back_when_dir_not_writable() {
+        let d = tmpdir("ro");
+        let f = d.join("a.srt");
+        std::fs::write(&f, b"old").unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let r = write_atomic(&f, b"new");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        r.unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"new");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

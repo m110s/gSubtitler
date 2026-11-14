@@ -50,7 +50,7 @@ fn save(files: &[RecentFile]) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(files) {
-        let _ = std::fs::write(&path, json);
+        let _ = crate::utils::write_atomic(&path, json.as_bytes());
     }
 }
 
