@@ -5,10 +5,19 @@ use gtk::subclass::prelude::{ApplicationWindowImpl, WidgetImpl, WindowImpl};
 use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::mpv_engine::player_wrapper::PlayerWrapper;
+
+/// Starter for the waveform tick callback (Rc<dyn Fn()> with a Debug impl).
+#[derive(Clone)]
+pub struct WaveformTickStart(pub Rc<dyn Fn()>);
+
+impl std::fmt::Debug for WaveformTickStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WaveformTickStart")
+    }
+}
 
 #[derive(Debug)]
 pub struct GSubtitlerWindow {
@@ -67,7 +76,12 @@ pub struct GSubtitlerWindow {
     pub current_time_label: RefCell<Option<gtk::Label>>,
     pub duration_label: RefCell<Option<gtk::Label>>,
     pub seek_buttons: RefCell<Vec<gtk::Button>>,
+    /// Seek throttle (see `request_seek`): latest requested position while the
+    /// 50 ms throttle window is open, and whether that window is open.
     pub pending_seek: Rc<Cell<Option<f64>>>,
+    pub seek_throttle_active: Cell<bool>,
+    /// Starts the waveform tick callback if it isn't running (see `wake_waveform`)
+    pub waveform_tick_start: RefCell<Option<WaveformTickStart>>,
     pub playback_controls_enabled: Rc<Cell<bool>>,
 
     // Subtitle panel
@@ -275,6 +289,8 @@ impl Default for GSubtitlerWindow {
             duration_label: RefCell::new(None),
             seek_buttons: RefCell::new(Vec::new()),
             pending_seek: Rc::new(Cell::new(None)),
+            seek_throttle_active: Cell::new(false),
+            waveform_tick_start: RefCell::new(None),
             playback_controls_enabled: Rc::new(Cell::new(false)),
             subtitle_toolbar: RefCell::new(None),
             subtitle_title_label: RefCell::new(None),
@@ -584,9 +600,11 @@ impl ObjectImpl for GSubtitlerWindow {
 
         if let Some(scale) = builder.object::<gtk::Scale>("position_scale") {
             // connect_change_value only fires on user interaction (not programmatic set_value)
-            let pending_seek = self.pending_seek.clone();
+            let obj_weak = obj.downgrade();
             scale.connect_change_value(move |_, _, value| {
-                pending_seek.set(Some(value));
+                if let Some(w) = obj_weak.upgrade() {
+                    w.request_seek(value);
+                }
                 glib::Propagation::Proceed
             });
 
@@ -1101,6 +1119,32 @@ impl ObjectImpl for GSubtitlerWindow {
             self.toggle_sidebar_button.replace(Some(btn));
         }
 
+        // Any user input (click, key, scroll, drag) re-arms the waveform tick, which
+        // stops itself while paused and idle (see wake_waveform / waveform tick).
+        {
+            let input = gtk::EventControllerLegacy::new();
+            input.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let obj_weak = obj.downgrade();
+            input.connect_event(move |_, event| {
+                use gtk::gdk::EventType as E;
+                let relevant = match event.event_type() {
+                    E::ButtonPress | E::ButtonRelease | E::KeyPress | E::Scroll
+                    | E::TouchBegin | E::TouchUpdate => true,
+                    E::MotionNotify => event
+                        .modifier_state()
+                        .intersects(gtk::gdk::ModifierType::BUTTON1_MASK),
+                    _ => false,
+                };
+                if relevant {
+                    if let Some(w) = obj_weak.upgrade() {
+                        w.wake_waveform();
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+            obj.add_controller(input);
+        }
+
         if let Some(btn) = builder.object::<gtk::Button>("info_button") {
             let player = self.player.clone();
             btn.connect_clicked(move |_| {
@@ -1162,14 +1206,11 @@ impl ObjectImpl for GSubtitlerWindow {
             // --- GLArea realize: initialize mpv + GL render context ---
             let player = self.player.clone();
             let realize_called = Rc::new(Cell::new(false));
-            let needs_render = Arc::new(AtomicBool::new(false));
             let gl_area_weak = gl_area.downgrade();
-            let needs_render_poll = needs_render.clone();
 
             gl_area.connect_realize({
                 let player = player.clone();
                 let realize_called = realize_called.clone();
-                let needs_render = needs_render.clone();
                 let obj_weak = obj.downgrade();
                 move |widget| {
                     if realize_called.get() {
@@ -1187,11 +1228,9 @@ impl ObjectImpl for GSubtitlerWindow {
                         return;
                     }
 
-                    // Setup atomic flag for frame updates
-                    let needs_render_cb = needs_render.clone();
-                    p.get_mpv_wrapper_mut().set_update_callback(move || {
-                        needs_render_cb.store(true, Ordering::Relaxed);
-                    });
+                    // New frame → wake the main loop (mpv render thread, see wakeup.rs)
+                    p.get_mpv_wrapper_mut()
+                        .set_update_callback(crate::mpv_engine::wakeup::notify_render);
 
                     // Create GL render context
                     if let Err(e) = p.create_render_context() {
@@ -1214,21 +1253,46 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
 
-            // Poll for new frames every 4ms (only when video is loaded).
+            // mpv → main loop wakeups (no polling timers, see mpv_engine/wakeup.rs).
             // `frame_pending` tells the render callback that mpv has a NEW frame
             // (vs. a redraw caused only by a size change).
             let frame_pending = Rc::new(Cell::new(false));
-            let has_video_poll = self.has_video.clone();
-            let frame_pending_poll = frame_pending.clone();
-            glib::timeout_add_local(std::time::Duration::from_millis(4), move || {
-                if has_video_poll.get() && needs_render_poll.swap(false, Ordering::Relaxed) {
-                    frame_pending_poll.set(true);
-                    if let Some(gl_area) = gl_area_weak.upgrade() {
-                        gl_area.queue_render();
+            {
+                let has_video = self.has_video.clone();
+                let frame_pending = frame_pending.clone();
+                let player = self.player.clone();
+                let obj_weak = obj.downgrade();
+                crate::mpv_engine::wakeup::set_handler(move |wake| {
+                    if wake.render && has_video.get() {
+                        frame_pending.set(true);
+                        if let Some(gl_area) = gl_area_weak.upgrade() {
+                            gl_area.queue_render();
+                        }
                     }
-                }
-                glib::ControlFlow::Continue
-            });
+                    if wake.events {
+                        if let Some(w) = obj_weak.upgrade() {
+                            w.wake_waveform();
+                        }
+                        // Always drain (also without video) so mpv's queue never fills up
+                        let events = match player.try_borrow() {
+                            Ok(p) => p.drain_events(),
+                            Err(_) => {
+                                // Player busy (re-entrancy) — retry on the next loop pass
+                                glib::idle_add_local_once(crate::mpv_engine::wakeup::notify_events);
+                                return;
+                            }
+                        };
+                        if events.file_loaded || events.video_info_changed {
+                            if let Some(w) = obj_weak.upgrade() {
+                                if events.file_loaded {
+                                    w.on_mpv_file_loaded();
+                                }
+                                w.update_video_info_label();
+                            }
+                        }
+                    }
+                });
+            }
 
             // --- GLArea render: mpv → offscreen frame cache → blit into GLArea ---
             // Dok se veličina menja (animacija sidebar-a, resize prozora), mpv NE
@@ -1451,47 +1515,6 @@ impl ObjectImpl for GSubtitlerWindow {
             self.video_overlay.replace(Some(overlay));
         }
 
-        // --- 50ms seek throttle timer + event pump ---
-        {
-            let pending_seek = self.pending_seek.clone();
-            let player = self.player.clone();
-            let has_video = self.has_video.clone();
-            let gl_area_seek = self.gl_area.borrow().as_ref().map(|g| g.downgrade());
-            let obj_weak_info = obj.downgrade();
-            glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-                if !has_video.get() {
-                    return glib::ControlFlow::Continue;
-                }
-
-                if let Ok(mut p) = player.try_borrow_mut() {
-                    let events = p.drain_events();
-                    if events.file_loaded || events.video_info_changed {
-                        // Handle after this tick — both handlers borrow the player
-                        let obj_weak = obj_weak_info.clone();
-                        glib::idle_add_local_once(move || {
-                            if let Some(w) = obj_weak.upgrade() {
-                                if events.file_loaded {
-                                    w.on_mpv_file_loaded();
-                                }
-                                w.update_video_info_label();
-                            }
-                        });
-                    }
-
-                    if let Some(seek_time) = pending_seek.take() {
-                        let _ = p.seek_absolute(seek_time);
-                        p.request_render();
-                        if let Some(ref weak) = gl_area_seek {
-                            if let Some(gl) = weak.upgrade() {
-                                gl.queue_render();
-                            }
-                        }
-                    }
-                }
-                glib::ControlFlow::Continue
-            });
-        }
-
         // --- Zoom scale (sidebar) ---
         // Maps scale position 0–7 to predefined window sizes.
         const ZOOM_LEVELS_MS: [f64; 8] = [
@@ -1663,8 +1686,15 @@ impl ObjectImpl for GSubtitlerWindow {
             let drag_ms_cell = Rc::clone(&self.waveform_sub_drag_ms);
             let sync_mode_cell = Rc::clone(&self.sync_mode);
 
-            // Tick callback: fires every frame (~60fps), updates scroll from player position
+            // Tick callback: every frame while active — scroll follows the player
+            // position, waveform redraws. Active only while needed: it stops itself
+            // when there's no video, or the video is paused and nothing changed for
+            // ~0.5 s (WAVEFORM_IDLE_TICKS). `wake_waveform()` re-arms it on any mpv
+            // event (play/pause, seek, file loaded) and any user input in the window,
+            // so state changes made elsewhere (selection, zoom, drag, sync mode…)
+            // still get drawn. Previously it ran at display rate forever.
             {
+                const WAVEFORM_IDLE_TICKS: u32 = 30;
                 let player = self.player.clone();
                 let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
                 let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
@@ -1673,9 +1703,39 @@ impl ObjectImpl for GSubtitlerWindow {
                 let dragging_tick = Rc::clone(&self.waveform_dragging);
                 let selected_tick = Rc::clone(&self.waveform_selected_idx);
                 let subs_tick = Rc::clone(&self.waveform_subtitles);
-                da.add_tick_callback(move |da, _clock| {
-                    if has_video.get() {
-                        let pos_ms = player.borrow().get_time_pos() * 1000.0;
+                let active = Rc::new(Cell::new(false));
+                let idle_ticks = Rc::new(Cell::new(0u32));
+                let da_weak = da.downgrade();
+                let start: Rc<dyn Fn()> = Rc::new(move || {
+                    idle_ticks.set(0);
+                    if active.replace(true) {
+                        return;
+                    }
+                    let Some(da) = da_weak.upgrade() else { return };
+                    let player = player.clone();
+                    let scroll_cell = scroll_cell.clone();
+                    let zoom_cell = zoom_cell.clone();
+                    let has_video = has_video.clone();
+                    let drag_ms_tick = drag_ms_tick.clone();
+                    let dragging_tick = dragging_tick.clone();
+                    let selected_tick = selected_tick.clone();
+                    let subs_tick = subs_tick.clone();
+                    let active = active.clone();
+                    let idle_ticks = idle_ticks.clone();
+                    let last_pos = Cell::new(f64::NAN);
+                    da.add_tick_callback(move |da, _clock| {
+                        if !has_video.get() {
+                            da.queue_draw();
+                            active.set(false);
+                            return glib::ControlFlow::Break;
+                        }
+                        let Ok(p) = player.try_borrow() else {
+                            return glib::ControlFlow::Continue;
+                        };
+                        let pos_ms = p.get_time_pos() * 1000.0;
+                        let paused = p.is_paused();
+                        drop(p);
+
                         let window_ms = zoom_cell.get();
                         scroll_cell.set(pos_ms - window_ms / 2.0);
 
@@ -1691,9 +1751,21 @@ impl ObjectImpl for GSubtitlerWindow {
                         }
 
                         da.queue_draw();
-                    }
-                    glib::ControlFlow::Continue
+
+                        let moved = last_pos.replace(pos_ms) != pos_ms;
+                        if !paused || moved || dragging_tick.get() {
+                            idle_ticks.set(0);
+                        } else {
+                            idle_ticks.set(idle_ticks.get() + 1);
+                            if idle_ticks.get() >= WAVEFORM_IDLE_TICKS {
+                                active.set(false);
+                                return glib::ControlFlow::Break;
+                            }
+                        }
+                        glib::ControlFlow::Continue
+                    });
                 });
+                self.waveform_tick_start.replace(Some(WaveformTickStart(start)));
             }
 
             // Drag gesture to reposition selected subtitle marker
@@ -2142,6 +2214,7 @@ impl ObjectImpl for GSubtitlerWindow {
                             if let Some(w) = window_weak.upgrade() {
                                 w.compute_vad_scores();
                                 w.imp().update_guided_sync_sensitivity();
+                                w.wake_waveform();
                             }
                         }
                         if let Some(ref s) = waveform_spinner {

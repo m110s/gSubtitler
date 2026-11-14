@@ -80,8 +80,10 @@ impl std::fmt::Debug for MpvWrapper {
 pub struct MpvEvents {
     pub file_loaded: bool,
     pub eof_reached: bool,
-    /// hwdec-current / video-params / video-format changed (decoder info label).
+    /// hwdec-current / video-params / video-format / pause changed.
     pub video_info_changed: bool,
+    /// Playback (re)started after load or seek — first frame at the new position.
+    pub playback_restart: bool,
 }
 
 /// Bit depth from an FFmpeg/mpv pixel format name: nv12/nv21/nv16/nv24 → 8,
@@ -143,6 +145,11 @@ impl MpvWrapper {
         }
         let callback = &*(ctx as *const Box<dyn Fn()>);
         callback();
+    }
+
+    /// mpv wakeup callback (events queued). Must not call mpv — only signals.
+    unsafe extern "C" fn wakeup_callback_c(_ctx: *mut c_void) {
+        crate::mpv_engine::wakeup::notify_events();
     }
 
     /// Set the callback for when mpv wants to redraw
@@ -269,8 +276,12 @@ impl MpvWrapper {
                 return Err(format!("mpv_initialize failed: {}", rc));
             }
 
+            // New events → wake the main loop (any mpv thread, see wakeup.rs)
+            mpv_set_wakeup_callback(self.mpv_ctx, Some(Self::wakeup_callback_c), ptr::null_mut());
+
             // Change notifications (no value) for the decoder info label
-            for name in ["hwdec-current", "video-params", "video-format"] {
+            // ("pause" only to wake the main loop: waveform follows playback)
+            for name in ["hwdec-current", "video-params", "video-format", "pause"] {
                 let n = CString::new(name).unwrap();
                 mpv_observe_property(self.mpv_ctx, 0, n.as_ptr(), mpv_format_MPV_FORMAT_NONE);
             }
@@ -823,6 +834,9 @@ impl MpvWrapper {
                 }
                 if (*event).event_id == mpv_event_id_MPV_EVENT_PROPERTY_CHANGE {
                     events.video_info_changed = true;
+                }
+                if (*event).event_id == mpv_event_id_MPV_EVENT_PLAYBACK_RESTART {
+                    events.playback_restart = true;
                 }
                 if (*event).event_id == mpv_event_id_MPV_EVENT_END_FILE {
                     let data = (*event).data as *const mpv_event_end_file;

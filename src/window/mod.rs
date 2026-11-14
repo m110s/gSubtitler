@@ -239,7 +239,10 @@ impl GSubtitlerWindow {
         if let Some(ref label) = *imp.video_status_label.borrow() {
             if let Some(filename) = path.file_name() {
                 if let Some(name) = filename.to_str() {
+                    // Ellipsized in the middle when too long (keeps the end of the
+                    // name visible) — full name + path in the tooltip.
                     label.set_text(name);
+                    label.set_tooltip_text(Some(&format!("{}\n\n{}", name, path.display())));
                 }
             }
         }
@@ -512,6 +515,7 @@ impl GSubtitlerWindow {
         // Clear video status bar labels
         if let Some(ref label) = *imp.video_status_label.borrow() {
             label.set_text("");
+            label.set_tooltip_text(None);
         }
         if let Some(ref label) = *imp.video_codec_label.borrow() {
             label.set_text("");
@@ -1392,7 +1396,60 @@ impl GSubtitlerWindow {
         let entries = imp.subtitle_entries.borrow();
         if let Some(entry) = entries.get(idx) {
             let seconds = entry.start_ms as f64 / 1000.0;
+            drop(entries);
+            self.request_seek(seconds);
+        }
+    }
+
+    /// (Re)start the waveform tick callback — it follows the playhead and redraws
+    /// while playing or shortly after any activity, then stops by itself.
+    pub fn wake_waveform(&self) {
+        let start = self.imp().waveform_tick_start.borrow().clone();
+        if let Some(start) = start {
+            (start.0)();
+        }
+    }
+
+    /// Throttled absolute seek: the first request seeks immediately, further
+    /// requests within 50 ms (dragging the position slider) collapse into one
+    /// seek to the latest position when the window closes. No timer runs while
+    /// nobody is seeking (replaces the former always-on 50 ms pump).
+    pub fn request_seek(&self, seconds: f64) {
+        let imp = self.imp();
+        if !imp.has_video.get() {
+            return;
+        }
+        if imp.seek_throttle_active.get() {
             imp.pending_seek.set(Some(seconds));
+            return;
+        }
+        self.do_seek(seconds);
+        imp.seek_throttle_active.set(true);
+        let window_weak = self.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+            let Some(w) = window_weak.upgrade() else { return glib::ControlFlow::Break };
+            let imp = w.imp();
+            match imp.pending_seek.take() {
+                Some(t) => {
+                    w.do_seek(t);
+                    glib::ControlFlow::Continue
+                }
+                None => {
+                    imp.seek_throttle_active.set(false);
+                    glib::ControlFlow::Break
+                }
+            }
+        });
+    }
+
+    fn do_seek(&self, seconds: f64) {
+        let imp = self.imp();
+        if let Ok(mut p) = imp.player.try_borrow_mut() {
+            let _ = p.seek_absolute(seconds);
+            p.request_render();
+        }
+        if let Some(ref gl) = *imp.gl_area.borrow() {
+            gl.queue_render();
         }
     }
 

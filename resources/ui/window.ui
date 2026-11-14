@@ -1580,6 +1580,8 @@
                         <property name="label">No video</property>
                         <property name="hexpand">true</property>
                         <property name="xalign">0</property>
+                        <property name="ellipsize">middle</property>
+                        <property name="width-chars">20</property>
                         <property name="valign">center</property>
                         <style>
                           <class name="dim-label" />
