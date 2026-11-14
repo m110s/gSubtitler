@@ -325,12 +325,32 @@ fn merge_segments(
     Ok(segments)
 }
 
-/// Extract mono 48kHz WAV from video using ffmpeg.
+/// PID of the ffmpeg extraction that is currently running (killed on app exit:
+/// ffmpeg is a separate process and would otherwise keep writing a WAV of
+/// hundreds of MB into /tmp after the app is gone).
+static RUNNING_FFMPEG: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+/// Kill a running ffmpeg extraction (app shutdown).
+pub fn kill_running_extraction() {
+    if let Ok(mut pid) = RUNNING_FFMPEG.lock() {
+        if let Some(pid) = pid.take() {
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// Extract mono 48kHz WAV from video into `out` using ffmpeg.
 /// `audio_stream` selects which audio stream to extract (0-based); None = default stream.
-/// `n_threads` controls ffmpeg decoder thread count.
-/// Returns path to temp WAV file.
-pub fn extract_audio(video_path: &PathBuf, audio_stream: Option<usize>, _n_threads: usize) -> anyhow::Result<PathBuf> {
-    let out = std::env::temp_dir().join("gsubtitler_waveform.wav");
+/// `is_cancelled` is polled every 100 ms: when it returns true, ffmpeg is killed,
+/// `out` is removed and an error is returned (a newer analysis/video replaced this one).
+pub fn extract_audio(
+    video_path: &PathBuf,
+    audio_stream: Option<usize>,
+    out: &std::path::Path,
+    is_cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<()> {
     let map_arg = audio_stream.map(|n| format!("a:{}", n));
     let mut args = vec![
         "-y".to_string(),
@@ -349,16 +369,40 @@ pub fn extract_audio(video_path: &PathBuf, audio_stream: Option<usize>, _n_threa
         "48000".to_string(),
         "-acodec".to_string(),
         "pcm_s16le".to_string(),
-        out.to_str().unwrap().to_string(),
+        out.to_string_lossy().to_string(),
     ]);
-    let status = std::process::Command::new("ffmpeg")
+    let mut child = std::process::Command::new("ffmpeg")
         .args(&args)
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()?;
+        .spawn()?;
+    *RUNNING_FFMPEG.lock().unwrap() = Some(child.id());
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(e) => break Err(anyhow::anyhow!("waiting for ffmpeg failed: {e}")),
+        }
+        if is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(out);
+            break Err(anyhow::anyhow!("cancelled"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    {
+        let mut running = RUNNING_FFMPEG.lock().unwrap();
+        if *running == Some(child.id()) {
+            *running = None;
+        }
+    }
+    let status = result?;
     if !status.success() {
+        let _ = std::fs::remove_file(out);
         anyhow::bail!("ffmpeg exited with status {}", status);
     }
-    Ok(out)
+    Ok(())
 }
 

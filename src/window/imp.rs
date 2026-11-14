@@ -153,6 +153,10 @@ pub struct GSubtitlerWindow {
     pub waveform_playhead_ms: Rc<Cell<f64>>,
     pub waveform_zoom_ms: Rc<Cell<f64>>, // visible window in ms (20_000–120_000)
     pub waveform_loading: Arc<std::sync::atomic::AtomicBool>,
+    /// Audio analysis generation: bumped by every start and every reset (new video,
+    /// close). A running analysis compares it to its own and, if stale, kills its
+    /// ffmpeg, skips VAD and discards its result.
+    pub waveform_generation: Arc<std::sync::atomic::AtomicU64>,
     pub waveform_spinner: RefCell<Option<gtk::Spinner>>,
     pub waveform_done_icon: RefCell<Option<gtk::Image>>,
     pub waveform_area_spinner: RefCell<Option<gtk::Spinner>>,
@@ -340,6 +344,7 @@ impl Default for GSubtitlerWindow {
             waveform_playhead_ms: Rc::new(Cell::new(0.0)),
             waveform_zoom_ms: Rc::new(Cell::new(10_000.0)),
             waveform_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            waveform_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             waveform_spinner: RefCell::new(None),
             waveform_done_icon: RefCell::new(None),
             waveform_area_spinner: RefCell::new(None),
@@ -2724,6 +2729,7 @@ impl WindowImpl for GSubtitlerWindow {
         let obj = self.obj();
         // Clean up temp subtitle and waveform WAV files
         obj.cleanup_temp_subtitle();
+        crate::waveform::kill_running_extraction();
         crate::window::GSubtitlerWindow::cleanup_waveform_wav();
         let w = obj.width();
         let h = obj.height();

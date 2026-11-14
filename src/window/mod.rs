@@ -657,6 +657,8 @@ impl GSubtitlerWindow {
     pub(crate) fn reset_waveform(&self) {
         use std::sync::atomic::Ordering;
         let imp = self.imp();
+        // Cancel a running analysis (its result belongs to the previous video)
+        imp.waveform_generation.fetch_add(1, Ordering::AcqRel);
         *imp.waveform_data.lock().unwrap() = None;
         *imp.vad_segments.lock().unwrap() = None;
         imp.waveform_loading.store(false, Ordering::Relaxed);
@@ -676,6 +678,9 @@ impl GSubtitlerWindow {
         use std::sync::atomic::Ordering;
         let imp = self.imp();
 
+        // New generation: a still-running older analysis notices and gives up
+        let generation = imp.waveform_generation.fetch_add(1, Ordering::AcqRel) + 1;
+
         // Reset old data
         *imp.waveform_data.lock().unwrap() = None;
         *imp.vad_segments.lock().unwrap() = None;
@@ -686,17 +691,28 @@ impl GSubtitlerWindow {
         let data_arc = imp.waveform_data.clone();
         let vad_arc = imp.vad_segments.clone();
         let loading_flag = imp.waveform_loading.clone();
+        let generation_arc = imp.waveform_generation.clone();
         let audio_stream = imp.selected_audio_stream.get();
+        // Unique per analysis (and per app instance) — two extractions never share a file
+        let wav = std::env::temp_dir().join(format!(
+            "gsubtitler_waveform_{}_{}.wav",
+            std::process::id(),
+            generation
+        ));
 
         std::thread::spawn(move || {
+            let is_current = || generation_arc.load(Ordering::Acquire) == generation;
             let result = (|| -> anyhow::Result<_> {
                 let n_threads = crate::settings::effective_threads();
                 let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
-                app_log!("[timing] Starting analysis: threads={}, rnnoise={}", n_threads, use_rnnoise);
+                app_log!("[timing] Starting analysis #{}: threads={}, rnnoise={}", generation, n_threads, use_rnnoise);
 
                 let t0 = std::time::Instant::now();
-                let wav = crate::waveform::extract_audio(&video_path, Some(audio_stream), n_threads)?;
+                crate::waveform::extract_audio(&video_path, Some(audio_stream), &wav, &|| !is_current())?;
                 app_log!("[timing] ffmpeg extract:  {:.2}s", t0.elapsed().as_secs_f64());
+                if !is_current() {
+                    anyhow::bail!("cancelled");
+                }
 
                 let t1 = std::time::Instant::now();
                 let (peaks, vad) = crate::waveform::analyze(&wav, use_rnnoise, n_threads)?;
@@ -705,7 +721,15 @@ impl GSubtitlerWindow {
 
                 Ok((peaks, vad))
             })();
-            loading_flag.store(false, Ordering::Relaxed);
+            // The WAV is only needed during analysis (read once)
+            let _ = std::fs::remove_file(&wav);
+
+            if !is_current() {
+                // A newer analysis or a reset (other video / close) took over:
+                // don't touch its loading flag or data.
+                app_log!("[waveform] analysis #{} discarded (video changed)", generation);
+                return;
+            }
             match result {
                 Ok((data, vad)) => {
                     *data_arc.lock().unwrap() = Some(data);
@@ -713,6 +737,7 @@ impl GSubtitlerWindow {
                 }
                 Err(e) => app_log!("[waveform] Extraction failed: {e}"),
             }
+            loading_flag.store(false, Ordering::Relaxed);
         });
     }
 
@@ -2155,11 +2180,21 @@ impl GSubtitlerWindow {
     }
 
     /// Delete the temp WAV file used for audio analysis, if it exists.
+    /// Remove this instance's leftover analysis WAVs (normally each analysis deletes
+    /// its own; leftovers only if the app is closed mid-analysis), plus the old
+    /// fixed-name file from earlier versions.
     pub(crate) fn cleanup_waveform_wav() {
-        let wav_path = std::env::temp_dir().join("gsubtitler_waveform.wav");
-        if wav_path.exists() {
-            let _ = std::fs::remove_file(&wav_path);
+        let tmp = std::env::temp_dir();
+        let prefix = format!("gsubtitler_waveform_{}_", std::process::id());
+        if let Ok(entries) = std::fs::read_dir(&tmp) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with(&prefix) && name.ends_with(".wav") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
         }
+        let _ = std::fs::remove_file(tmp.join("gsubtitler_waveform.wav"));
     }
 
     /// Delete the temp subtitle file if it exists.
