@@ -11,56 +11,44 @@ pub struct SubtitleEntry {
     pub text: String,
 }
 
-/// Parse an SRT file content into subtitle entries
+/// Parse an SRT file content into subtitle entries.
+///
+/// Tolerant: a cue starts at any line containing a valid `start --> end` timing
+/// (dot or comma before milliseconds, arrow with or without spaces, coordinates
+/// after the end time ignored). The index line is optional, and a missing blank
+/// line between cues is handled (a number line directly followed by a timing line
+/// starts the next cue).
 pub fn parse_srt(content: &str) -> Vec<SubtitleEntry> {
+    let lines: Vec<&str> = content.lines().collect();
     let mut entries = Vec::new();
-    let mut lines = content.lines().peekable();
+    let mut i = 0;
 
-    while lines.peek().is_some() {
-        // Skip empty lines
-        while let Some(line) = lines.peek() {
-            if line.trim().is_empty() {
-                lines.next();
-            } else {
-                break;
-            }
-        }
-
-        // Parse index
-        let index_line = match lines.next() {
-            Some(l) => l.trim(),
-            None => break,
-        };
-        let index: u32 = match index_line.parse() {
-            Ok(i) => i,
-            Err(_) => continue,
-        };
-
-        // Parse time line
-        let time_line = match lines.next() {
-            Some(l) => l.trim(),
-            None => break,
-        };
-        let time_parts: Vec<&str> = time_line.split(" --> ").collect();
-        if time_parts.len() != 2 {
+    while i < lines.len() {
+        let Some((start_ms, end_ms)) = parse_srt_timing_line(lines[i]) else {
+            i += 1;
             continue;
-        }
-        let start_ms = match parse_srt_time(time_parts[0].trim()) {
-            Some(t) => t,
-            None => continue,
         };
-        let end_ms = match parse_srt_time(time_parts[1].trim()) {
-            Some(t) => t,
-            None => continue,
-        };
+        let index = i
+            .checked_sub(1)
+            .and_then(|p| lines[p].trim().parse::<u32>().ok())
+            .unwrap_or(entries.len() as u32 + 1);
+        i += 1;
 
-        // Collect text lines until empty line or EOF
+        // Collect text lines until blank line, EOF or the start of the next cue
         let mut text_lines = Vec::new();
-        while let Some(line) = lines.peek() {
-            if line.trim().is_empty() {
+        while i < lines.len() {
+            let line = lines[i];
+            if line.trim().is_empty() || parse_srt_timing_line(line).is_some() {
                 break;
             }
-            text_lines.push(lines.next().unwrap().to_string());
+            let next_is_timing = lines
+                .get(i + 1)
+                .is_some_and(|n| parse_srt_timing_line(n).is_some());
+            if next_is_timing && line.trim().parse::<u32>().is_ok() {
+                break;
+            }
+            text_lines.push(line.to_string());
+            i += 1;
         }
 
         entries.push(SubtitleEntry {
@@ -72,6 +60,14 @@ pub fn parse_srt(content: &str) -> Vec<SubtitleEntry> {
     }
 
     entries
+}
+
+/// Parse an SRT timing line: `00:00:01,000 --> 00:00:02,500 [X1:… coordinates]`.
+fn parse_srt_timing_line(line: &str) -> Option<(u64, u64)> {
+    let (start, end) = line.split_once("-->")?;
+    let start_ms = parse_srt_time(start.trim())?;
+    let end_ms = parse_srt_time(end.split_whitespace().next()?)?;
+    Some((start_ms, end_ms))
 }
 
 /// Parse a MicroDVD (.sub) file content into subtitle entries.
@@ -246,22 +242,22 @@ fn parse_vtt_time(s: &str) -> Option<u64> {
     }
 }
 
-/// Split "SS.mmm" into (seconds, milliseconds)
+/// Split "SS.mmm" into (seconds, milliseconds). The fraction is a decimal
+/// fraction: "5" → 500 ms, "10" → 100 ms, "123456" → 123 ms, "" → 0 ms.
 fn parse_sec_ms(s: &str) -> Option<(u64, u64)> {
-    if let Some(dot) = s.find('.') {
-        let sec: u64 = s[..dot].parse().ok()?;
-        let frac = &s[dot + 1..];
-        // Normalise to 3 digits
-        let ms: u64 = match frac.len() {
-            1 => frac.parse::<u64>().ok()? * 100,
-            2 => frac.parse::<u64>().ok()? * 10,
-            _ => frac[..3].parse().ok()?,
-        };
-        Some((sec, ms))
-    } else {
-        let sec: u64 = s.parse().ok()?;
-        Some((sec, 0))
+    let (sec, frac) = s.split_once('.').unwrap_or((s, ""));
+    let sec: u64 = sec.trim().parse().ok()?;
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
+    let mut digits: String = frac.chars().take(3).collect();
+    if digits.is_empty() {
+        return Some((sec, 0));
+    }
+    while digits.len() < 3 {
+        digits.push('0');
+    }
+    Some((sec, digits.parse().ok()?))
 }
 
 /// Parse an ASS/SSA (.ass/.ssa) file into subtitle entries.
@@ -660,22 +656,34 @@ pub fn format_duration_short(ms: u64) -> String {
     }
 }
 
-/// Parse SRT time format to milliseconds
+/// Parse SRT time format to milliseconds: `HH:MM:SS,mmm` (also `.` instead of `,`,
+/// missing milliseconds, and 1–2 ms digits read as an integer like ffmpeg/mpv do).
 pub fn parse_srt_time(time_str: &str) -> Option<u64> {
-    let parts: Vec<&str> = time_str.split(&[':', ',']).collect();
-    if parts.len() != 4 {
+    let s = time_str.trim();
+    let (hms, ms) = match s.rfind([',', '.']) {
+        Some(i) => (&s[..i], &s[i + 1..]),
+        None => (s, ""),
+    };
+    let mut parts = hms.split(':');
+    let (Some(h), Some(m), Some(sec), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return None;
-    }
-
-    let hours: u64 = parts[0].parse().ok()?;
-    let minutes: u64 = parts[1].parse().ok()?;
-    let seconds: u64 = parts[2].parse().ok()?;
-    let millis: u64 = parts[3].parse().ok()?;
+    };
+    let hours: u64 = h.trim().parse().ok()?;
+    let minutes: u64 = m.trim().parse().ok()?;
+    let seconds: u64 = sec.trim().parse().ok()?;
+    let millis: u64 = if ms.is_empty() {
+        0
+    } else if ms.len() <= 3 && ms.bytes().all(|b| b.is_ascii_digit()) {
+        ms.parse().ok()?
+    } else if ms.bytes().all(|b| b.is_ascii_digit()) {
+        ms[..3].parse().ok()?
+    } else {
+        return None;
+    };
 
     Some(hours * 3_600_000 + minutes * 60_000 + seconds * 1_000 + millis)
 }
-
-/// Get the base name of a video file (without extension)
 
 /// Check if a file is a subtitle file based on extension
 pub fn is_subtitle_file(path: &Path) -> bool {
@@ -1491,5 +1499,43 @@ mod encoding_tests {
         }
         let det = detect_subtitle_encoding(&bytes);
         assert_eq!(decode_bytes(&bytes, &det.encoding).unwrap(), "Šta ćeš");
+    }
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+
+    #[test]
+    fn srt_time_variants() {
+        assert_eq!(parse_srt_time("00:00:01,500"), Some(1500));
+        assert_eq!(parse_srt_time("00:00:01.500"), Some(1500));
+        assert_eq!(parse_srt_time("01:02:03"), Some(3_723_000));
+        assert_eq!(parse_srt_time(" 00:00:01,5 "), Some(1005));
+        assert_eq!(parse_srt_time("00:01,500"), None);
+        assert_eq!(parse_srt_time("aa:00:01,500"), None);
+    }
+
+    #[test]
+    fn srt_tolerant_structure() {
+        let s = "1\r\n00:00:01.000-->00:00:02.000 X1:10 X2:20 Y1:1 Y2:2\r\nPrvi\r\n\r\n\
+                 2\r\n00:00:03,000 --> 00:00:04,000\r\nDrugi\r\n3\r\n00:00:05,000 --> 00:00:06,000\r\nTreći\r\n1984\r\n\r\n\
+                 00:00:07,000 --> 00:00:08,000\r\nBez indeksa\r\n";
+        let e = parse_srt(s);
+        assert_eq!(e.len(), 4, "{e:?}");
+        assert_eq!((e[0].start_ms, e[0].end_ms, e[0].text.as_str()), (1000, 2000, "Prvi"));
+        assert_eq!(e[1].text, "Drugi");
+        assert_eq!(e[2].text, "Treći\n1984");
+        assert_eq!((e[3].index, e[3].text.as_str()), (4, "Bez indeksa"));
+    }
+
+    #[test]
+    fn sec_ms_no_panic() {
+        assert_eq!(parse_sec_ms("05."), Some((5, 0)));
+        assert_eq!(parse_sec_ms("05.1é"), None);
+        assert_eq!(parse_sec_ms("05.1"), Some((5, 100)));
+        assert_eq!(parse_sec_ms("05.10"), Some((5, 100)));
+        assert_eq!(parse_sec_ms("05.1234"), Some((5, 123)));
+        assert_eq!(parse_vtt_time("00:05."), Some(5000));
     }
 }
