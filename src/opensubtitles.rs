@@ -87,7 +87,7 @@ pub fn search(api_key: &str, params: &SearchParams) -> Result<Vec<SubtitleResult
 
     app_log!("[OpenSub] GET {}", url);
 
-    let resp = ureq::get(&url)
+    let resp = crate::http::agent().get(&url)
         .set("Api-Key", api_key)
         .set("User-Agent", USER_AGENT)
         .set("Content-Type", "application/json")
@@ -121,7 +121,7 @@ pub fn download(api_key: &str, file_id: i64) -> Result<(String, String)> {
 
     app_log!("[OpenSub] POST /download file_id={}", file_id);
 
-    let resp = ureq::post(&url)
+    let resp = crate::http::agent().post(&url)
         .set("Api-Key", api_key)
         .set("User-Agent", USER_AGENT)
         .set("Content-Type", "application/json")
@@ -143,7 +143,7 @@ pub fn download(api_key: &str, file_id: i64) -> Result<(String, String)> {
     app_log!("[OpenSub] Downloading from: {}", link);
 
     // Fetch the actual subtitle file
-    let content = ureq::get(link)
+    let content = crate::http::agent().get(link)
         .call()
         .map_err(|e| anyhow!("Failed to fetch subtitle file: {}", e))?
         .into_string()

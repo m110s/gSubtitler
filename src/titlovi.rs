@@ -87,7 +87,7 @@ pub fn login(username: &str, password: &str) -> Result<(String, i64, i64)> {
 
     app_log!("[Titlovi] POST /gettoken user={}", username);
 
-    let resp = ureq::post(&url)
+    let resp = crate::http::agent().post(&url)
         .set("User-Agent", USER_AGENT)
         .set("Content-Length", "0")
         .send_bytes(b"")
@@ -173,7 +173,7 @@ pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
 
     loop {
         let url = format!("{}&pg={}", base_url, page);
-        let resp = ureq::get(&url)
+        let resp = crate::http::agent().get(&url)
             .set("User-Agent", USER_AGENT)
             .call()
             .map_err(|e| anyhow!("Titlovi search failed: {}", e))?;
@@ -246,7 +246,7 @@ pub fn download_zip(result: &TitloviResult) -> Result<Vec<(String, Vec<u8>)>> {
 
     app_log!("[Titlovi] GET /download mediaid={}", result.id);
 
-    let resp = ureq::get(&url)
+    let resp = crate::http::agent().get(&url)
         .set("User-Agent", USER_AGENT)
         .call()
         .map_err(|e| anyhow!("Titlovi download failed: {}", e))?;

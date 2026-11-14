@@ -6,6 +6,7 @@ mod waveform;
 mod application;
 mod mpv_engine;
 mod preferences;
+mod http;
 mod opensubtitles;
 mod titlovi;
 mod settings;
