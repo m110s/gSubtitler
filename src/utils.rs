@@ -1,6 +1,5 @@
 // Utility functions for gSubtitler
 
-use chardet::{charset2encoding, detect as chardet_detect};
 use std::path::Path;
 
 /// A single subtitle entry
@@ -475,7 +474,17 @@ pub fn combo_index_to_encoding(idx: u32) -> &'static str {
     }
 }
 
-/// Detect encoding of subtitle data using BOM + Chardet + BytePattern + ValidityTest + consensus
+/// Detect encoding of subtitle data (whole file, no sampling).
+///
+/// 1. BOM → immediate answer.
+/// 2. Whole file is valid UTF-8 → UTF-8 (a CP125x file with any š/đ/č/ć/ž or Cyrillic
+///    is practically never valid UTF-8, while sampling only the first few KB used to
+///    misdetect files whose first part is pure ASCII).
+/// 3. Otherwise decode with CP1250 / CP1251 / ISO-8859-2 and score each by how the
+///    words look: a word with non-ASCII letters is "clean" if it belongs entirely to the
+///    expected script (Latin + čćđšž for CP1250/ISO-8859-2, only Cyrillic for CP1251),
+///    "mixed" otherwise. Control characters (e.g. CP1250 š/ž read as ISO-8859-2) count
+///    as mixed. Highest clean − mixed wins; ties prefer CP1250 > CP1251 > ISO-8859-2.
 pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
     if data.is_empty() {
         return EncodingDetectionResult {
@@ -486,7 +495,6 @@ pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
         };
     }
 
-    // Algorithm 1: BOM (immediate return, highest priority)
     if let Some(bom_enc) = detect_bom(data) {
         let normalized = normalize_encoding(&bom_enc);
         return EncodingDetectionResult {
@@ -501,53 +509,94 @@ pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
         };
     }
 
+    if std::str::from_utf8(data).is_ok() {
+        let method = if data.is_ascii() {
+            "ASCII only (whole file)"
+        } else {
+            "Valid UTF-8 (whole file)"
+        };
+        return EncodingDetectionResult {
+            encoding: "UTF-8".to_string(),
+            method: method.to_string(),
+            confidence: 1.0,
+            votes: Vec::new(),
+        };
+    }
+
+    // (canonical name, encoding, is_cyrillic, display label)
+    let candidates: [(&str, &'static encoding_rs::Encoding, bool, &'static str); 3] = [
+        ("WINDOWS-1250", encoding_rs::WINDOWS_1250, false, "CP1250 words"),
+        ("WINDOWS-1251", encoding_rs::WINDOWS_1251, true, "CP1251 words"),
+        ("ISO-8859-2", encoding_rs::ISO_8859_2, false, "ISO-8859-2 words"),
+    ];
+
+    let mut best: Option<(usize, i64)> = None;
     let mut votes = Vec::new();
-
-    // Algorithm 2: Chardet (on first 2KB)
-    let sample_2kb = &data[..data.len().min(2048)];
-    if let Some(vote) = detect_with_chardet(sample_2kb) {
-        votes.push(vote);
-    }
-
-    // Algorithm 3: Byte pattern analysis (on first 1KB)
-    let sample_1kb = &data[..data.len().min(1024)];
-    if let Some(vote) = detect_with_byte_patterns(sample_1kb) {
-        votes.push(vote);
-    }
-
-    // Algorithm 4: Validity test (on first 512B)
-    let sample_512 = &data[..data.len().min(512)];
-    if let Some(vote) = detect_with_validity_test(sample_512) {
-        votes.push(vote);
-    }
-
-    let initial_result = determine_consensus(votes);
-
-    // Failsafe: if low confidence and more data available, retry with larger samples
-    if initial_result.confidence < 0.7 && data.len() > 2048 {
-        let sample_4kb = &data[..data.len().min(4096)];
-        let mut extended_votes = Vec::new();
-
-        if let Some(vote) = detect_with_chardet(sample_4kb) {
-            extended_votes.push(vote);
-        }
-        if let Some(vote) = detect_with_byte_patterns_extended(sample_4kb) {
-            extended_votes.push(vote);
-        }
-
-        let extended_result = determine_consensus(extended_votes);
-        if extended_result.confidence > initial_result.confidence {
-            return extended_result;
+    let mut scores = Vec::new();
+    for (i, (name, enc, cyrillic, label)) in candidates.iter().enumerate() {
+        let (text, _) = enc.decode_without_bom_handling(data);
+        let (clean, mixed) = score_words(&text, *cyrillic);
+        let score = clean as i64 - mixed as i64;
+        let total = (clean + mixed).max(1);
+        votes.push(EncodingVote {
+            algorithm: label,
+            encoding: name.to_string(),
+            confidence: clean as f32 / total as f32,
+        });
+        scores.push((clean, mixed));
+        if best.map_or(true, |(_, s)| score > s) {
+            best = Some((i, score));
         }
     }
 
-    initial_result
+    let (idx, _) = best.unwrap_or((0, 0));
+    let (clean, mixed) = scores[idx];
+    EncodingDetectionResult {
+        encoding: candidates[idx].0.to_string(),
+        method: format!("Word script analysis ({} clean / {} mixed words)", clean, mixed),
+        confidence: clean as f32 / (clean + mixed).max(1) as f32,
+        votes,
+    }
+}
+
+/// Count (clean, mixed) words in `text` for the given script. Only words containing
+/// non-ASCII letters are counted; stray control characters count as mixed.
+fn score_words(text: &str, cyrillic: bool) -> (usize, usize) {
+    const LATIN_EXTRA: &str = "čćđšžČĆĐŠŽ";
+    let is_cyr = |c: char| ('\u{0400}'..='\u{04FF}').contains(&c);
+    let mut clean = 0usize;
+    let mut mixed = 0usize;
+    let mut word = String::new();
+    let mut flush = |word: &mut String, clean: &mut usize, mixed: &mut usize| {
+        if word.chars().any(|c| !c.is_ascii()) {
+            let ok = if cyrillic {
+                word.chars().all(is_cyr)
+            } else {
+                word.chars().all(|c| c.is_ascii() || LATIN_EXTRA.contains(c))
+            };
+            if ok {
+                *clean += 1;
+            } else {
+                *mixed += 1;
+            }
+        }
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut clean, &mut mixed);
+            if !c.is_ascii() && c.is_control() {
+                mixed += 1;
+            }
+        }
+    }
+    flush(&mut word, &mut clean, &mut mixed);
+    (clean, mixed)
 }
 
 fn detect_bom(bytes: &[u8]) -> Option<String> {
-    if bytes.len() < 2 {
-        return None;
-    }
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Some("utf-8".to_string());
     }
@@ -558,334 +607,6 @@ fn detect_bom(bytes: &[u8]) -> Option<String> {
         return Some("utf-16be".to_string());
     }
     None
-}
-
-fn detect_with_chardet(bytes: &[u8]) -> Option<EncodingVote> {
-    let (charset, confidence, _language) = chardet_detect(bytes);
-    let encoding = match charset.to_lowercase().as_str() {
-        "windows-1250" | "cp1250" => "cp1250",
-        "windows-1251" | "cp1251" => "cp1251",
-        "iso-8859-1" | "latin1" => "iso8859-1",
-        "utf-8" => "utf-8",
-        "ascii" => "utf-8",
-        _ => charset2encoding(&charset),
-    };
-    Some(EncodingVote {
-        algorithm: "Chardet",
-        encoding: encoding.to_string(),
-        confidence,
-    })
-}
-
-fn detect_with_byte_patterns(bytes: &[u8]) -> Option<EncodingVote> {
-    let mut cp1250_score: i32 = 0;
-    let mut cp1251_score: i32 = 0;
-    let mut latin1_score: i32 = 0;
-    let mut utf8_score: i32 = 0;
-    let mut utf8_sequences: i32 = 0;
-    let mut invalid_utf8: i32 = 0;
-
-    let mut i = 0;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        match byte {
-            0x00..=0x7F => {
-                utf8_score += 1;
-                cp1250_score += 1;
-                cp1251_score += 1;
-                latin1_score += 1;
-            }
-            0x9A => cp1250_score += 15, // š
-            0x9E => cp1250_score += 15, // ž
-            0xF0 => cp1250_score += 15, // đ
-            0xE6 => cp1250_score += 12, // ć
-            0xE8 => cp1250_score += 12, // č
-            0xF2 => cp1251_score += 15,
-            0xF8 => cp1251_score += 15,
-            0xFB => cp1251_score += 15,
-            0xF7 => cp1251_score += 15,
-            0xE4 => cp1251_score += 12,
-            0xE0 => cp1251_score += 12,
-            0xC1 | 0xC9 | 0xCD | 0xD3 | 0xDA | 0xDD => latin1_score += 8,
-            0xC0..=0xDF => {
-                if i + 1 < bytes.len() && (0x80..=0xBF).contains(&bytes[i + 1]) {
-                    utf8_sequences += 1;
-                    utf8_score += 20;
-                    i += 1;
-                } else {
-                    invalid_utf8 += 1;
-                    latin1_score += 3;
-                }
-            }
-            0xE0..=0xEF => {
-                if i + 2 < bytes.len()
-                    && (0x80..=0xBF).contains(&bytes[i + 1])
-                    && (0x80..=0xBF).contains(&bytes[i + 2])
-                {
-                    utf8_sequences += 1;
-                    utf8_score += 25;
-                    i += 2;
-                } else {
-                    invalid_utf8 += 1;
-                    latin1_score += 3;
-                }
-            }
-            0xF0..=0xF7 => {
-                if i + 3 < bytes.len()
-                    && (0x80..=0xBF).contains(&bytes[i + 1])
-                    && (0x80..=0xBF).contains(&bytes[i + 2])
-                    && (0x80..=0xBF).contains(&bytes[i + 3])
-                {
-                    utf8_sequences += 1;
-                    utf8_score += 30;
-                    i += 3;
-                } else {
-                    invalid_utf8 += 1;
-                    latin1_score += 3;
-                }
-            }
-            _ => {
-                latin1_score += 2;
-                cp1250_score += 1;
-                cp1251_score += 1;
-            }
-        }
-        i += 1;
-    }
-
-    if invalid_utf8 > 0 {
-        utf8_score = utf8_score.saturating_sub(invalid_utf8 * 10);
-    }
-    if utf8_sequences > 5 {
-        utf8_score += utf8_sequences * 5;
-    }
-
-    let max_score = cp1250_score.max(cp1251_score).max(latin1_score).max(utf8_score);
-    if max_score <= 0 {
-        return None;
-    }
-
-    let (encoding, score) = if utf8_score == max_score {
-        ("utf-8", utf8_score)
-    } else if cp1250_score == max_score {
-        ("cp1250", cp1250_score)
-    } else if cp1251_score == max_score {
-        ("cp1251", cp1251_score)
-    } else {
-        ("iso8859-1", latin1_score)
-    };
-
-    let total_significant = bytes.iter().filter(|&&b| b > 0x7F).count().max(1);
-    let confidence = (score as f32 / (total_significant * 5) as f32).min(1.0);
-
-    Some(EncodingVote {
-        algorithm: "BytePattern",
-        encoding: encoding.to_string(),
-        confidence,
-    })
-}
-
-fn detect_with_byte_patterns_extended(bytes: &[u8]) -> Option<EncodingVote> {
-    // Same as detect_with_byte_patterns but labeled as Extended for failsafe pass
-    let result = detect_with_byte_patterns(bytes)?;
-    Some(EncodingVote {
-        algorithm: "BytePattern-Extended",
-        ..result
-    })
-}
-
-fn detect_with_validity_test(bytes: &[u8]) -> Option<EncodingVote> {
-    let mut utf8_valid_chars = 0i32;
-    let mut utf8_invalid = 0i32;
-    let mut total_chars = 0i32;
-    let mut non_ascii = 0i32;
-
-    let mut i = 0;
-    while i < bytes.len() {
-        total_chars += 1;
-        match bytes[i] {
-            0x00..=0x7F => {
-                utf8_valid_chars += 1;
-                i += 1;
-            }
-            0xC0..=0xDF => {
-                non_ascii += 1;
-                if i + 1 < bytes.len() && (0x80..=0xBF).contains(&bytes[i + 1]) {
-                    utf8_valid_chars += 1;
-                    i += 2;
-                } else {
-                    utf8_invalid += 1;
-                    i += 1;
-                }
-            }
-            0xE0..=0xEF => {
-                non_ascii += 1;
-                if i + 2 < bytes.len()
-                    && (0x80..=0xBF).contains(&bytes[i + 1])
-                    && (0x80..=0xBF).contains(&bytes[i + 2])
-                {
-                    utf8_valid_chars += 1;
-                    i += 3;
-                } else {
-                    utf8_invalid += 1;
-                    i += 1;
-                }
-            }
-            0xF0..=0xF7 => {
-                non_ascii += 1;
-                if i + 3 < bytes.len()
-                    && (0x80..=0xBF).contains(&bytes[i + 1])
-                    && (0x80..=0xBF).contains(&bytes[i + 2])
-                    && (0x80..=0xBF).contains(&bytes[i + 3])
-                {
-                    utf8_valid_chars += 1;
-                    i += 4;
-                } else {
-                    utf8_invalid += 1;
-                    i += 1;
-                }
-            }
-            _ => {
-                non_ascii += 1;
-                i += 1;
-            }
-        }
-    }
-
-    if total_chars == 0 {
-        return None;
-    }
-
-    let multibyte = utf8_valid_chars - (total_chars - non_ascii);
-
-    if multibyte > 0 && utf8_invalid == 0 {
-        let confidence = if multibyte > 10 {
-            0.95
-        } else if multibyte > 3 {
-            0.80
-        } else {
-            0.60
-        };
-        return Some(EncodingVote {
-            algorithm: "ValidityTest",
-            encoding: "utf-8".to_string(),
-            confidence,
-        });
-    }
-
-    let cp1250_indicators = bytes
-        .iter()
-        .filter(|&&b| matches!(b, 0x9A | 0x9E | 0xF0 | 0xE6 | 0xE8))
-        .count();
-    let cp1251_indicators = bytes
-        .iter()
-        .filter(|&&b| matches!(b, 0xF2 | 0xF8 | 0xFB | 0xF7))
-        .count();
-
-    if cp1250_indicators > cp1251_indicators && cp1250_indicators > 0 {
-        let confidence =
-            (cp1250_indicators as f32 / non_ascii.max(1) as f32 * 0.8).min(0.85);
-        return Some(EncodingVote {
-            algorithm: "ValidityTest",
-            encoding: "cp1250".to_string(),
-            confidence,
-        });
-    }
-
-    if cp1251_indicators > 0 {
-        let confidence =
-            (cp1251_indicators as f32 / non_ascii.max(1) as f32 * 0.8).min(0.85);
-        return Some(EncodingVote {
-            algorithm: "ValidityTest",
-            encoding: "cp1251".to_string(),
-            confidence,
-        });
-    }
-
-    None
-}
-
-fn determine_consensus(votes: Vec<EncodingVote>) -> EncodingDetectionResult {
-    if votes.is_empty() {
-        return EncodingDetectionResult {
-            encoding: "UTF-8".to_string(),
-            method: "Fallback (no detection possible)".to_string(),
-            confidence: 0.0,
-            votes,
-        };
-    }
-
-    let mut weighted: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
-
-    for vote in &votes {
-        let weight = match vote.algorithm {
-            "BOM" => 1.0,
-            "Chardet" => 0.8,
-            "BytePattern" | "BytePattern-Extended" => 0.6,
-            "ValidityTest" => 0.5,
-            _ => 0.4,
-        };
-        *weighted.entry(vote.encoding.clone()).or_insert(0.0) += vote.confidence * weight;
-    }
-
-    let best = weighted
-        .iter()
-        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-        .map(|(enc, _)| enc.clone());
-
-    match best {
-        Some(raw_encoding) => {
-            let normalized = normalize_encoding(&raw_encoding);
-            let votes_for_winner = votes.iter().filter(|v| v.encoding == raw_encoding).count();
-
-            let method = if votes_for_winner >= 2 {
-                format!("Consensus ({} algorithms)", votes_for_winner)
-            } else {
-                votes
-                    .iter()
-                    .find(|v| v.encoding == raw_encoding)
-                    .map(|v| format!("{} detection", v.algorithm))
-                    .unwrap_or_else(|| "Unknown".to_string())
-            };
-
-            let avg_conf: f32 = votes
-                .iter()
-                .filter(|v| v.encoding == raw_encoding)
-                .map(|v| v.confidence)
-                .sum::<f32>()
-                / votes_for_winner as f32;
-
-            let bonus = if votes_for_winner >= 3 {
-                0.2
-            } else if votes_for_winner >= 2 {
-                0.1
-            } else {
-                0.0
-            };
-
-            // Remap votes encoding names to normalized for display
-            let display_votes: Vec<EncodingVote> = votes
-                .into_iter()
-                .map(|v| EncodingVote {
-                    encoding: normalize_encoding(&v.encoding),
-                    ..v
-                })
-                .collect();
-
-            EncodingDetectionResult {
-                encoding: normalized,
-                method,
-                confidence: (avg_conf + bonus).min(1.0),
-                votes: display_votes,
-            }
-        }
-        None => EncodingDetectionResult {
-            encoding: "UTF-8".to_string(),
-            method: "Fallback (no consensus)".to_string(),
-            confidence: 0.0,
-            votes,
-        },
-    }
 }
 
 /// Convert bytes to string with specified encoding
@@ -1706,5 +1427,69 @@ mod char_len_tests {
         // Sredina u znakovima = 8 → razmak na znaku 5 ili 11; oba su na distanci 3,
         // uzima se prvi. Sečenje po bajt-indeksu mora biti validno.
         assert_eq!(&text[..i], "ššššš");
+    }
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+
+    /// ~4 KB čistog ASCII-ja, pa tek onda naša slova (ranije → pogrešno UTF-8).
+    fn srt_with_late_text(late: &str) -> String {
+        let mut s = String::new();
+        for i in 1..60 {
+            s.push_str(&format!(
+                "{i}\r\n00:00:{:02},000 --> 00:00:{:02},500\r\nHello there friend number {i}\r\n\r\n",
+                i % 60,
+                i % 60
+            ));
+        }
+        s.push_str(&format!("99\r\n00:01:00,000 --> 00:01:02,000\r\n{late}\r\n"));
+        s
+    }
+
+    fn detect(enc: &'static encoding_rs::Encoding, text: &str) -> String {
+        let (bytes, _, _) = enc.encode(text);
+        detect_subtitle_encoding(&bytes).encoding
+    }
+
+    #[test]
+    fn cp1250_late_non_ascii() {
+        let s = srt_with_late_text("Šta ćeš, đače? Čekaj žabu.");
+        assert_eq!(detect(encoding_rs::WINDOWS_1250, &s), "WINDOWS-1250");
+    }
+
+    #[test]
+    fn cp1251_cyrillic() {
+        let s = srt_with_late_text("Шта ћеш, ђаче? Чекај жабу. Љубав и њива, џеп.");
+        assert_eq!(detect(encoding_rs::WINDOWS_1251, &s), "WINDOWS-1251");
+    }
+
+    #[test]
+    fn cp1250_short() {
+        assert_eq!(detect(encoding_rs::WINDOWS_1250, "Šta ćeš?"), "WINDOWS-1250");
+        assert_eq!(detect(encoding_rs::WINDOWS_1250, "Gde je đak? Čovek."), "WINDOWS-1250");
+    }
+
+    #[test]
+    fn iso_8859_2_with_s_and_z() {
+        assert_eq!(detect(encoding_rs::ISO_8859_2, "Šta je žaba? Šuma."), "ISO-8859-2");
+    }
+
+    #[test]
+    fn utf8_and_ascii() {
+        let s = srt_with_late_text("Šta ćeš, đače?");
+        assert_eq!(detect_subtitle_encoding(s.as_bytes()).encoding, "UTF-8");
+        assert_eq!(detect_subtitle_encoding(b"1\n00:00:01,000 --> 00:00:02,000\nHi\n").encoding, "UTF-8");
+    }
+
+    #[test]
+    fn utf16_bom_decodes() {
+        let mut bytes = vec![0xFF, 0xFE];
+        for u in "Šta ćeš".encode_utf16() {
+            bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        let det = detect_subtitle_encoding(&bytes);
+        assert_eq!(decode_bytes(&bytes, &det.encoding).unwrap(), "Šta ćeš");
     }
 }
