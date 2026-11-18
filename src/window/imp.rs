@@ -157,9 +157,9 @@ pub struct GSubtitlerWindow {
     /// close). A running analysis compares it to its own and, if stale, kills its
     /// ffmpeg, skips VAD and discards its result.
     pub waveform_generation: Arc<std::sync::atomic::AtomicU64>,
-    pub waveform_spinner: RefCell<Option<gtk::Spinner>>,
+    pub waveform_spinner: RefCell<Option<adw::Spinner>>,
     pub waveform_done_icon: RefCell<Option<gtk::Image>>,
-    pub waveform_area_spinner: RefCell<Option<gtk::Spinner>>,
+    pub waveform_area_spinner: RefCell<Option<adw::Spinner>>,
     pub waveform_subtitles: Rc<RefCell<Vec<(u64, u64)>>>, // (start_ms, end_ms)
     pub waveform_selected_idx: Rc<Cell<i32>>,             // -1 = none
     pub waveform_sub_drag_ms: Rc<Cell<f64>>,              // drag offset for selected sub marker
@@ -2087,13 +2087,13 @@ impl ObjectImpl for GSubtitlerWindow {
             self.waveform_drawing_area.replace(Some(da));
         }
 
-        if let Some(spinner) = builder.object::<gtk::Spinner>("waveform_spinner") {
+        if let Some(spinner) = builder.object::<adw::Spinner>("waveform_spinner") {
             self.waveform_spinner.replace(Some(spinner));
         }
         if let Some(icon) = builder.object::<gtk::Image>("waveform_done_icon") {
             self.waveform_done_icon.replace(Some(icon));
         }
-        if let Some(spinner) = builder.object::<gtk::Spinner>("waveform_area_spinner") {
+        if let Some(spinner) = builder.object::<adw::Spinner>("waveform_area_spinner") {
             self.waveform_area_spinner.replace(Some(spinner));
         }
         if let Some(btn) = builder.object::<gtk::Button>("waveform_analyze_btn") {
@@ -2223,14 +2223,12 @@ impl ObjectImpl for GSubtitlerWindow {
                             }
                         }
                         if let Some(ref s) = waveform_spinner {
-                            s.set_spinning(new_state == 1);
                             s.set_visible(new_state == 1);
                         }
                         if let Some(ref icon) = waveform_done_icon {
                             icon.set_visible(new_state == 2);
                         }
                         if let Some(ref s) = waveform_area_spinner {
-                            s.set_spinning(new_state == 1);
                             s.set_visible(new_state == 1);
                         }
                         if let Some(ref btn) = waveform_analyze_btn {

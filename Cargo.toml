@@ -17,7 +17,6 @@ gio = "0.21"
 libmpv-sys = "3.1.0"
 libc = "0.2"
 gl = "0.14"
-libloading = "0.8"
 
 # HTTP client (blocking, for OpenSubtitles API)
 ureq = { version = "2", features = ["json"] }

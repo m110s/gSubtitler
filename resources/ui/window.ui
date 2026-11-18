@@ -1141,7 +1141,7 @@
                       </object>
                     </child>
                     <child type="end">
-                      <object class="GtkSpinner" id="waveform_spinner">
+                      <object class="AdwSpinner" id="waveform_spinner">
                         <property name="visible">false</property>
                         <property
                                                             name="tooltip-text"
@@ -1473,7 +1473,7 @@
                                 <!-- Overlay: waveform loading spinner (centered) -->
                                 <child type="overlay">
                                   <object
-                                                                        class="GtkSpinner"
+                                                                        class="AdwSpinner"
                                                                         id="waveform_area_spinner"
                                                                     >
                                     <property name="halign">center</property>
