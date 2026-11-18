@@ -4081,13 +4081,14 @@ impl GSubtitlerWindow {
 
         for (i, sub) in results.iter().enumerate() {
             let row = adw::ActionRow::new();
-            row.set_title(&sub.release);
+            // AdwActionRow title/subtitle parse Pango markup — escape API strings (e.g. "Tom & Jerry")
+            row.set_title(&glib::markup_escape_text(&sub.release));
 
             let lang_colored = crate::opensubtitles::lang_markup(&sub.language);
             let subtitle_info = format!(
                 "{} · {} · {} downloads{}",
                 lang_colored,
-                sub.format.to_uppercase(),
+                glib::markup_escape_text(&sub.format.to_uppercase()),
                 sub.download_count,
                 if sub.hearing_impaired { " · HI" } else { "" },
             );

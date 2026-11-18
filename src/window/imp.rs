@@ -918,6 +918,66 @@ impl ObjectImpl for GSubtitlerWindow {
         }
 
         if let Some(scrolled) = builder.object::<gtk::ScrolledWindow>("subtitle_scrolled") {
+            // Floating jump button: upper half → "jump to end", lower half → "jump to start".
+            // Hidden when the list fits without scrolling.
+            if let (Some(revealer), Some(btn)) = (
+                builder.object::<gtk::Revealer>("subtitle_jump_revealer"),
+                builder.object::<gtk::Button>("subtitle_jump_btn"),
+            ) {
+                let adj = scrolled.vadjustment();
+                // true = button points down (jump to end)
+                let points_down = Rc::new(Cell::new(true));
+
+                let update = {
+                    let revealer = revealer.clone();
+                    let btn = btn.clone();
+                    let points_down = points_down.clone();
+                    move |adj: &gtk::Adjustment| {
+                        let max = adj.upper() - adj.page_size();
+                        // A few px of slack so a "nearly fitting" list doesn't get a button
+                        revealer.set_reveal_child(max > 8.0);
+                        let down = adj.value() < max / 2.0;
+                        if down != points_down.get() {
+                            points_down.set(down);
+                            if down {
+                                btn.set_icon_name("go-down-symbolic");
+                                btn.set_tooltip_text(Some("Jump to end"));
+                            } else {
+                                btn.set_icon_name("go-up-symbolic");
+                                btn.set_tooltip_text(Some("Jump to start"));
+                            }
+                        }
+                    }
+                };
+                adj.connect_value_changed(update.clone());
+                adj.connect_changed(update);
+
+                let animation: Rc<RefCell<Option<adw::TimedAnimation>>> = Rc::new(RefCell::new(None));
+                let scrolled_weak = scrolled.downgrade();
+                btn.connect_clicked(move |_| {
+                    let Some(scrolled) = scrolled_weak.upgrade() else { return };
+                    let adj = scrolled.vadjustment();
+                    let target = if points_down.get() {
+                        adj.upper() - adj.page_size()
+                    } else {
+                        adj.lower()
+                    };
+                    if let Some(old) = animation.borrow_mut().take() {
+                        old.pause();
+                    }
+                    let adj_anim = adj.clone();
+                    let anim = adw::TimedAnimation::new(
+                        &scrolled,
+                        adj.value(),
+                        target,
+                        300,
+                        adw::CallbackAnimationTarget::new(move |v| adj_anim.set_value(v)),
+                    );
+                    anim.set_easing(adw::Easing::EaseOutCubic);
+                    anim.play();
+                    animation.replace(Some(anim));
+                });
+            }
             self.subtitle_scrolled.replace(Some(scrolled));
         }
 

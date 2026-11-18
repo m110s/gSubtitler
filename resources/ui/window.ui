@@ -1732,6 +1732,33 @@
                       <class name="subtitle-drop-area" />
                     </style>
                     <child>
+                  <object class="GtkOverlay" id="subtitle_overlay">
+                    <!-- Floating jump button: to end (upper half) / to start (lower half) -->
+                    <child type="overlay">
+                      <object class="GtkRevealer" id="subtitle_jump_revealer">
+                        <property name="transition-type">crossfade</property>
+                        <property name="transition-duration">200</property>
+                        <property name="reveal-child">false</property>
+                        <property name="halign">end</property>
+                        <property name="valign">end</property>
+                        <property name="margin-end">18</property>
+                        <property name="margin-bottom">14</property>
+                        <child>
+                          <object class="GtkButton" id="subtitle_jump_btn">
+                            <property name="icon-name">go-down-symbolic</property>
+                            <property name="tooltip-text">Jump to end</property>
+                            <property name="focus-on-click">false</property>
+                            <property name="width-request">38</property>
+                            <property name="height-request">38</property>
+                            <style>
+                              <class name="circular" />
+                              <class name="subtitle-jump-btn" />
+                            </style>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
                   <object class="GtkScrolledWindow" id="subtitle_scrolled">
                     <property name="hscrollbar-policy">never</property>
                     <property name="vexpand">true</property>
@@ -1810,6 +1837,8 @@
                           </object>
                         </child>
                       </object>
+                    </child>
+                  </object>
                     </child>
                   </object>
                     </child>

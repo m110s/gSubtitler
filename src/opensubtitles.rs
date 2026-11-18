@@ -247,11 +247,8 @@ pub fn sort_results(results: &mut Vec<SubtitleResult>) {
 
 /// Returns Pango markup with the language ISO code colored. Theme-aware.
 pub fn lang_markup(lang_iso: &str) -> String {
-    let escaped = lang_iso
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .to_uppercase();
+    // Uppercase first — otherwise "&amp;" would become the invalid entity "&AMP;"
+    let escaped = glib::markup_escape_text(&lang_iso.to_uppercase()).to_string();
     let dark = adw::StyleManager::default().is_dark();
     let color = match lang_iso.to_lowercase().as_str() {
         "sr" => Some(if dark { "#33d17a" } else { "#1a6e47" }), // green

@@ -864,7 +864,7 @@ fn build_subtitle_page(
 
     // ── OpenSubtitles — Filtering & sorting ───────────────────────────────────
     let osub_sort_group = adw::PreferencesGroup::builder()
-        .title("OpenSubtitles — Filtering & sorting")
+        .title("OpenSubtitles — Filtering &amp; sorting")
         .description("Reduce noise from off-topic results and group by language")
         .build();
 

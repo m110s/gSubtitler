@@ -169,6 +169,24 @@ popover.seek-preview-popover label {
     min-height: 32px;
 }
 
+/* ========== Subtitle list: floating jump to end/start button ========== */
+/* Adwaita variables → follow light/dark automatically
+   (light: light gray headerbar tone, dark: raised dark gray) */
+.subtitle-jump-btn {
+    background-color: var(--headerbar-bg-color);
+    color: var(--accent-color);
+    border: 1px solid var(--border-color);
+    box-shadow: 0 2px 6px alpha(black, 0.18);
+}
+
+.subtitle-jump-btn:hover {
+    background-image: image(alpha(var(--window-fg-color), 0.07));
+}
+
+.subtitle-jump-btn:active {
+    background-image: image(alpha(var(--window-fg-color), 0.14));
+}
+
 /* ========== Analyze Audio button ========== */
 .analyze-audio-btn label,
 .guided-sync-btn label {
