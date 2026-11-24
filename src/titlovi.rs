@@ -237,7 +237,9 @@ pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
 
 // ── Download ───────────────────────────────────────────────────
 
-/// Download subtitle ZIP. Returns list of (filename, content_bytes).
+/// Download a subtitle. Titlovi usually serves a ZIP, but sometimes a bare
+/// subtitle file (.srt etc.) — the format is detected from content, not
+/// from headers. Returns list of (filename, content_bytes).
 pub fn download_zip(result: &TitloviResult) -> Result<Vec<(String, Vec<u8>)>> {
     let url = format!(
         "{}?type={}&mediaid={}",
@@ -251,12 +253,140 @@ pub fn download_zip(result: &TitloviResult) -> Result<Vec<(String, Vec<u8>)>> {
         .call()
         .map_err(|e| anyhow!("Titlovi download failed: {}", e))?;
 
-    let mut zip_bytes: Vec<u8> = Vec::new();
-    resp.into_reader()
-        .read_to_end(&mut zip_bytes)
-        .map_err(|e| anyhow!("Failed to read ZIP content: {}", e))?;
+    let header_name = resp
+        .header("Content-Disposition")
+        .and_then(filename_from_content_disposition);
 
-    extract_zip(&zip_bytes)
+    let mut bytes: Vec<u8> = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|e| anyhow!("Failed to read download content: {}", e))?;
+
+    let kind = detect_payload(&bytes);
+    app_log!("[Titlovi] Downloaded {} bytes, kind={:?}, header filename={:?}",
+             bytes.len(), kind, header_name);
+
+    match kind {
+        Payload::Zip => extract_zip(&bytes),
+        Payload::Rar => Err(anyhow!("Subtitle is a RAR archive (not supported)")),
+        Payload::SevenZip => Err(anyhow!("Subtitle is a 7z archive (not supported)")),
+        Payload::Html => Err(anyhow!("Server returned a web page instead of a subtitle")),
+        Payload::Subtitle(ext) => {
+            let filename = plain_subtitle_filename(header_name.as_deref(), result, ext);
+            Ok(vec![(filename, bytes)])
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Payload {
+    Zip,
+    Rar,
+    SevenZip,
+    Html,
+    /// Bare subtitle file; value is the extension guessed from content.
+    Subtitle(&'static str),
+}
+
+fn detect_payload(bytes: &[u8]) -> Payload {
+    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
+        return Payload::Zip;
+    }
+    if bytes.starts_with(b"Rar!\x1a\x07") {
+        return Payload::Rar;
+    }
+    if bytes.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        return Payload::SevenZip;
+    }
+
+    // Text: skip BOM (UTF-8 / UTF-16) and leading whitespace, look at the start.
+    let head = &bytes[..bytes.len().min(512)];
+    let text: String = if head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF]) {
+        let le = head[0] == 0xFF;
+        let units: Vec<u16> = head[2..]
+            .chunks_exact(2)
+            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        let h = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+        String::from_utf8_lossy(h).into_owned()
+    };
+    let t = text.trim_start().to_ascii_lowercase();
+
+    if t.starts_with("<!doctype html") || t.starts_with("<html") {
+        Payload::Html
+    } else if t.starts_with("[script info]") {
+        Payload::Subtitle("ass")
+    } else if t.starts_with("webvtt") {
+        Payload::Subtitle("vtt")
+    } else if t.starts_with('{') {
+        Payload::Subtitle("sub") // MicroDVD: {123}{456}text
+    } else {
+        Payload::Subtitle("srt")
+    }
+}
+
+/// Extract filename from a Content-Disposition header (`filename*=` preferred).
+fn filename_from_content_disposition(value: &str) -> Option<String> {
+    let mut plain: Option<String> = None;
+    let mut extended: Option<String> = None;
+    for part in value.split(';').map(str::trim) {
+        let lower = part.to_ascii_lowercase();
+        if lower.starts_with("filename*=") {
+            // RFC 5987: charset'lang'percent-encoded
+            let v = &part["filename*=".len()..];
+            let enc = v.splitn(3, '\'').nth(2).unwrap_or(v);
+            extended = Some(percent_decode(enc.trim_matches('"')));
+        } else if lower.starts_with("filename=") {
+            plain = Some(part["filename=".len()..].trim_matches('"').to_string());
+        }
+    }
+    extended.or(plain).filter(|s| !s.trim().is_empty())
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("");
+            if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Safe filename for a bare (non-ZIP) subtitle: header name if it has a
+/// subtitle extension, otherwise built from release/title + detected ext.
+fn plain_subtitle_filename(header_name: Option<&str>, result: &TitloviResult, ext: &str) -> String {
+    let sub_exts = ["srt", "ass", "ssa", "vtt", "sub"];
+    if let Some(name) = header_name {
+        // Strip any path components (both separators) — never trust the server.
+        let base = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
+        let has_sub_ext = std::path::Path::new(base)
+            .extension()
+            .map(|e| sub_exts.contains(&e.to_string_lossy().to_lowercase().as_str()))
+            .unwrap_or(false);
+        if has_sub_ext && base != "." && base != ".." && !base.starts_with('.') {
+            return base.to_string();
+        }
+    }
+    let stem = if !result.release.trim().is_empty() { &result.release } else { &result.title };
+    let stem: String = stem
+        .chars()
+        .map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c })
+        .collect();
+    let stem = stem.trim().trim_start_matches('.');
+    let stem = if stem.is_empty() { "subtitle" } else { stem };
+    format!("{}.{}", stem, ext)
 }
 
 /// Extract subtitle files from ZIP bytes. Returns (filename, bytes) for each .srt/.ass/.ssa/.vtt
@@ -757,4 +887,58 @@ fn urlencod(s: &str) -> String {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn res(release: &str, title: &str) -> TitloviResult {
+        TitloviResult {
+            id: 1, media_type: 1, title: title.into(), language: "Srpski".into(),
+            release: release.into(), season: 0, episode: 0, download_count: 0,
+            rating: 0.0, year: 0, date: String::new(),
+        }
+    }
+
+    #[test]
+    fn detects_payload_kinds() {
+        assert_eq!(detect_payload(b"PK\x03\x04rest"), Payload::Zip);
+        assert_eq!(detect_payload(b"Rar!\x1a\x07\x00"), Payload::Rar);
+        assert_eq!(detect_payload(b"1\r\n00:00:01,000 --> 00:00:02,000\r\nHi\r\n"), Payload::Subtitle("srt"));
+        assert_eq!(detect_payload(b"\xEF\xBB\xBF1\n00:00:01,000 --> 00:00:02,000\n"), Payload::Subtitle("srt"));
+        assert_eq!(detect_payload(b"\xEF\xBB\xBF[Script Info]\nTitle: x"), Payload::Subtitle("ass"));
+        assert_eq!(detect_payload(b"WEBVTT\n\n"), Payload::Subtitle("vtt"));
+        assert_eq!(detect_payload(b"{1}{50}Zdravo"), Payload::Subtitle("sub"));
+        assert_eq!(detect_payload(b"  <!DOCTYPE html><html>"), Payload::Html);
+        // UTF-16 LE BOM + "WEBVTT"
+        let mut u16le = vec![0xFF, 0xFE];
+        for c in "WEBVTT".encode_utf16() { u16le.extend_from_slice(&c.to_le_bytes()); }
+        assert_eq!(detect_payload(&u16le), Payload::Subtitle("vtt"));
+    }
+
+    #[test]
+    fn parses_content_disposition() {
+        assert_eq!(
+            filename_from_content_disposition(r#"attachment; filename="Film.2020.srt""#).as_deref(),
+            Some("Film.2020.srt")
+        );
+        assert_eq!(
+            filename_from_content_disposition("attachment; filename=a.srt; filename*=UTF-8''%C4%8Cudo.srt").as_deref(),
+            Some("Čudo.srt")
+        );
+        assert_eq!(filename_from_content_disposition("attachment"), None);
+    }
+
+    #[test]
+    fn plain_filename_is_safe() {
+        let r = res("Film.2020.1080p", "Film");
+        assert_eq!(plain_subtitle_filename(Some("x.srt"), &r, "srt"), "x.srt");
+        assert_eq!(plain_subtitle_filename(Some("../../etc/evil.srt"), &r, "srt"), "evil.srt");
+        assert_eq!(plain_subtitle_filename(Some("..\\x.srt"), &r, "srt"), "x.srt");
+        assert_eq!(plain_subtitle_filename(Some("download.php"), &r, "srt"), "Film.2020.1080p.srt");
+        assert_eq!(plain_subtitle_filename(None, &r, "ass"), "Film.2020.1080p.ass");
+        assert_eq!(plain_subtitle_filename(None, &res("", "A/B"), "srt"), "A_B.srt");
+        assert_eq!(plain_subtitle_filename(None, &res("", ""), "srt"), "subtitle.srt");
+    }
 }

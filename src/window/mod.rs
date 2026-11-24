@@ -4449,7 +4449,7 @@ impl GSubtitlerWindow {
         drop(results);
 
         if let Some(ref label) = *imp.osub_status_label.borrow() {
-            label.set_text("Downloading ZIP…");
+            label.set_text("Downloading…");
         }
         if let Some(ref btn) = *imp.osub_download_btn.borrow() {
             btn.set_sensitive(false);
