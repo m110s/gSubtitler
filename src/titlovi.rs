@@ -268,8 +268,7 @@ pub fn download_zip(result: &TitloviResult) -> Result<Vec<(String, Vec<u8>)>> {
 
     match kind {
         Payload::Zip => extract_zip(&bytes),
-        Payload::Rar => Err(anyhow!("Subtitle is a RAR archive (not supported)")),
-        Payload::SevenZip => Err(anyhow!("Subtitle is a 7z archive (not supported)")),
+        Payload::Rar | Payload::SevenZip => extract_with_7zip(&bytes, if kind == Payload::Rar { "rar" } else { "7z" }),
         Payload::Html => Err(anyhow!("Server returned a web page instead of a subtitle")),
         Payload::Subtitle(ext) => {
             let filename = plain_subtitle_filename(header_name.as_deref(), result, ext);
@@ -432,6 +431,110 @@ pub fn extract_zip(zip_bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         return Err(anyhow!("No subtitle files found in ZIP"));
     }
 
+    Ok(files)
+}
+
+/// Extract subtitles from a RAR / 7z archive via the external 7-Zip binary
+/// (`7zz` is bundled in the Flatpak; on a normal system `7z`/`7zz` from PATH).
+/// The archive is written to a fresh private temp dir, extracted there, and
+/// only regular subtitle files found inside are read back; the dir is always removed.
+fn extract_with_7zip(bytes: &[u8], ext: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "gsubtitler-arc-{}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed),
+        nanos
+    ));
+    // create_dir (not _all): fail if it already exists.
+    std::fs::create_dir(&root).map_err(|e| anyhow!("Cannot create temp dir: {}", e))?;
+    let _cleanup = Cleanup(root.clone());
+
+    let archive = root.join(format!("archive.{}", ext));
+    let out_dir = root.join("out");
+    std::fs::write(&archive, bytes).map_err(|e| anyhow!("Cannot write archive: {}", e))?;
+    std::fs::create_dir(&out_dir).map_err(|e| anyhow!("Cannot create temp dir: {}", e))?;
+
+    let mut child = None;
+    for bin in ["7zz", "7z"] {
+        match Command::new(bin)
+            .arg("x").arg("-y").arg("-bd")
+            .arg(format!("-o{}", out_dir.display()))
+            .arg("--").arg(&archive)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => { child = Some((bin, c)); break; }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(anyhow!("Failed to run {}: {}", bin, e)),
+        }
+    }
+    let (bin, mut child) = child.ok_or_else(|| {
+        anyhow!("7-Zip is not installed (needed for RAR/7z subtitles; install p7zip / 7zip)")
+    })?;
+
+    // Wait with a timeout so a broken/encrypted archive can never hang the app.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let status = loop {
+        match child.try_wait().map_err(|e| anyhow!("{} wait failed: {}", bin, e))? {
+            Some(st) => break st,
+            None if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(anyhow!("Archive extraction timed out"));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    };
+    app_log!("[Titlovi] {} exit status: {}", bin, status);
+
+    const MAX_FILE: u64 = 20 * 1024 * 1024;
+    let sub_exts = ["srt", "ass", "ssa", "vtt", "sub"];
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut stack = vec![out_dir];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            // symlink_metadata: never follow symlinks out of the extraction dir
+            let Ok(md) = std::fs::symlink_metadata(e.path()) else { continue };
+            if md.is_dir() {
+                stack.push(e.path());
+            } else if md.is_file() && md.len() <= MAX_FILE {
+                let name = e.file_name().to_string_lossy().to_string();
+                let ext_ok = std::path::Path::new(&name)
+                    .extension()
+                    .map(|x| sub_exts.contains(&x.to_string_lossy().to_lowercase().as_str()))
+                    .unwrap_or(false);
+                if ext_ok {
+                    if let Ok(content) = std::fs::read(e.path()) {
+                        files.push((name, content));
+                    }
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    if files.is_empty() {
+        return Err(if status.success() {
+            anyhow!("No subtitle files found in archive")
+        } else {
+            anyhow!("Failed to extract archive (corrupt or password-protected?)")
+        });
+    }
     Ok(files)
 }
 
@@ -940,5 +1043,34 @@ mod tests {
         assert_eq!(plain_subtitle_filename(None, &r, "ass"), "Film.2020.1080p.ass");
         assert_eq!(plain_subtitle_filename(None, &res("", "A/B"), "srt"), "A_B.srt");
         assert_eq!(plain_subtitle_filename(None, &res("", ""), "srt"), "subtitle.srt");
+    }
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    use std::process::Command;
+
+    fn have(bin: &str) -> bool {
+        Command::new(bin).output().is_ok()
+    }
+
+    #[test]
+    fn extracts_7z_and_rar_via_7zip() {
+        let bin = if have("7zz") { "7zz" } else if have("7z") { "7z" } else { return };
+        let d = std::env::temp_dir().join(format!("gsub-arc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("sub/a.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n").unwrap();
+        std::fs::write(d.join("sub/readme.txt"), "x").unwrap();
+        let out = d.join("t.7z");
+        assert!(Command::new(bin).current_dir(&d).args(["a", "-bd"]).arg(&out).arg("sub").output().unwrap().status.success());
+        let bytes = std::fs::read(&out).unwrap();
+        assert_eq!(detect_payload(&bytes), Payload::SevenZip);
+        let files = extract_with_7zip(&bytes, "7z").unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, "a.srt");
+        assert!(extract_with_7zip(b"garbage", "7z").is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

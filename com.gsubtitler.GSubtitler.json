@@ -156,6 +156,21 @@
             "cleanup": ["/include"]
         },
         {
+            "name": "7zip",
+            "buildsystem": "simple",
+            "build-commands": [
+                "install -Dm755 7zz /app/bin/7zz"
+            ],
+            "sources": [
+                {
+                    "type": "archive",
+                    "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-x64.tar.xz",
+                    "sha256": "2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e",
+                    "strip-components": 0
+                }
+            ]
+        },
+        {
             "name": "gsubtitler",
             "buildsystem": "simple",
             "build-options": {
