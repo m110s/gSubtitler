@@ -620,6 +620,7 @@ impl GSubtitlerWindow {
     /// Reset auto-sync UI and stored results to initial state.
     pub(crate) fn reset_auto_sync(&self) {
         let imp = self.imp();
+        imp.auto_sync_generation.set(imp.auto_sync_generation.get() + 1);
         imp.auto_sync_offset_ms.set(None);
         imp.auto_sync_fps_result.replace(None);
         imp.auto_sync_piecewise_result.replace(None);
@@ -639,7 +640,7 @@ impl GSubtitlerWindow {
             lbl.set_label("");
         }
         if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
-            row.set_subtitle("Auto-detect discontinuities\n ");
+            row.set_subtitle("Different shift per part (e.g. ad breaks)\n ");
         }
         if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
             lbl.set_label("");
@@ -1058,7 +1059,11 @@ impl GSubtitlerWindow {
             .iter()
             .map(|e| (e.start_ms, e.end_ms))
             .collect();
-        imp.waveform_selected_idx.set(-1);
+        // The first row is selected before `connect_row_selected` is attached, so read
+        // the real selection here. Setting -1 while row 0 looked selected meant that
+        // double-clicking row 0 (no selection change → no signal) left the waveform
+        // marker untracked.
+        self.sync_waveform_selection();
         imp.waveform_sub_drag_ms.set(0.0);
 
         // Clear subtitle header title when subtitle is loaded
@@ -1360,9 +1365,25 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Refresh remaining rows to update indices
-        for i in idx..remaining {
+        // Clear sync points and the [+] row BEFORE refreshing rows — indices are
+        // invalidated by the deletion. (Previously they were cleared after the
+        // refresh, so marked rows kept their blue highlight / [−] button.)
+        let mut stale_rows: Vec<usize> = imp.sync_points.borrow().iter()
+            .map(|p| p.subtitle_index)
+            .chain(imp.double_clicked_row.get())
+            .filter(|&i| i < idx)
+            .collect();
+        stale_rows.dedup();
+        let had_points = !imp.sync_points.borrow().is_empty();
+        imp.sync_points.borrow_mut().clear();
+        imp.double_clicked_row.set(None);
+
+        // Refresh remaining rows to update indices (+ earlier rows that were marked)
+        for i in stale_rows.into_iter().chain(idx..remaining) {
             self.refresh_subtitle_row(i);
+        }
+        if had_points {
+            self.update_sync_ui();
         }
 
         // Update footer count
@@ -1374,21 +1395,12 @@ impl GSubtitlerWindow {
         drop(entries);
         self.update_sidebar_stats();
 
-        // Clear sync points — indices are invalidated after deletion
-        if !imp.sync_points.borrow().is_empty() {
-            imp.sync_points.borrow_mut().clear();
-            imp.double_clicked_row.set(None);
-            self.update_sync_ui();
-        }
-
-        // Sync waveform subtitle markers with updated entries
-        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
-            .borrow()
-            .iter()
-            .map(|e| (e.start_ms, e.end_ms))
-            .collect();
+        // Waveform markers follow the new entries (mark_subtitle_modified), and the
+        // selected-marker index follows the row selected above. It used to be forced
+        // to -1 while that row still looked selected, so a double-click on it never
+        // re-armed the marker tracking.
         imp.waveform_sub_drag_ms.set(0.0);
-        imp.waveform_selected_idx.set(-1);
+        self.sync_waveform_selection();
 
         self.mark_subtitle_modified();
     }
@@ -1692,14 +1704,7 @@ impl GSubtitlerWindow {
 
     /// If text exceeds max_chars, try to split into 2 balanced lines within max_chars each.
     fn rebalance_to_two_lines(text: &str, max_chars: usize) -> String {
-        if utils::char_len(text) <= max_chars {
-            return text.to_string();
-        }
-        if let Some(pos) = utils::best_balanced_split(text, max_chars) {
-            format!("{}\n{}", &text[..pos], &text[pos + 1..])
-        } else {
-            text.to_string()
-        }
+        utils::rebalance_to_two_lines(text, max_chars)
     }
 
     /// Rebuild subtitle list UI after entry count changes (e.g. split into 2 subs).
@@ -1713,12 +1718,38 @@ impl GSubtitlerWindow {
         };
 
         // Remove all existing rows
+        let mut old_len = 0usize;
         while let Some(row) = list_box.row_at_index(0) {
             list_box.remove(&row);
+            old_len += 1;
         }
 
         // Add empty rows for each entry
         let entries_len = imp.subtitle_entries.borrow().len();
+
+        // Split/merge changed the number of entries → sync point indices (and the
+        // [+] row) now point at different subtitles. Drop them instead of letting
+        // Apply Sync anchor the wrong lines.
+        imp.double_clicked_row.set(None);
+        if old_len != entries_len && !imp.sync_points.borrow().is_empty() {
+            imp.sync_points.borrow_mut().clear();
+            self.update_sync_ui();
+            self.show_toast("Sync points cleared — subtitle lines were split or merged");
+        }
+        // Auto-sync results (piecewise segments are line ranges) belong to the old
+        // line numbering → drop them (and any Find still running); Find again.
+        if old_len != entries_len {
+            let had_result = imp.auto_sync_offset_ms.get().is_some();
+            self.reset_auto_sync();
+            if imp.vad_segments.lock().unwrap().is_some() {
+                if let Some(ref list) = *imp.auto_sync_list.borrow() {
+                    list.set_sensitive(true);
+                }
+            }
+            if had_result {
+                app_log!("[auto-sync] results cleared — subtitle lines were split or merged");
+            }
+        }
         for _ in 0..entries_len {
             let placeholder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             list_box.append(&placeholder);
@@ -1845,8 +1876,32 @@ impl GSubtitlerWindow {
         None
     }
 
+    /// Rebuild the waveform's copy of subtitle times from `subtitle_entries`.
+    /// The waveform tick computes the marker offset as `position − waveform start`,
+    /// so a stale copy (after Edit, QC fixes, split/merge…) used to shift sync
+    /// point targets by the difference. Cheap (O(n)), called on every modification.
+    fn refresh_waveform_subtitles(&self) {
+        let imp = self.imp();
+        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
+            .borrow()
+            .iter()
+            .map(|e| (e.start_ms, e.end_ms))
+            .collect();
+    }
+
+    /// Point the waveform's selected marker at the row actually selected in the list.
+    fn sync_waveform_selection(&self) {
+        let imp = self.imp();
+        let idx = imp.subtitle_list_box.borrow().as_ref()
+            .and_then(|lb| lb.selected_row())
+            .map(|r| r.index())
+            .unwrap_or(-1);
+        imp.waveform_selected_idx.set(idx);
+    }
+
     fn mark_subtitle_modified(&self) {
         let imp = self.imp();
+        self.refresh_waveform_subtitles();
         imp.subtitle_modified.set(true);
         if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
             btn.set_sensitive(true);
@@ -1886,16 +1941,19 @@ impl GSubtitlerWindow {
             }
         };
 
-        // If user has dragged the subtitle marker on waveform, use that offset as target
-        let drag_offset = imp.waveform_sub_drag_ms.get();
-        let target_ms = if drag_offset.abs() > 1.0 {
-            (original_ms as f64 + drag_offset).max(0.0) as u64
-        } else {
-            match imp.player.try_borrow() {
-                Ok(p) => (p.get_time_pos() * 1000.0) as u64,
-                Err(_) => { self.show_toast("Cannot read video position"); return; }
-            }
+        // Target = the video position, i.e. the frame the user is looking at.
+        // Dragging the orange marker on the waveform seeks the video too, so this
+        // covers that case as well. (It used to take `original + waveform drag
+        // offset` instead, but that offset belongs to the *selected* row, is
+        // measured against the waveform's own copy of subtitle times and is only
+        // refreshed while the waveform tick runs — any mismatch gave a wrong
+        // target for one of the points.)
+        let target_ms = match imp.player.try_borrow() {
+            Ok(p) => (p.get_time_pos() * 1000.0).round().max(0.0) as u64,
+            Err(_) => { self.show_toast("Cannot read video position"); return; }
         };
+        app_log!("[sync] point set: row {} {} → {}", idx + 1,
+            utils::format_srt_time(original_ms), utils::format_srt_time(target_ms));
 
         // Remove existing sync point for this index if any
         imp.sync_points.borrow_mut().retain(|p| p.subtitle_index != idx);
@@ -1961,13 +2019,45 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Sync points with `original_ms` re-read from the current entries: if a line was
+    /// edited (Edit dialog, QC fix) after its point was set, the point must still
+    /// anchor that line's *current* start, not the stale one.
+    fn current_sync_points(&self) -> Vec<utils::SyncPoint> {
+        let imp = self.imp();
+        let entries = imp.subtitle_entries.borrow();
+        imp.sync_points.borrow().iter()
+            .filter_map(|p| entries.get(p.subtitle_index).map(|e| utils::SyncPoint {
+                subtitle_index: p.subtitle_index,
+                original_ms: e.start_ms,
+                target_ms: p.target_ms,
+            }))
+            .collect()
+    }
+
     fn apply_sync(&self) {
         let imp = self.imp();
-        let points = imp.sync_points.borrow().clone();
+        let mut points = self.current_sync_points();
 
         if points.len() < 2 {
             self.show_toast("Need at least 2 sync points");
             return;
+        }
+
+        // Points must keep their order: later line → later video time. Otherwise
+        // the interpolation between them runs backwards (or divides by ~0 when two
+        // lines start at the same time) and scrambles everything in between.
+        points.sort_by_key(|p| p.original_ms);
+        for w in points.windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            if b.original_ms == a.original_ms || b.target_ms <= a.target_ms {
+                app_log!("[sync] rejected: row {} ({} → {}) vs row {} ({} → {})",
+                    a.subtitle_index + 1, utils::format_srt_time(a.original_ms), utils::format_srt_time(a.target_ms),
+                    b.subtitle_index + 1, utils::format_srt_time(b.original_ms), utils::format_srt_time(b.target_ms));
+                self.show_toast(&format!(
+                    "Sync points on lines {} and {} are out of order — set them again",
+                    a.subtitle_index + 1, b.subtitle_index + 1));
+                return;
+            }
         }
 
         // Debug: print sync points
@@ -2068,8 +2158,8 @@ impl GSubtitlerWindow {
 
         let sub_starts: Vec<u64> = entries.iter().map(|e| e.start_ms).collect();
         let vad_starts: Vec<u64> = vad.iter().map(|s| s.start_ms).collect();
-        let manual_points = imp.sync_points.borrow().clone();
         drop(entries);
+        let manual_points = self.current_sync_points();
         drop(vad_guard);
 
         let result = match utils::find_guided_sync_points(
@@ -2248,163 +2338,200 @@ impl GSubtitlerWindow {
         self.run_qc_checks();
     }
 
-    /// Run VAD cross-correlation to find best offset AND best FPS correction.
+    /// Find the best offset, FPS correction and piecewise sync (crate::autosync) in a
+    /// background thread (~0.7 s on a 45-min episode), then show the results.
     pub fn auto_find_offset(&self) {
         let imp = self.imp();
 
-        let entries = imp.subtitle_entries.borrow();
-        if entries.is_empty() {
+        let subs: Vec<(u64, u64)> = imp
+            .subtitle_entries
+            .borrow()
+            .iter()
+            .map(|e| (e.start_ms, e.end_ms))
+            .collect();
+        if subs.is_empty() {
             self.show_toast("No subtitles loaded");
             return;
         }
-
-        let vad_guard = imp.vad_segments.lock().unwrap();
-        let Some(ref vad) = *vad_guard else {
+        let Some(vad) = imp.vad_segments.lock().unwrap().clone() else {
             self.show_toast("Run audio analysis first");
             return;
         };
 
-        let sub_starts: Vec<u64> = entries.iter().map(|e| e.start_ms).collect();
-        let vad_starts: Vec<u64> = vad.iter().map(|s| s.start_ms).collect();
-        drop(entries);
-        drop(vad_guard);
+        // Results are dropped if the subtitle/analysis changed meanwhile (reset_auto_sync).
+        let generation = imp.auto_sync_generation.get();
+        if let Some(ref btn) = *imp.auto_sync_find_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
+            btn.set_sensitive(false);
+        }
+        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
+            row.set_subtitle("Searching…\n ");
+        }
 
-        // 1. Pure offset
-        let offset_result = utils::find_best_offset(&sub_starts, &vad_starts, 500.0);
-
-        // 2. FPS + offset
-        let fps_result = utils::find_best_fps_sync(&sub_starts, &vad_starts, 500.0);
-
-        let (offset_ms, offset_ratio) = match offset_result {
-            Some(r) => r,
-            None => {
-                self.show_toast("Could not find offset");
+        let weak = self.downgrade();
+        glib::MainContext::default().spawn_local(async move {
+            let result = gio::spawn_blocking(move || {
+                let t = std::time::Instant::now();
+                let sp = crate::autosync::SpeechMap::new(&vad)?;
+                let offset = crate::autosync::find_offset(&subs, &sp)?;
+                let fps = crate::autosync::find_fps(&subs, &sp);
+                let piecewise = crate::autosync::find_piecewise(&subs, &sp, &offset, fps.as_ref());
+                app_log!("[auto-sync] search took {:.2}s", t.elapsed().as_secs_f64());
+                Some((offset, fps, piecewise))
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some(win) = weak.upgrade() else { return };
+            let imp = win.imp();
+            if let Some(ref btn) = *imp.auto_sync_find_btn.borrow() {
+                btn.set_sensitive(true);
+            }
+            if imp.auto_sync_generation.get() != generation {
                 return;
             }
-        };
+            match result {
+                Some((offset, fps, piecewise)) => win.show_auto_sync_results(offset, fps, piecewise),
+                None => {
+                    win.reset_auto_sync();
+                    if let Some(ref list) = *imp.auto_sync_list.borrow() {
+                        list.set_sensitive(true);
+                    }
+                    win.show_toast("Could not find offset — not enough speech or subtitles");
+                }
+            }
+        });
+    }
 
-        // Store offset result
-        imp.auto_sync_offset_ms.set(Some(offset_ms));
-        let sign = if offset_ms >= 0 { "+" } else { "" };
-        let secs = offset_ms as f64 / 1000.0;
-        let pct = (offset_ratio * 100.0) as u32;
+    fn show_auto_sync_results(
+        &self,
+        offset: crate::autosync::GlobalSync,
+        fps: Option<crate::autosync::GlobalSync>,
+        piecewise: Option<crate::autosync::PiecewiseFound>,
+    ) {
+        let imp = self.imp();
+        let fmt_secs = |ms: i64| format!("{}{:.1}s", if ms >= 0 { "+" } else { "" }, ms as f64 / 1000.0);
+        let pct = |r: f64| (r * 100.0).round() as u32;
 
+        // 1. Offset
+        imp.auto_sync_offset_ms.set(Some(offset.offset_ms));
         if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
-            row.set_subtitle(&format!("Cross-correlation\n{}% match", pct));
+            row.set_subtitle(&format!("Single time shift\n{}% match", pct(offset.match_ratio)));
         }
         if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
-            lbl.set_label(&format!("{}{:.1}s", sign, secs));
+            lbl.set_label(&fmt_secs(offset.offset_ms));
         }
+        app_log!(
+            "[auto-sync] offset: {}ms, score {:.0}, match {:.1}%",
+            offset.offset_ms, offset.score, offset.match_ratio * 100.0
+        );
 
-        app_log!("[auto-sync] offset: {}ms, match: {:.1}%", offset_ms, offset_ratio * 100.0);
-
-        // Store FPS result and show row if it exists
+        // 2. FPS + offset — preferred over the plain offset when its score is clearly higher
         let mut fps_is_better = false;
-        if let Some(ref fps) = fps_result {
-            // Only show FPS option if it's meaningfully different from pure offset
-            let fps_pct = (fps.match_ratio * 100.0) as u32;
-            let fps_sign = if fps.offset_ms >= 0 { "+" } else { "" };
-            let fps_secs = fps.offset_ms as f64 / 1000.0;
-
-            imp.auto_sync_fps_result.replace(Some(fps.clone()));
-
+        if let Some(ref f) = fps {
+            imp.auto_sync_fps_result.replace(Some(utils::FpsSyncResult {
+                offset_ms: f.offset_ms,
+                scale: f.scale,
+                fps_label: f.fps_label.clone(),
+                match_ratio: f.match_ratio,
+            }));
             if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
-                row.set_subtitle(&format!("{}\n{}% match", fps.fps_label, fps_pct));
+                row.set_subtitle(&format!("{}\n{}% match", f.fps_label, pct(f.match_ratio)));
             }
             if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
-                lbl.set_label(&format!("{}{:.1}s", fps_sign, fps_secs));
+                lbl.set_label(&fmt_secs(f.offset_ms));
             }
-
-            fps_is_better = fps.match_ratio > offset_ratio + 0.02; // 2% threshold
-            app_log!("[auto-sync] fps {}: offset={}ms, scale={:.5}, match: {:.1}%",
-                fps.fps_label, fps.offset_ms, fps.scale, fps.match_ratio * 100.0);
+            fps_is_better = f.score > offset.score * 1.05;
+            app_log!(
+                "[auto-sync] fps {}: offset={}ms, scale={:.5}, score {:.0}, match {:.1}%",
+                f.fps_label, f.offset_ms, f.scale, f.score, f.match_ratio * 100.0
+            );
         } else {
             imp.auto_sync_fps_result.replace(None);
         }
-
-        // 3. Piecewise sync — uses global best result as baseline
-        let mut piecewise_is_better = false;
-        let (base_offset, base_scale, base_label, base_match) = if fps_is_better {
-            if let Some(ref fps) = fps_result {
-                (fps.offset_ms, fps.scale, fps.fps_label.as_str(), fps.match_ratio)
-            } else {
-                (offset_ms, 1.0, "", offset_ratio)
-            }
+        let best_global_match = if fps_is_better {
+            fps.as_ref().map_or(offset.match_ratio, |f| f.match_ratio)
         } else {
-            (offset_ms, 1.0, "", offset_ratio)
+            offset.match_ratio
         };
-        let piecewise_result = utils::find_piecewise_sync(
-            &sub_starts, &vad_starts, base_offset, base_scale, base_label, base_match, 500.0,
-        );
 
-        if let Some(ref pw) = piecewise_result {
-            let pw_pct = (pw.match_ratio * 100.0) as u32;
-            imp.auto_sync_piecewise_result.replace(Some(pw.clone()));
-
-            if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
-                row.set_subtitle(&format!(
-                    "{} discontinuit{} detected\n{}% match",
-                    pw.num_discontinuities,
-                    if pw.num_discontinuities == 1 { "y" } else { "ies" },
-                    pw_pct
-                ));
+        // 3. Piecewise — chosen when it beats the best single shift by a clear margin
+        let mut piecewise_is_better = false;
+        match piecewise {
+            Some(pw) => {
+                let r = &pw.result;
+                let first = r.segments.first().map_or(0, |s| s.offset_ms);
+                let last = r.segments.last().map_or(0, |s| s.offset_ms);
+                let scale_note = r
+                    .segments
+                    .first()
+                    .filter(|s| !s.fps_label.is_empty())
+                    .map_or(String::new(), |s| format!(", {}", s.fps_label));
+                if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
+                    row.set_subtitle(&format!(
+                        "{} → {}{}\n{}% match",
+                        fmt_secs(first),
+                        fmt_secs(last),
+                        scale_note,
+                        pct(r.match_ratio)
+                    ));
+                }
+                if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
+                    lbl.set_label(&format!("{} parts", r.segments.len()));
+                }
+                piecewise_is_better = pw.gain >= 1.15 && r.match_ratio > best_global_match + 0.05;
+                app_log!(
+                    "[auto-sync] piecewise: {} segments, gain {:.0}%, match {:.1}%",
+                    r.segments.len(), (pw.gain - 1.0) * 100.0, r.match_ratio * 100.0
+                );
+                for (i, seg) in r.segments.iter().enumerate() {
+                    app_log!(
+                        "[auto-sync]   seg {}: subs [{}..{}), offset={}ms, match={:.1}%",
+                        i, seg.sub_start_idx, seg.sub_end_idx, seg.offset_ms, seg.match_ratio * 100.0
+                    );
+                }
+                imp.auto_sync_piecewise_result.replace(Some(pw.result));
             }
-            if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
-                lbl.set_label(&format!("{} seg", pw.segments.len()));
-            }
-
-            let best_other = if fps_is_better {
-                fps_result.as_ref().map_or(offset_ratio, |f| f.match_ratio)
-            } else {
-                offset_ratio
-            };
-            piecewise_is_better = pw.match_ratio > best_other + 0.02;
-
-            app_log!("[auto-sync] piecewise: {} segments, {} discontinuities, match: {:.1}%",
-                pw.segments.len(), pw.num_discontinuities, pw.match_ratio * 100.0);
-            for (i, seg) in pw.segments.iter().enumerate() {
-                app_log!("[auto-sync]   seg {}: subs [{}..{}), offset={}ms, match={:.1}%",
-                    i, seg.sub_start_idx, seg.sub_end_idx, seg.offset_ms, seg.match_ratio * 100.0);
-            }
-        } else {
-            imp.auto_sync_piecewise_result.replace(None);
-            if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
-                row.set_subtitle("No discontinuities found\n ");
+            None => {
+                imp.auto_sync_piecewise_result.replace(None);
+                if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
+                    row.set_subtitle("No time jumps found\n ");
+                }
+                if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
+                    lbl.set_label("");
+                }
             }
         }
 
         // Auto-select the best option
-        if piecewise_is_better {
-            if let Some(ref radio) = *imp.auto_sync_piecewise_radio.borrow() {
-                radio.set_active(true);
-            }
-            // Piecewise is detection-only — disable Apply, recommend Guided sync
-            if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
-                btn.set_sensitive(false);
-            }
-            if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
-                let pw = imp.auto_sync_piecewise_result.borrow();
-                if let Some(ref pw) = *pw {
-                    row.set_subtitle(&format!(
-                        "{} discontinuit{} — use Guided sync",
-                        pw.num_discontinuities,
-                        if pw.num_discontinuities == 1 { "y" } else { "ies" },
-                    ));
-                }
-            }
+        let radio = if piecewise_is_better {
+            imp.auto_sync_piecewise_radio.borrow().clone()
+        } else if fps_is_better {
+            imp.auto_sync_fps_radio.borrow().clone()
         } else {
-            if fps_is_better {
-                if let Some(ref radio) = *imp.auto_sync_fps_radio.borrow() {
-                    radio.set_active(true);
-                }
-            } else {
-                if let Some(ref radio) = *imp.auto_sync_offset_radio.borrow() {
-                    radio.set_active(true);
-                }
-            }
-            if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
-                btn.set_sensitive(true);
-            }
+            imp.auto_sync_offset_radio.borrow().clone()
+        };
+        if let Some(radio) = radio {
+            radio.set_active(true);
+        }
+        self.update_auto_sync_apply_sensitivity();
+    }
+
+    /// Apply is enabled when the selected auto-sync option has a result.
+    pub(crate) fn update_auto_sync_apply_sensitivity(&self) {
+        let imp = self.imp();
+        let active = |r: &std::cell::RefCell<Option<gtk::CheckButton>>| r.borrow().as_ref().is_some_and(|r| r.is_active());
+        let ok = if active(&imp.auto_sync_piecewise_radio) {
+            imp.auto_sync_piecewise_result.borrow().is_some()
+        } else if active(&imp.auto_sync_fps_radio) {
+            imp.auto_sync_fps_result.borrow().is_some()
+        } else {
+            imp.auto_sync_offset_ms.get().is_some()
+        };
+        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
+            btn.set_sensitive(ok);
         }
     }
 
@@ -2432,6 +2559,7 @@ impl GSubtitlerWindow {
             {
                 let mut entries = imp.subtitle_entries.borrow_mut();
                 utils::apply_piecewise_result(&mut entries, &pw);
+                crate::autosync::fix_boundary_overlaps(&mut entries, &pw, utils::MIN_GAP_MS);
             }
 
             toast_msg = format!(
@@ -2673,37 +2801,19 @@ impl GSubtitlerWindow {
     fn check_overlaps(&self) {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
-        const MIN_GAP_MS: u64 = 80;
-
-        let count = if entries.len() < 2 {
-            0
-        } else {
-            let mut flags = vec![false; entries.len()];
-            for i in 0..entries.len() {
-                if entries[i].start_ms == 0 && entries[i].end_ms == 0 { continue; }
-                for j in (i + 1)..entries.len() {
-                    if entries[j].start_ms == 0 && entries[j].end_ms == 0 { continue; }
-                    let gap = entries[j].start_ms.saturating_sub(entries[i].end_ms);
-                    if entries[i].end_ms > entries[j].start_ms {
-                        if !flags[i] || !flags[j] {
-                            app_log!("[qc:overlap] #{} end={}ms overlaps #{} start={}ms", i + 1, entries[i].end_ms, j + 1, entries[j].start_ms);
-                        }
-                        flags[i] = true;
-                        flags[j] = true;
-                    } else if gap < MIN_GAP_MS {
-                        if !flags[i] || !flags[j] {
-                            app_log!("[qc:overlap] #{} → #{} gap={}ms (< {}ms min)", i + 1, j + 1, gap, MIN_GAP_MS);
-                        }
-                        flags[i] = true;
-                        flags[j] = true;
-                        break;
-                    } else {
-                        break;
-                    }
-                }
+        let flags = utils::overlap_flags(&entries, utils::MIN_GAP_MS);
+        let mut prev_logged: Option<usize> = None;
+        for i in 0..entries.len().saturating_sub(1) {
+            let (a, b) = (&entries[i], &entries[i + 1]);
+            if !(flags[i] && flags[i + 1]) || prev_logged == Some(i) { continue; }
+            if a.end_ms > b.start_ms {
+                app_log!("[qc:overlap] #{} end={}ms overlaps #{} start={}ms", i + 1, a.end_ms, i + 2, b.start_ms);
+            } else if b.start_ms - a.end_ms < utils::MIN_GAP_MS {
+                app_log!("[qc:overlap] #{} → #{} gap={}ms (< {}ms min)", i + 1, i + 2, b.start_ms - a.end_ms, utils::MIN_GAP_MS);
             }
-            flags.iter().filter(|&&f| f).count()
-        };
+            prev_logged = Some(i);
+        }
+        let count = flags.iter().filter(|&&f| f).count();
         app_log!("[qc:overlap] {} subs checked, {} overlaps/gaps found", entries.len(), count);
 
         if let Some(ref row) = *imp.overlap_status_row.borrow() {
@@ -2753,11 +2863,11 @@ impl GSubtitlerWindow {
         for (i, entry) in entries.iter().enumerate() {
             if entry.start_ms == 0 && entry.end_ms == 0 { continue; }
             for line in entry.text.lines() {
-                if utils::char_len(line) > threshold {
-                    app_log!("[qc:chars] #{} line has {} chars (threshold {}): \"{}\"", i + 1, utils::char_len(line), threshold, line);
+                if utils::visible_char_len(line) > threshold {
+                    app_log!("[qc:chars] #{} line has {} chars (threshold {}): \"{}\"", i + 1, utils::visible_char_len(line), threshold, line);
                 }
             }
-            if entry.text.lines().any(|l| utils::char_len(l) > threshold) {
+            if entry.text.lines().any(|l| utils::visible_char_len(l) > threshold) {
                 count += 1;
             }
         }
@@ -2969,97 +3079,23 @@ impl GSubtitlerWindow {
 
     pub(crate) fn fix_min_duration(&self) {
         let imp = self.imp();
-        let (min_ms, min_gap_ms) = {
+        // Spojeni tekst mora da stane u max_chars (ne hard_max), inače bi spajanje
+        // odmah napravilo novu "Chars per Line" grešku.
+        let (min_ms, max_chars) = {
             let s = crate::settings::SETTINGS.lock().unwrap();
-            (s.min_subtitle_duration_ms as u64, 80u64)
+            (s.min_subtitle_duration_ms as u64, s.max_chars_per_line as usize)
         };
         app_log!("[qc:fix-min-dur] Starting min duration fix (min={}ms)...", min_ms);
-        let mut extended = 0usize;
-        let mut merged = 0usize;
-        let mut unfixable = 0usize;
-        // Collect merges to apply in reverse (to preserve indices)
-        let mut merges: Vec<usize> = Vec::new();
-
-        {
+        let (res, len_changed) = {
             let mut entries = imp.subtitle_entries.borrow_mut();
-            let len = entries.len();
-            let mut i = 0;
-            while i < len {
-                let dur = entries[i].end_ms.saturating_sub(entries[i].start_ms);
-                if dur < min_ms {
-                    // Try to extend end_ms forward into gap to next subtitle
-                    let next_start = if i + 1 < len { Some(entries[i + 1].start_ms) } else { None };
-                    let needed = min_ms - dur;
-                    if let Some(ns) = next_start {
-                        let available = ns.saturating_sub(entries[i].end_ms + min_gap_ms);
-                        if available >= needed {
-                            let old_end = entries[i].end_ms;
-                            entries[i].end_ms += needed;
-                            app_log!("[qc:fix-min-dur] #{} extended {}ms → {}ms", i + 1, old_end, entries[i].end_ms);
-                            extended += 1;
-                            i += 1;
-                            continue;
-                        }
-                    }
-                    // Can't extend — queue merge
-                    merges.push(i);
-                }
-                i += 1;
-            }
-        }
-
-        // Apply merges from end to start
-        for &idx in merges.iter().rev() {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            let len = entries.len();
-            // Re-check duration (may have changed from earlier extension)
-            let dur = entries[idx].end_ms.saturating_sub(entries[idx].start_ms);
-            if dur >= min_ms { continue; }
-
-            if idx + 1 < len {
-                // Merge with next
-                let next_text = entries[idx + 1].text.clone();
-                let next_end = entries[idx + 1].end_ms;
-                let combined: String = entries[idx].text.lines()
-                    .chain(next_text.lines())
-                    .collect::<Vec<_>>().join(" ");
-                let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
-                entries[idx].text = Self::rebalance_to_two_lines(&combined, max_chars);
-                entries[idx].end_ms = next_end;
-                entries.remove(idx + 1);
-                app_log!("[qc:fix-min-dur] #{} merged with next → \"{}\"", idx + 1, entries[idx].text.replace('\n', " | "));
-                merged += 1;
-            } else if idx > 0 {
-                // Last subtitle — merge with previous
-                let prev_text = entries[idx - 1].text.clone();
-                let prev_start = entries[idx - 1].start_ms;
-                let combined: String = prev_text.lines()
-                    .chain(entries[idx].text.lines())
-                    .collect::<Vec<_>>().join(" ");
-                let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
-                entries[idx].text = Self::rebalance_to_two_lines(&combined, max_chars);
-                entries[idx].start_ms = prev_start;
-                entries.remove(idx - 1);
-                app_log!("[qc:fix-min-dur] #{} merged with previous → \"{}\"", idx + 1, entries[idx - 1].text.replace('\n', " | "));
-                merged += 1;
-            } else {
-                app_log!("[qc:fix-min-dur] #{} UNFIXABLE (only subtitle)", idx + 1);
-                unfixable += 1;
-            }
-        }
-
-        // Re-index
-        {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            for (i, entry) in entries.iter_mut().enumerate() {
-                entry.index = i as u32 + 1;
-            }
-        }
-
-        app_log!("[qc:fix-min-dur] Done: {} extended, {} merged, {} unfixable", extended, merged, unfixable);
-        let changed = extended > 0 || merged > 0;
-        if changed {
-            if merged > 0 {
+            let old_len = entries.len();
+            let res = utils::fix_min_duration(&mut entries, min_ms, utils::MIN_GAP_MS, max_chars);
+            (res, entries.len() != old_len)
+        };
+        app_log!("[qc:fix-min-dur] Done: {} extended, {} merged, {} unfixable (no room and merged text would not fit 2 lines)",
+            res.extended, res.merged, res.unfixable);
+        if res.extended > 0 || res.merged > 0 {
+            if len_changed {
                 self.rebuild_subtitle_list();
             } else {
                 let entries_len = imp.subtitle_entries.borrow().len();
@@ -3069,7 +3105,12 @@ impl GSubtitlerWindow {
             self.mark_subtitle_modified();
         }
         self.run_qc_checks();
-        self.show_toast(&format!("Min dur: {} extended, {} merged", extended, merged));
+        if res.unfixable > 0 {
+            self.show_toast(&format!("Min dur: {} extended, {} merged, {} left as is",
+                res.extended, res.merged, res.unfixable));
+        } else {
+            self.show_toast(&format!("Min dur: {} extended, {} merged", res.extended, res.merged));
+        }
     }
 
     pub(crate) fn run_qc_checks(&self) {
@@ -3094,23 +3135,7 @@ impl GSubtitlerWindow {
             }
         }
 
-        const MIN_GAP_MS: u64 = 80;
-        let mut overlap_flags = vec![false; len];
-        if len >= 2 {
-            for i in 0..len {
-                if invalid_ts_flags[i] { continue; }
-                for j in (i + 1)..len {
-                    if invalid_ts_flags[j] { continue; }
-                    let gap = entries[j].start_ms.saturating_sub(entries[i].end_ms);
-                    if entries[i].end_ms > entries[j].start_ms || gap < MIN_GAP_MS {
-                        overlap_flags[i] = true;
-                        overlap_flags[j] = true;
-                    } else {
-                        break;
-                    }
-                }
-            }
-        }
+        let overlap_flags = utils::overlap_flags(&entries, utils::MIN_GAP_MS);
 
         let mut line_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
@@ -3125,7 +3150,7 @@ impl GSubtitlerWindow {
         let mut char_flags = vec![false; len];
         for (i, entry) in entries.iter().enumerate() {
             if invalid_ts_flags[i] { continue; }
-            if entry.text.lines().any(|l| utils::char_len(l) > char_threshold) {
+            if entry.text.lines().any(|l| utils::visible_char_len(l) > char_threshold) {
                 char_flags[i] = true;
             }
         }
@@ -3252,23 +3277,15 @@ impl GSubtitlerWindow {
             if entries.len() < 2 {
                 return;
             }
-            const MIN_GAP_MS: u64 = 80;
-            let max_duration_ms: u64 = 4000;
-            let mut fix_count = 0usize;
-            for i in 0..entries.len() - 1 {
-                let gap = entries[i + 1].start_ms.saturating_sub(entries[i].end_ms);
-                if entries[i].end_ms > entries[i + 1].start_ms || gap < MIN_GAP_MS {
-                    let old_end = entries[i].end_ms;
-                    entries[i].end_ms = entries[i + 1].start_ms.saturating_sub(MIN_GAP_MS);
-                    // Cap at 4s only for entries that had overlap
-                    let duration = entries[i].end_ms.saturating_sub(entries[i].start_ms);
-                    if duration > max_duration_ms {
-                        entries[i].end_ms = entries[i].start_ms + max_duration_ms;
-                        app_log!("[qc:fix-overlap] #{} end {}ms → {}ms (capped at 4s)", i + 1, old_end, entries[i].end_ms);
-                    } else {
-                        app_log!("[qc:fix-overlap] #{} end {}ms → {}ms (next start - 80ms)", i + 1, old_end, entries[i].end_ms);
-                    }
-                    fix_count += 1;
+            let min_dur = crate::settings::SETTINGS.lock().unwrap().min_subtitle_duration_ms as u64;
+            let before: Vec<(u64, u64)> = entries.iter().map(|e| (e.start_ms, e.end_ms)).collect();
+            let fix_count = utils::fix_overlaps(&mut entries, utils::MIN_GAP_MS, min_dur);
+            for (i, (e, &(s0, e0))) in entries.iter().zip(&before).enumerate() {
+                if e.start_ms != s0 {
+                    app_log!("[qc:fix-overlap] #{} start {}ms → {}ms (keeps previous ≥ {}ms)", i + 1, s0, e.start_ms, min_dur);
+                }
+                if e.end_ms != e0 {
+                    app_log!("[qc:fix-overlap] #{} end {}ms → {}ms", i + 1, e0, e.end_ms);
                 }
             }
             app_log!("[qc:fix-overlap] Fixed {} overlaps/gaps", fix_count);
@@ -3298,7 +3315,7 @@ impl GSubtitlerWindow {
         {
             let mut entries = imp.subtitle_entries.borrow_mut();
             for (idx, entry) in entries.iter_mut().enumerate() {
-                if !entry.text.lines().any(|l| utils::char_len(l) > max_chars) {
+                if !entry.text.lines().any(|l| utils::visible_char_len(l) > max_chars) {
                     continue;
                 }
                 // Join all lines into one, then split balanced

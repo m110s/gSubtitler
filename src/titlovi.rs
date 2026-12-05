@@ -671,7 +671,9 @@ fn basename(filename: &str) -> String {
 /// Standard "S07E01" pattern.
 fn match_se_full(filename: &str) -> Option<String> {
     let name = basename(filename);
-    let re = regex::Regex::new(r"(?i)\bS(\d{1,2})E(\d{1,3})\b").unwrap();
+    // No \b before "S": packs name files like "ElementaryS01E02.srt". The episode
+    // must not be followed by a digit ("E010" = 10), same rule as the rename panel.
+    let re = regex::Regex::new(r"(?i)S(\d{1,2})[ ._-]?E(\d{1,3})(?:\D|$)").unwrap();
     let c = re.captures(&name)?;
     Some(format!(
         "S{:02}E{:02}",

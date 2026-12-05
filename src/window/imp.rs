@@ -190,6 +190,8 @@ pub struct GSubtitlerWindow {
     pub auto_sync_offset_ms: Cell<Option<i64>>,
     pub auto_sync_fps_result: RefCell<Option<crate::utils::FpsSyncResult>>,
     pub auto_sync_piecewise_result: RefCell<Option<crate::utils::PiecewiseResult>>,
+    /// Bumped by reset_auto_sync(); a running Find drops its result when it changed.
+    pub auto_sync_generation: Cell<u64>,
 
     // Subtitle search tab — source selector + shared UI
     pub sub_source_group: RefCell<Option<adw::ToggleGroup>>,
@@ -366,6 +368,7 @@ impl Default for GSubtitlerWindow {
             auto_sync_fps_radio: RefCell::new(None),
             auto_sync_fps_value: RefCell::new(None),
             auto_sync_piecewise_row: RefCell::new(None),
+            auto_sync_generation: Cell::new(0),
             auto_sync_piecewise_radio: RefCell::new(None),
             auto_sync_piecewise_value: RefCell::new(None),
             auto_sync_find_btn: RefCell::new(None),
@@ -839,18 +842,15 @@ impl ObjectImpl for GSubtitlerWindow {
                 if let Some(btn) = builder.object::<gtk::Button>(id) {
                     let player = self.player.clone();
                     let has_video = self.has_video.clone();
-                    let drag_ms = Rc::clone(&self.waveform_sub_drag_ms);
-                    let window_weak = obj.downgrade();
+                    // The orange marker follows the playhead by itself (waveform tick:
+                    // drag = position − start of the selected subtitle), so it must not
+                    // be shifted here as well — that used to double-count the seek or,
+                    // with no tracked selection, leave a stale offset that later became
+                    // a wrong sync point target.
                     btn.connect_clicked(move |_| {
                         if !has_video.get() { return; }
                         if let Ok(mut p) = player.try_borrow_mut() {
                             let _ = p.seek_relative(offset);
-                        }
-                        // If a subtitle has an orange marker, move it with the seek
-                        if let Some(w) = window_weak.upgrade() {
-                            if w.imp().double_clicked_row.get().is_some() {
-                                drag_ms.set(drag_ms.get() + offset * 1000.0);
-                            }
                         }
                     });
                     buttons.push(btn);
@@ -1689,34 +1689,24 @@ impl ObjectImpl for GSubtitlerWindow {
             if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_piecewise_value") {
                 self.auto_sync_piecewise_value.replace(Some(lbl));
             }
-            // When user switches auto-sync radio, toggle Apply sensitivity:
-            // Piecewise = detection only (Apply disabled), Offset/FPS = Apply enabled (if result exists)
+            // When the user switches the auto-sync radio, Apply follows whether
+            // the selected option has a result.
             {
                 let radios = [
                     self.auto_sync_offset_radio.borrow().clone(),
                     self.auto_sync_fps_radio.borrow().clone(),
                     self.auto_sync_piecewise_radio.borrow().clone(),
                 ];
-                for radio_opt in &radios {
-                    if let Some(ref radio) = radio_opt {
-                        let win = obj.downgrade();
-                        radio.connect_toggled(move |r| {
-                            if !r.is_active() { return; }
-                            let Some(w) = win.upgrade() else { return; };
-                            let imp = w.imp();
-                            let has_result = imp.auto_sync_offset_ms.get().is_some();
-                            if !has_result { return; }
-                            let pw_selected = imp.auto_sync_piecewise_radio.borrow()
-                                .as_ref().map_or(false, |p| p.is_active());
-                            let pw_has_disc = imp.auto_sync_piecewise_result.borrow()
-                                .as_ref().map_or(false, |p| p.num_discontinuities > 0);
-                            let apply_btn = imp.auto_sync_apply_btn.borrow().clone();
-                            drop(w);
-                            if let Some(ref btn) = apply_btn {
-                                btn.set_sensitive(!pw_selected || !pw_has_disc);
-                            }
-                        });
-                    }
+                for radio in radios.into_iter().flatten() {
+                    let win = obj.downgrade();
+                    radio.connect_toggled(move |r| {
+                        if !r.is_active() {
+                            return;
+                        }
+                        if let Some(w) = win.upgrade() {
+                            w.update_auto_sync_apply_sensitivity();
+                        }
+                    });
                 }
             }
 

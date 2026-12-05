@@ -4,6 +4,7 @@ mod rename_panel;
 mod recent_files;
 mod waveform;
 mod application;
+mod autosync;
 mod mpv_engine;
 mod preferences;
 mod http;

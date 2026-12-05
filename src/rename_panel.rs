@@ -439,26 +439,55 @@ fn normalize_movie_title(name: &str) -> String {
         .join(" ")
 }
 
-/// Find subtitle files and match them to video files by S##E## pattern.
-/// Extracts (season, episode) from a regex match of the combined S##E##/NxN pattern.
-/// Groups 1,2 = S##E## format; groups 3,4 = NxN format.
-fn se_from_caps(caps: &regex::Captures) -> (u32, u32) {
-    if caps.get(1).is_some() {
-        (
-            caps[1].parse::<u32>().unwrap_or(0),
-            caps[2].parse::<u32>().unwrap_or(0),
-        )
-    } else {
-        (
-            caps[3].parse::<u32>().unwrap_or(0),
-            caps[4].parse::<u32>().unwrap_or(0),
-        )
+/// Season/episode parsed from a file name. `ep_end` is set for multi-episode
+/// files ("S01E23E24", "S01E23-E24", "S01E023-24").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Episode {
+    season: u32,
+    ep: u32,
+    ep_end: Option<u32>,
+}
+
+impl Episode {
+    /// Exact key, including the range for multi-episode files: "S01E23-24".
+    fn key(&self) -> String {
+        match self.ep_end {
+            Some(end) => format!("S{:02}E{:02}-{:02}", self.season, self.ep, end),
+            None => self.first_key(),
+        }
+    }
+    /// Key of the first episode only: "S01E23".
+    fn first_key(&self) -> String {
+        format!("S{:02}E{:02}", self.season, self.ep)
     }
 }
 
+/// S##E## / NxN pattern. Episode takes up to 3 digits and must not be followed
+/// by another digit — "E010" is episode 10 (it used to be read as E01, so every
+/// E010–E019 subtitle landed on episode 1). NxN must not touch other digits, so
+/// resolutions like "1920x1080" don't count.
+fn episode_regex() -> Regex {
+    Regex::new(
+        r"(?i)(?:s(\d{1,2})[ ._-]?e(\d{1,3})(?:[ ._]?(?:-|e|-e)[ ._]?(\d{1,3}))?|(?:^|\D)(\d{1,2})x(\d{1,3}))(?:\D|$)"
+    ).unwrap()
+}
+
+fn parse_episode(re: &Regex, stem: &str) -> Option<Episode> {
+    let caps = re.captures(stem)?;
+    let num = |i: usize| caps.get(i).and_then(|m| m.as_str().parse::<u32>().ok());
+    let (season, ep, ep_end) = if caps.get(1).is_some() {
+        (num(1)?, num(2)?, num(3))
+    } else {
+        (num(4)?, num(5)?, None)
+    };
+    // A range must go forward ("E23-24"), otherwise it isn't a range.
+    let ep_end = ep_end.filter(|&end| end > ep);
+    Some(Episode { season, ep, ep_end })
+}
+
 fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
-    // Matches S01E01 and 01x01 formats, normalizes both to S01E01
-    let re = Regex::new(r"(?i)(?:[sS](\d{1,2})[eE](\d{1,2})|(\d{1,2})[xX](\d{1,2}))").unwrap();
+    // Matches S01E01 / S01E010 / S01E23E24 and 01x01 formats, normalizes to S01E01
+    let re = episode_regex();
     // Pattern: "101 - Title" → S01E01, "212 - Title" → S02E12
     // First digit = season, last two = episode. Must be at start, followed by non-digit or end.
     let re_numeric = Regex::new(r"^(\d)(\d{2})(?:\D|$)").unwrap();
@@ -505,14 +534,18 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
     // part_number → video_path for videos named with Part.N (matched against S##E## subtitles)
     let mut video_part_map: std::collections::HashMap<u32, PathBuf> = std::collections::HashMap::new();
 
+    let mut multi_ep_videos: Vec<(String, PathBuf)> = Vec::new();
     for vp in &video_files {
         let stem = vp.file_stem().unwrap_or_default().to_string_lossy();
         video_stem_map.insert(stem.to_lowercase(), vp.clone());
-        if let Some(caps) = re.captures(&stem) {
-            // TV show: add to episode map
-            let (s, e) = se_from_caps(&caps);
-            let key = format!("S{:02}E{:02}", s, e);
-            video_map.insert(key, vp.clone());
+        if let Some(ep) = parse_episode(&re, &stem) {
+            // TV show: add to episode map (multi-episode under its exact range key;
+            // its first-episode key is added below, unless a single-episode video
+            // already owns it)
+            video_map.insert(ep.key(), vp.clone());
+            if ep.ep_end.is_some() {
+                multi_ep_videos.push((ep.first_key(), vp.clone()));
+            }
         } else if let Some(caps) = re_part.captures(&stem) {
             // Video has Part.N — map part number → video path
             let n: u32 = caps[1].parse().unwrap_or(0);
@@ -524,6 +557,11 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                 movie_title_map.insert(normalized, vp.clone());
             }
         }
+    }
+
+    // "S01E23E24.mkv" also answers to a plain "S01E23" subtitle
+    for (key, vp) in multi_ep_videos {
+        video_map.entry(key).or_insert(vp);
     }
 
     // Build lookup 4: numeric episode code "S01E01" → video_path
@@ -551,7 +589,7 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
         .filter(|p| {
             let stem = p.file_stem().unwrap_or_default().to_string_lossy();
             // Skip files that already match S##E## or NxN — those use Algo 1
-            re_leading.is_match(&stem) && re.captures(&stem).is_none()
+            re_leading.is_match(&stem) && parse_episode(&re, &stem).is_none()
         })
         .count();
 
@@ -568,10 +606,11 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
                 .to_string();
 
             // ── Algorithm 1: S##E## / NxN match (all normalize to S01E01) ─────
-            if let Some(caps) = re.captures(&*sub_stem) {
-                let (s, e) = se_from_caps(&caps);
-                let key = format!("S{:02}E{:02}", s, e);
-                if let Some(video_path) = video_map.get(&key) {
+            if let Some(ep) = parse_episode(&re, &sub_stem) {
+                // Exact (incl. range "E23-24"), then first episode only
+                let video_path = video_map.get(&ep.key())
+                    .or_else(|| video_map.get(&ep.first_key()));
+                if let Some(video_path) = video_path {
                     let video_stem = video_path
                         .file_stem()
                         .unwrap_or_default()
@@ -727,9 +766,8 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
 
             // ── Algorithm 1.7: subtitle has S##E##, video has Part.N ─────────
             if !video_part_map.is_empty() {
-                if let Some(caps) = re.captures(&*sub_stem) {
-                    let (_, e) = se_from_caps(&caps);
-                    if let Some(video_path) = video_part_map.get(&e) {
+                if let Some(ep) = parse_episode(&re, &sub_stem) {
+                    if let Some(video_path) = video_part_map.get(&ep.ep) {
                         let video_stem = video_path
                             .file_stem()
                             .unwrap_or_default()
@@ -777,7 +815,7 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
 
             // ── Algorithm 1.8: leading-number subtitle ("01. Title") → S##E## ─
             // Only active when ≥2 subtitles match this pattern (pre-checked above)
-            if leading_match_count >= 2 && !video_map.is_empty() && re.captures(&*sub_stem).is_none() {
+            if leading_match_count >= 2 && !video_map.is_empty() && parse_episode(&re, &sub_stem).is_none() {
                 if let Some(caps) = re_leading.captures(&*sub_stem) {
                     let ep: u32 = caps[1].parse().unwrap_or(0);
                     let ep_suffix = format!("E{:02}", ep);
@@ -842,7 +880,7 @@ fn find_rename_pairs(folder: &Path) -> Vec<RenamePair> {
 
             // ── Algorithm 3: normalized movie title match ──────────────────────
             // Only for subtitles without episode pattern (avoids false positives on TV shows)
-            if re.captures(&*sub_stem).is_none() {
+            if parse_episode(&re, &sub_stem).is_none() {
                 let sub_normalized = normalize_movie_title(&sub_stem);
                 if !sub_normalized.is_empty() {
                     if let Some(video_path) = movie_title_map.get(&sub_normalized) {
@@ -1192,4 +1230,72 @@ fn build_pair_row(
     }
 
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ep(stem: &str) -> Option<(u32, u32, Option<u32>)> {
+        parse_episode(&episode_regex(), stem).map(|e| (e.season, e.ep, e.ep_end))
+    }
+
+    #[test]
+    fn parses_episode_variants() {
+        assert_eq!(ep("Show.S01E02.1080p.WEBRip.x265-RARBG"), Some((1, 2, None)));
+        assert_eq!(ep("ElementaryS01E010"), Some((1, 10, None)));
+        assert_eq!(ep("ElementaryS01E02"), Some((1, 2, None)));
+        assert_eq!(ep("ElementaryS01E023-24"), Some((1, 23, Some(24))));
+        assert_eq!(ep("Elementary.S01E23E24.1080p"), Some((1, 23, Some(24))));
+        assert_eq!(ep("Show.S01E23-E24"), Some((1, 23, Some(24))));
+        assert_eq!(ep("Show S1E5"), Some((1, 5, None)));
+        assert_eq!(ep("Show.S01E01-ENG"), Some((1, 1, None)));
+        assert_eq!(ep("Show.S02E100.720p"), Some((2, 100, None)));
+        assert_eq!(ep("Show.S01E05-1080p"), Some((1, 5, None)));
+        assert_eq!(ep("Show 2x07 Title"), Some((2, 7, None)));
+        assert_eq!(ep("Movie.1920x1080.x265"), None);
+        assert_eq!(ep("Movie.2019.1080p.WEBRip.x265"), None);
+    }
+
+    #[test]
+    fn matches_elementary_folder() {
+        let dir = std::env::temp_dir().join(format!("gsub-rename-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let touch = |n: &str| std::fs::write(dir.join(n), b"").unwrap();
+        for e in 1..=22 {
+            touch(&format!("Elementary.S01E{:02}.1080p.WEBRip.x265-RARBG.mp4", e));
+        }
+        touch("Elementary.S01E23E24.1080p.WEBRip.x265-RARBG.mp4");
+        touch("Elementary.S01E01.1080p.WEBRip.x265-RARBG.srt");
+        for e in 2..=9 {
+            touch(&format!("ElementaryS01E{:02}.srt", e));
+        }
+        for e in 10..=22 {
+            touch(&format!("ElementaryS01E0{}.srt", e));
+        }
+        touch("ElementaryS01E023-24.srt");
+
+        let pairs = find_rename_pairs(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let unmatched: Vec<_> = pairs.iter()
+            .filter(|p| !p.is_matched && !p.is_already_correct)
+            .map(|p| p.subtitle_path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert!(unmatched.is_empty(), "unmatched: {unmatched:?}");
+        assert_eq!(pairs.iter().filter(|p| p.is_already_correct).count(), 1);
+
+        let target = |sub: &str| pairs.iter()
+            .find(|p| p.subtitle_path.file_name().unwrap() == sub)
+            .and_then(|p| p.target_name.clone());
+        assert_eq!(target("ElementaryS01E010.srt").as_deref(),
+            Some("Elementary.S01E10.1080p.WEBRip.x265-RARBG.srt"));
+        assert_eq!(target("ElementaryS01E020.srt").as_deref(),
+            Some("Elementary.S01E20.1080p.WEBRip.x265-RARBG.srt"));
+        assert_eq!(target("ElementaryS01E02.srt").as_deref(),
+            Some("Elementary.S01E02.1080p.WEBRip.x265-RARBG.srt"));
+        assert_eq!(target("ElementaryS01E023-24.srt").as_deref(),
+            Some("Elementary.S01E23E24.1080p.WEBRip.x265-RARBG.srt"));
+    }
 }

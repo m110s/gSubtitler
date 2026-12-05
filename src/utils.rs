@@ -768,7 +768,7 @@ fn remap_time(original: u64, points: &[SyncPoint]) -> u64 {
             let range_target = b.target_ms as f64 - a.target_ms as f64;
             let t = (original as f64 - a.original_ms as f64) / range_orig;
             let result = a.target_ms as f64 + t * range_target;
-            return result.max(0.0) as u64;
+            return result.round().max(0.0) as u64;
         }
     }
 
@@ -783,102 +783,6 @@ pub fn apply_global_offset(entries: &mut [SubtitleEntry], offset_ms: i64) {
     }
 }
 
-/// Find the global offset (in ms) that best aligns subtitle start times with
-/// VAD segment start times using cross-correlation.
-///
-/// Algorithm:
-///   1. Coarse scan: -300 s … +300 s in 500 ms steps
-///   2. Fine scan: top-3 coarse peaks, ±5 s around each in 50 ms steps
-///   3. Ultra-fine: ±500 ms around best fine hit in 10 ms steps
-///
-/// Returns `(offset_ms, match_ratio)` where `match_ratio` ∈ [0.0, 1.0]
-/// is the fraction of subtitles that land within `tolerance_ms` of a VAD start.
-pub fn find_best_offset(
-    sub_starts: &[u64],
-    vad_starts: &[u64],
-    tolerance_ms: f64,
-) -> Option<(i64, f64)> {
-    if sub_starts.is_empty() || vad_starts.is_empty() {
-        return None;
-    }
-
-    let mut sorted_vad: Vec<f64> = vad_starts.iter().map(|&v| v as f64).collect();
-    sorted_vad.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
-    let sub_f: Vec<f64> = sub_starts.iter().map(|&s| s as f64).collect();
-
-    let count_matches = |offset: f64| -> usize {
-        sub_f
-            .iter()
-            .filter(|&&s| {
-                let shifted = s + offset;
-                let idx = sorted_vad.partition_point(|&v| v < shifted);
-                (idx > 0 && (sorted_vad[idx - 1] - shifted).abs() < tolerance_ms)
-                    || (idx < sorted_vad.len()
-                        && (sorted_vad[idx] - shifted).abs() < tolerance_ms)
-            })
-            .count()
-    };
-
-    // Coarse: -300s..+300s, step 500ms — collect top 3 peaks
-    let mut coarse_results: Vec<(i64, usize)> = Vec::new();
-
-    for step in (-300_000i64..=300_000).step_by(500) {
-        let c = count_matches(step as f64);
-        coarse_results.push((step, c));
-    }
-    coarse_results.sort_by(|a, b| b.1.cmp(&a.1));
-
-    // Take top 3 non-overlapping peaks (at least 5s apart)
-    let mut top_peaks: Vec<i64> = Vec::new();
-    for &(offset, _) in &coarse_results {
-        if top_peaks.iter().all(|&p| (p - offset).abs() > 5000) {
-            top_peaks.push(offset);
-            if top_peaks.len() >= 3 {
-                break;
-            }
-        }
-    }
-
-    // Fine: ±5s around each top peak, step 50ms
-    let mut best_offset: i64 = 0;
-    let mut best_count: usize = 0;
-
-    for &peak in &top_peaks {
-        for step in ((peak - 5000)..=(peak + 5000)).step_by(50) {
-            let c = count_matches(step as f64);
-            if c > best_count {
-                best_count = c;
-                best_offset = step;
-            }
-        }
-    }
-
-    // Ultra-fine: ±500ms around best, step 10ms
-    for step in ((best_offset - 500)..=(best_offset + 500)).step_by(10) {
-        let c = count_matches(step as f64);
-        if c > best_count {
-            best_count = c;
-            best_offset = step;
-        }
-    }
-
-    let ratio = best_count as f64 / sub_starts.len() as f64;
-    Some((best_offset, ratio))
-}
-
-/// Standard FPS conversion ratios to try when detecting framerate mismatch.
-const FPS_PAIRS: &[(f64, f64, &str)] = &[
-    (23.976, 25.0,   "23.976→25"),
-    (25.0,   23.976, "25→23.976"),
-    (24.0,   25.0,   "24→25"),
-    (25.0,   24.0,   "25→24"),
-    (23.976, 24.0,   "23.976→24"),
-    (24.0,   23.976, "24→23.976"),
-    (25.0,   29.97,  "25→29.97"),
-    (29.97,  25.0,   "29.97→25"),
-];
-
 /// Result of auto-sync with FPS correction.
 #[derive(Debug, Clone)]
 pub struct FpsSyncResult {
@@ -886,43 +790,6 @@ pub struct FpsSyncResult {
     pub scale: f64,
     pub fps_label: String,
     pub match_ratio: f64,
-}
-
-/// Find the best (offset, scale) combination across standard FPS conversions.
-/// For each FPS pair, scales all subtitle times then runs offset search.
-/// Returns the best result, or None if no improvement over pure offset.
-pub fn find_best_fps_sync(
-    sub_starts: &[u64],
-    vad_starts: &[u64],
-    tolerance_ms: f64,
-) -> Option<FpsSyncResult> {
-    if sub_starts.is_empty() || vad_starts.is_empty() {
-        return None;
-    }
-
-    let mut best: Option<FpsSyncResult> = None;
-
-    for &(from_fps, to_fps, label) in FPS_PAIRS {
-        let scale = to_fps / from_fps;
-        // Scale subtitle times
-        let scaled: Vec<u64> = sub_starts
-            .iter()
-            .map(|&t| (t as f64 * scale) as u64)
-            .collect();
-
-        if let Some((offset, ratio)) = find_best_offset(&scaled, vad_starts, tolerance_ms) {
-            if best.as_ref().map_or(true, |b| ratio > b.match_ratio) {
-                best = Some(FpsSyncResult {
-                    offset_ms: offset,
-                    scale,
-                    fps_label: label.to_string(),
-                    match_ratio: ratio,
-                });
-            }
-        }
-    }
-
-    best
 }
 
 /// Apply linear time correction: new_time = time * scale + offset.
@@ -952,120 +819,6 @@ pub struct PiecewiseResult {
     pub num_discontinuities: usize,
 }
 
-
-/// Detect piecewise offsets by dividing subtitles into adaptive segments.
-///
-/// Key insight: FPS scale is a GLOBAL property of the file (film doesn't change framerate
-/// mid-way). What CAN change per-segment is the OFFSET (ad breaks removed, scenes cut).
-///
-/// The caller provides the best global result (scale + offset) as baseline.
-/// Piecewise only searches for per-segment offset variations in a narrow window
-/// around that baseline, using the same global scale.
-///
-/// This prevents segments from finding noise peaks in a huge search space.
-pub fn find_piecewise_sync(
-    sub_starts: &[u64],
-    vad_starts: &[u64],
-    baseline_offset_ms: i64,
-    baseline_scale: f64,
-    baseline_fps_label: &str,
-    baseline_match: f64,
-    tolerance_ms: f64,
-) -> Option<PiecewiseResult> {
-    // Need at least 100 subs to meaningfully split
-    if sub_starts.len() < 100 {
-        return None;
-    }
-
-    // Don't attempt piecewise if global match is too low — not enough signal
-    if baseline_match < 0.25 {
-        return None;
-    }
-
-    let mut sorted_vad: Vec<f64> = vad_starts.iter().map(|&v| v as f64).collect();
-    sorted_vad.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
-    if sorted_vad.len() < 50 {
-        return None;
-    }
-
-    // Apply global scale to all subtitle times (same scale for all segments)
-    let scaled_subs: Vec<f64> = sub_starts.iter().map(|&s| s as f64 * baseline_scale).collect();
-
-    // Max 4 segments, min 50 subs per segment
-    let min_per_segment = 50;
-    let num_chunks = (sub_starts.len() / min_per_segment).max(2).min(4);
-    let chunk_size = sub_starts.len() / num_chunks;
-
-    // Narrow search: ±30s around global baseline offset
-    let search_min = baseline_offset_ms - 30_000;
-    let search_max = baseline_offset_ms + 30_000;
-
-    let mut raw_segments: Vec<PiecewiseSegment> = Vec::new();
-
-    for i in 0..num_chunks {
-        let start_idx = i * chunk_size;
-        let end_idx = if i == num_chunks - 1 { sub_starts.len() } else { (i + 1) * chunk_size };
-
-        let chunk = &scaled_subs[start_idx..end_idx];
-        let (offset, ratio) = narrow_offset_search(
-            chunk, &sorted_vad, tolerance_ms, search_min, search_max,
-        );
-
-        raw_segments.push(PiecewiseSegment {
-            sub_start_idx: start_idx,
-            sub_end_idx: end_idx,
-            offset_ms: offset,
-            scale: baseline_scale,
-            fps_label: baseline_fps_label.to_string(),
-            match_ratio: ratio,
-        });
-    }
-
-    // Merge adjacent segments with similar offset (within 1s)
-    let mut merged: Vec<PiecewiseSegment> = Vec::new();
-    for seg in &raw_segments {
-        if let Some(last) = merged.last_mut() {
-            if (last.offset_ms - seg.offset_ms).abs() <= 1000 {
-                let n1 = (last.sub_end_idx - last.sub_start_idx) as f64;
-                let n2 = (seg.sub_end_idx - seg.sub_start_idx) as f64;
-                let total = n1 + n2;
-                last.offset_ms =
-                    ((last.offset_ms as f64 * n1 + seg.offset_ms as f64 * n2) / total) as i64;
-                last.match_ratio =
-                    (last.match_ratio * n1 + seg.match_ratio * n2) / total;
-                last.sub_end_idx = seg.sub_end_idx;
-                continue;
-            }
-        }
-        merged.push(seg.clone());
-    }
-
-    // Only useful if we found actual discontinuities
-    let num_disc = if merged.len() > 1 { merged.len() - 1 } else { 0 };
-    if num_disc == 0 {
-        return None; // all segments have similar offset → global is fine
-    }
-
-    // Overall weighted match ratio
-    let total_subs = sub_starts.len() as f64;
-    let overall_ratio = merged
-        .iter()
-        .map(|s| s.match_ratio * (s.sub_end_idx - s.sub_start_idx) as f64)
-        .sum::<f64>()
-        / total_subs;
-
-    // Piecewise must actually improve over global baseline
-    if overall_ratio <= baseline_match + 0.02 {
-        return None;
-    }
-
-    Some(PiecewiseResult {
-        segments: merged,
-        match_ratio: overall_ratio,
-        num_discontinuities: num_disc,
-    })
-}
 
 /// Offset search in a narrow range. Coarse 200ms step, fine 50ms, ultra-fine 10ms.
 pub(crate) fn narrow_offset_search(
@@ -1134,7 +887,10 @@ pub(crate) fn narrow_offset_search(
 /// Apply piecewise result: per-segment offset and optional FPS scale.
 pub fn apply_piecewise_result(entries: &mut [SubtitleEntry], result: &PiecewiseResult) {
     for seg in &result.segments {
-        for entry in entries[seg.sub_start_idx..seg.sub_end_idx].iter_mut() {
+        // Ranges come from the entries Find saw; never index past the current list.
+        let end = seg.sub_end_idx.min(entries.len());
+        let start = seg.sub_start_idx.min(end);
+        for entry in entries[start..end].iter_mut() {
             if (seg.scale - 1.0).abs() < 0.001 {
                 // Offset only
                 entry.start_ms = (entry.start_ms as i64 + seg.offset_ms).max(0) as u64;
@@ -1563,25 +1319,227 @@ pub fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
+/// Razmak ispred crtice nove replike: "Kako ide? - Dobro." — crtica posle kraja
+/// rečenice (`. ? ! …`, i navodnika), ne crtica usred rečenice ("ono - bitno").
+fn is_dialogue_break(text: &str, space_byte: usize) -> bool {
+    let next = text[space_byte + 1..].chars().next();
+    let prev = text[..space_byte].trim_end().chars().last();
+    matches!(next, Some('-' | '–' | '—'))
+        && matches!(prev, Some('.' | '?' | '!' | '…' | '"' | '»' | '“' | '”'))
+}
+
 /// Najbolja tačka preloma u 2 reda: razmak takav da obe polovine imaju
 /// ≤ `max_chars` znakova, a razlika u dužini je najmanja.
+/// Prelom ispred nove replike ("Tekst. -Drugi govornik") ima prednost kad god
+/// obe polovine staju — svaki govornik u svom redu, i kad nije na sredini.
 /// Vraća BAJT-indeks razmaka (za sečenje `&text[..i]` / `&text[i + 1..]`).
 pub fn best_balanced_split(text: &str, max_chars: usize) -> Option<usize> {
     let total = char_len(text);
     let mut best = None;
-    let mut best_diff = usize::MAX;
+    let mut best_key = (true, usize::MAX); // (nije dijalog, razlika) — manje je bolje
     for (char_idx, (byte_idx, ch)) in text.char_indices().enumerate() {
         if ch == ' ' {
             let l1 = char_idx;
             let l2 = total - char_idx - 1;
-            let diff = l1.abs_diff(l2);
-            if l1 <= max_chars && l2 <= max_chars && diff < best_diff {
-                best_diff = diff;
+            let key = (!is_dialogue_break(text, byte_idx), l1.abs_diff(l2));
+            if l1 <= max_chars && l2 <= max_chars && key < best_key {
+                best_key = key;
                 best = Some(byte_idx);
             }
         }
     }
     best
+}
+
+/// Ako tekst ne staje u jedan red od `max_chars`, ili su u njemu dve replike
+/// ("Kako ide? - Dobro."), prelomi ga u 2 reda (≤ `max_chars` svaki); ako ne
+/// može, vraća tekst nepromenjen.
+pub fn rebalance_to_two_lines(text: &str, max_chars: usize) -> String {
+    let has_dialogue = text.char_indices().any(|(i, c)| c == ' ' && is_dialogue_break(text, i));
+    if char_len(text) <= max_chars && !has_dialogue {
+        return text.to_string();
+    }
+    match best_balanced_split(text, max_chars) {
+        Some(pos) if char_len(text) > max_chars || is_dialogue_break(text, pos) => {
+            format!("{}\n{}", &text[..pos], &text[pos + 1..])
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// Dužina reda kakvu gledalac vidi: bez `<i>`/`<b>`/`<font …>` i ASS `{\…}` tagova.
+/// Usamljeno `<` (npr. "a < b") nije tag i broji se.
+pub fn visible_char_len(line: &str) -> usize {
+    static TAGS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"<[^<>]*>|\{\\[^{}]*\}").unwrap()
+    });
+    char_len(&TAGS.replace_all(line, ""))
+}
+
+/// Najmanji razmak između titlova (ms) — QC standard.
+pub const MIN_GAP_MS: u64 = 80;
+
+/// Titlovi sa vremenom 00:00:00,000 → 00:00:00,000 (neispravni; QC ih preskače).
+pub fn is_invalid_timestamp(e: &SubtitleEntry) -> bool {
+    e.start_ms == 0 && e.end_ms == 0
+}
+
+/// Overlap / prekratak razmak: označava OBA titla para u kome sledeći počinje
+/// pre kraja prethodnog ili manje od `min_gap` posle njega. Jedno mesto istine
+/// za QC karticu, bedž i filter (ranije su postojale dve različite petlje).
+pub fn overlap_flags(entries: &[SubtitleEntry], min_gap: u64) -> Vec<bool> {
+    let n = entries.len();
+    let mut flags = vec![false; n];
+    for i in 0..n {
+        if is_invalid_timestamp(&entries[i]) { continue; }
+        for j in (i + 1)..n {
+            if is_invalid_timestamp(&entries[j]) { continue; }
+            // Titl j počinje pre kraja titla i, ili manje od min_gap posle njega.
+            // Lista je uređena po startu, pa čim je j dovoljno daleko — i svi posle njega.
+            if entries[j].start_ms < entries[i].end_ms + min_gap {
+                flags[i] = true;
+                flags[j] = true;
+            } else {
+                break;
+            }
+        }
+    }
+    flags
+}
+
+/// Ispravka overlap-a i kratkih razmaka između susednih titlova.
+/// Razmak od `min_gap` se dobija skraćivanjem kraja prethodnog titla, ali bez
+/// spuštanja ispod `min_dur`: tada se kasnije pomera početak sledećeg (ako on
+/// to može da podnese), a u krajnjem slučaju se razlika deli na oba.
+/// Ranije: uvek kraj prethodnog + svaki takav titl duži od 4 s skraćen na 4 s
+/// (gubilo se i po 4 s vremena za čitanje zbog razmaka od 2 ms).
+/// Vraća broj ispravljenih parova.
+pub fn fix_overlaps(entries: &mut [SubtitleEntry], min_gap: u64, min_dur: u64) -> usize {
+    let mut fixed = 0;
+    for i in 0..entries.len().saturating_sub(1) {
+        let j = i + 1;
+        if is_invalid_timestamp(&entries[i]) || is_invalid_timestamp(&entries[j]) { continue; }
+        if entries[j].start_ms >= entries[i].end_ms + min_gap {
+            continue;
+        }
+        let dur = |e: &SubtitleEntry| e.end_ms.saturating_sub(e.start_ms);
+        // Koliko treba "odvojiti" između kraja i i početka j
+        let need = (entries[i].end_ms + min_gap).saturating_sub(entries[j].start_ms);
+        // Koliko svaki može da da, a da ne padne ispod min_dur
+        let i_can = dur(&entries[i]).saturating_sub(min_dur).min(need);
+        let j_can = dur(&entries[j]).saturating_sub(min_dur);
+        let (cut_i, push_j) = if i_can >= need {
+            (need, 0)
+        } else if i_can + j_can >= need {
+            (i_can, need - i_can)
+        } else {
+            // Ni zajedno ne mogu da ostanu ≥ min_dur — razmak ipak ima prednost
+            // (preklapanje je gore od kratkog titla); podeli ravnomerno.
+            let half = need / 2;
+            (need - half, half)
+        };
+        entries[i].end_ms = entries[i].end_ms.saturating_sub(cut_i).max(entries[i].start_ms);
+        entries[j].start_ms = (entries[j].start_ms + push_j).min(entries[j].end_ms);
+        fixed += 1;
+    }
+    fixed
+}
+
+/// Najviše koliko titl sme da se pojavi PRE nego što je bio (produženje unazad
+/// kod min trajanja). Početak titla je ono po čemu auto-sync i VAD boje mere
+/// poklapanje sa govorom; 250 ms je granica "dobrog" (zelenog) poklapanja, pa
+/// ispravka ne može da pokvari poravnanje sa zvukom.
+pub const MAX_LEAD_IN_MS: u64 = 250;
+
+/// Ishod ispravke minimalnog trajanja.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MinDurFix {
+    pub extended: usize,
+    pub merged: usize,
+    pub unfixable: usize,
+}
+
+/// Ispravka prekratkih titlova:
+/// 1. produži kraj unapred koliko dozvoljava razmak do sledećeg (uz `min_gap`),
+/// 2. ostatak uzmi pomeranjem početka unazad u razmak do prethodnog
+///    (najviše `MAX_LEAD_IN_MS`, da se ne pokvari poklapanje sa govorom),
+/// 3. tek ako i dalje ne staje — spoji sa susednim, ali SAMO ako spojeni tekst
+///    staje u 2 reda ≤ `max_chars` (inače bi spajanje napravilo novu grešku),
+/// 4. inače ostaje (unfixable).
+/// Ranije: produženje samo ako ceo potreban deo staje unapred, pa odmah spajanje
+/// dve rečenice/govornika bez provere dužine.
+pub fn fix_min_duration(entries: &mut Vec<SubtitleEntry>, min_dur: u64, min_gap: u64, max_chars: usize) -> MinDurFix {
+    let mut out = MinDurFix::default();
+    let mut i = 0;
+    while i < entries.len() {
+        if is_invalid_timestamp(&entries[i]) { i += 1; continue; }
+        let dur = entries[i].end_ms.saturating_sub(entries[i].start_ms);
+        if dur >= min_dur { i += 1; continue; }
+        let need = min_dur - dur;
+
+        // 1. unapred
+        let fwd_room = match entries.get(i + 1) {
+            Some(next) => next.start_ms.saturating_sub(entries[i].end_ms + min_gap),
+            None => need, // poslednji titl: nema ograničenja posle
+        };
+        let fwd = fwd_room.min(need);
+        // 2. unazad
+        let back_room = if i > 0 {
+            entries[i].start_ms.saturating_sub(entries[i - 1].end_ms + min_gap)
+        } else {
+            entries[i].start_ms
+        };
+        let back = back_room.min(need - fwd).min(MAX_LEAD_IN_MS);
+        if fwd + back >= need {
+            entries[i].end_ms += fwd;
+            entries[i].start_ms -= back;
+            out.extended += 1;
+            i += 1;
+            continue;
+        }
+
+        // 3. spajanje — sa kraćim susedom, samo ako tekst staje
+        let join = |a: &str, b: &str| -> Option<String> {
+            // Drugi titl počinje replikom ("- ..."), a prvi nema crticu → to su dva
+            // govornika; i prvi dobija crticu, kao u svakom dijalogu.
+            let is_dash = |l: &str| l.trim_start().starts_with(['-', '–', '—']);
+            let a = if b.lines().next().is_some_and(is_dash) && !a.lines().any(is_dash) {
+                format!("- {}", a.trim_start())
+            } else {
+                a.to_string()
+            };
+            let combined = a.lines().chain(b.lines()).collect::<Vec<_>>().join(" ");
+            let text = rebalance_to_two_lines(&combined, max_chars);
+            let ok = text.lines().count() <= 2 && text.lines().all(|l| visible_char_len(l) <= max_chars);
+            ok.then_some(text)
+        };
+        let with_next = entries.get(i + 1)
+            .filter(|n| !is_invalid_timestamp(n))
+            .and_then(|n| join(&entries[i].text, &n.text));
+        if let Some(text) = with_next {
+            entries[i].text = text;
+            entries[i].end_ms = entries[i + 1].end_ms;
+            entries.remove(i + 1);
+            out.merged += 1;
+            continue; // ponovo proveri spojeni titl
+        }
+        let with_prev = (i > 0 && !is_invalid_timestamp(&entries[i - 1]))
+            .then(|| join(&entries[i - 1].text, &entries[i].text))
+            .flatten();
+        if let Some(text) = with_prev {
+            entries[i - 1].text = text;
+            entries[i - 1].end_ms = entries[i].end_ms;
+            entries.remove(i);
+            out.merged += 1;
+            continue;
+        }
+        out.unfixable += 1;
+        i += 1;
+    }
+    for (k, e) in entries.iter_mut().enumerate() {
+        e.index = k as u32 + 1;
+    }
+    out
 }
 
 /// Razmak najbliži sredini teksta (mereno u znakovima), bez ograničenja dužine.
@@ -1839,5 +1797,183 @@ mod write_atomic_tests {
         r.unwrap();
         assert_eq!(std::fs::read(&f).unwrap(), b"new");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod piecewise_sync_tests {
+    use super::*;
+
+    fn entry(start: u64, end: u64) -> SubtitleEntry {
+        SubtitleEntry { index: 0, start_ms: start, end_ms: end, text: String::new() }
+    }
+
+    fn pt(idx: usize, original: u64, target: u64) -> SyncPoint {
+        SyncPoint { subtitle_index: idx, original_ms: original, target_ms: target }
+    }
+
+    #[test]
+    fn anchors_land_exactly_on_targets() {
+        let mut e = vec![entry(10_000, 12_000), entry(50_000, 52_000), entry(100_000, 102_000)];
+        // points given out of order — must be sorted internally
+        apply_piecewise_sync(&mut e, &[pt(2, 100_000, 104_170), pt(0, 10_000, 11_333)]);
+        assert_eq!(e[0].start_ms, 11_333);
+        assert_eq!(e[2].start_ms, 104_170);
+        // in between: linear interpolation (rounded, not truncated)
+        let expected = 11_333.0 + (40_000.0 / 90_000.0) * (104_170.0 - 11_333.0);
+        assert_eq!(e[1].start_ms, (expected as f64).round() as u64);
+    }
+
+    #[test]
+    fn outside_points_is_pure_shift() {
+        let mut e = vec![entry(1_000, 2_000), entry(200_000, 201_000)];
+        apply_piecewise_sync(&mut e, &[pt(0, 10_000, 12_000), pt(1, 100_000, 99_000)]);
+        assert_eq!((e[0].start_ms, e[0].end_ms), (3_000, 4_000));
+        assert_eq!((e[1].start_ms, e[1].end_ms), (199_000, 200_000));
+    }
+}
+
+#[cfg(test)]
+mod qc_tests {
+    use super::*;
+
+    fn e(start: u64, end: u64, text: &str) -> SubtitleEntry {
+        SubtitleEntry { index: 0, start_ms: start, end_ms: end, text: text.to_string() }
+    }
+
+    #[test]
+    fn overlap_flags_marks_short_gaps_and_overlaps() {
+        let v = vec![e(0, 2000, "a"), e(2002, 4000, "b"), e(5000, 6000, "c"), e(5900, 7000, "d"), e(9000, 9500, "e")];
+        assert_eq!(overlap_flags(&v, 80), vec![true, true, false, true, false]
+            .iter().enumerate().map(|(i, &f)| f || i == 2).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn fix_overlaps_cuts_previous_end_and_keeps_long_subs() {
+        // 6 s titl sa razmakom 2 ms: ranije bi bio skraćen na 4 s
+        let mut v = vec![e(0, 6000, "a"), e(6002, 8000, "b")];
+        assert_eq!(fix_overlaps(&mut v, 80, 1000), 1);
+        assert_eq!((v[0].start_ms, v[0].end_ms), (0, 5922));
+        assert_eq!(v[1].start_ms, 6002);
+    }
+
+    #[test]
+    fn fix_overlaps_moves_next_start_when_previous_would_be_too_short() {
+        // prethodni ima tačno 1000 ms → ne sme da se skraćuje; pomera se sledeći
+        let mut v = vec![e(0, 1000, "a"), e(1002, 4000, "b")];
+        fix_overlaps(&mut v, 80, 1000);
+        assert_eq!(v[0].end_ms, 1000);
+        assert_eq!(v[1].start_ms, 1080);
+        // prethodni 1040 ms: daje 40, sledeći ostatak 38
+        let mut v = vec![e(0, 1040, "a"), e(1042, 4000, "b")];
+        fix_overlaps(&mut v, 80, 1000);
+        assert_eq!((v[0].end_ms, v[1].start_ms), (1000, 1080));
+        // pravi overlap
+        let mut v = vec![e(0, 3000, "a"), e(2500, 5000, "b")];
+        fix_overlaps(&mut v, 80, 1000);
+        assert_eq!((v[0].end_ms, v[1].start_ms), (2420, 2500));
+        assert!(overlap_flags(&v, 80).iter().all(|f| !f));
+    }
+
+    #[test]
+    fn fix_min_duration_extends_both_ways_before_merging() {
+        // 700 ms, 200 ms mesta napred (posle 80 ms razmaka), 300 ms nazad
+        let mut v = vec![e(0, 1000, "a"), e(1380, 2080, "kratak"), e(2360, 4000, "c")];
+        let r = fix_min_duration(&mut v, 1000, 80, 45);
+        assert_eq!(r, MinDurFix { extended: 1, merged: 0, unfixable: 0 });
+        assert_eq!((v[1].start_ms, v[1].end_ms), (1280, 2280));
+        assert!(v[1].start_ms >= v[0].end_ms + 80 && v[1].end_ms + 80 <= v[2].start_ms);
+        // unazad najviše MAX_LEAD_IN_MS, iako ima mesta: 600 ms titl, 0 mesta napred,
+        // 2 s mesta nazad → ne produžava (treba 400 > 250), spaja kratak tekst
+        let mut v = vec![e(0, 1000, "a"), e(3080, 3680, "b"), e(3760, 6000, "c")];
+        fix_min_duration(&mut v, 1000, 80, 42);
+        assert_eq!(v[1].start_ms, 3080);
+    }
+
+    #[test]
+    fn fix_min_duration_merges_only_when_text_fits() {
+        // nema mesta; spajanje staje u 2 reda
+        let mut v = vec![e(0, 2000, "Dobro jutro."), e(2080, 2600, "Zdravo."), e(2680, 5000, "Kako si?")];
+        let r = fix_min_duration(&mut v, 1000, 80, 45);
+        assert_eq!(r.merged, 1);
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[1].start_ms, v[1].end_ms), (2080, 5000));
+        assert_eq!(v[1].text, "Zdravo. Kako si?");
+        // nema mesta, a spojeni tekst ne staje → ostaje kako jeste
+        let long = "Ovo je jedan prilično dugačak red teksta\nkoji već ima dva puna reda titla";
+        let mut v = vec![e(0, 2000, long), e(2080, 2600, "Kratak titl koji ne može da stane uz ostale"), e(2680, 5000, long)];
+        let r = fix_min_duration(&mut v, 1000, 80, 45);
+        assert_eq!(r, MinDurFix { extended: 0, merged: 0, unfixable: 1 });
+        assert_eq!(v.len(), 3);
+    }
+
+    #[test]
+    fn dialogue_splits_before_dash() {
+        let t = "Radiš to svako jutro. -Um je mišić, Votsone.";
+        let pos = best_balanced_split(t, 45).unwrap();
+        assert_eq!(&t[pos + 1..], "-Um je mišić, Votsone.");
+        assert_eq!(rebalance_to_two_lines("Kratko.", 42), "Kratko.");
+        // dve replike u jednom redu → dva reda, i kad staje u jedan
+        assert_eq!(rebalance_to_two_lines("Kako ide? - Dobro, fino, odlično.", 42),
+            "Kako ide?\n- Dobro, fino, odlično.");
+        assert_eq!(rebalance_to_two_lines("- Majk. - Izvinite.", 42), "- Majk.\n- Izvinite.");
+        // crtica usred rečenice nije nova replika
+        assert_eq!(rebalance_to_two_lines("Ono što je - bitno.", 42), "Ono što je - bitno.");
+    }
+
+    #[test]
+    fn visible_length_ignores_tags() {
+        assert_eq!(visible_char_len("<i>Zdravo</i>"), 6);
+        assert_eq!(visible_char_len("{\\i1}Zdravo{\\i0}"), 6);
+        assert_eq!(visible_char_len("<font color=\"#ff0000\">Ćao</font>"), 3);
+        assert_eq!(visible_char_len("a < b"), 5);
+    }
+}
+
+/// Ručna provera QC-a na pravom titlu:
+/// `GSUB_QC_FILE=/put/do.srt cargo test real_file_qc_report -- --ignored --nocapture`
+#[cfg(test)]
+mod qc_real_file {
+    use super::*;
+
+    fn report(tag: &str, v: &[SubtitleEntry]) {
+        let ov = overlap_flags(v, MIN_GAP_MS).iter().filter(|&&f| f).count();
+        let short = v.iter().filter(|e| e.end_ms.saturating_sub(e.start_ms) < 1000).count();
+        let long = v.iter().filter(|e| e.end_ms.saturating_sub(e.start_ms) > 8000).count();
+        let chars = v.iter().filter(|e| e.text.lines().any(|l| visible_char_len(l) > 42)).count();
+        let lines = v.iter().filter(|e| e.text.lines().count() > 2).count();
+        println!("{tag:>22}: {} subs, overlap/gap {ov}, min-dur {short}, max-dur {long}, chars {chars}, lines {lines}", v.len());
+    }
+
+    #[test]
+    #[ignore]
+    fn real_file_qc_report() {
+        let path = std::env::var("GSUB_QC_FILE").expect("GSUB_QC_FILE");
+        let data = std::fs::read(&path).unwrap();
+        let enc = detect_subtitle_encoding(&data).encoding;
+        let text = decode_bytes(&data, &enc).unwrap();
+        let mut v = parse_srt(&text);
+        let orig = v.clone();
+        report("original", &v);
+        let n = fix_overlaps(&mut v, MIN_GAP_MS, 1000);
+        report(&format!("fix overlaps ({n})"), &v);
+        let lost: u64 = orig.iter().zip(&v).map(|(a, b)| (a.end_ms - a.start_ms).saturating_sub(b.end_ms - b.start_ms)).max().unwrap_or(0);
+        println!("{:>22}  max time lost on one sub: {lost} ms", "");
+        let before_min = v.clone();
+        let r = fix_min_duration(&mut v, 1000, MIN_GAP_MS, 42);
+        let shifts: Vec<u64> = v.iter().filter_map(|e| {
+            before_min.iter()
+                .filter(|b| b.text == e.text && b.start_ms > e.start_ms && b.start_ms - e.start_ms < 1000)
+                .map(|b| b.start_ms - e.start_ms).min()
+        }).collect();
+        println!("{:>22}  starts moved earlier: {:?} ms", "", shifts);
+        report(&format!("fix min-dur {:?}", (r.extended, r.merged, r.unfixable)), &v);
+        if std::env::var("GSUB_QC_VERBOSE").is_ok() {
+            for e in &v {
+                if !orig.iter().any(|o| o.text == e.text) {
+                    println!("  merged #{} {}: {}", e.index, format_srt_time(e.start_ms), e.text.replace('\n', " | "));
+                }
+            }
+        }
     }
 }

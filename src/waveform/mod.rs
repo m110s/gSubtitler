@@ -406,3 +406,24 @@ pub fn extract_audio(
     Ok(())
 }
 
+
+/// Izvlači VAD segmente iz videa i čuva ih kao JSON (`[[start_ms, end_ms, confidence], ...]`),
+/// da bi se auto-sync algoritmi mogli proveravati bez aplikacije (`autosync::real_file`):
+/// `GSUB_VIDEO=/put/video.mkv GSUB_VAD_OUT=/put/vad.json cargo test dump_vad -- --ignored --nocapture`
+#[cfg(test)]
+mod vad_dump {
+    #[test]
+    #[ignore]
+    fn dump_vad() {
+        let video = std::path::PathBuf::from(std::env::var("GSUB_VIDEO").expect("GSUB_VIDEO"));
+        let out = std::env::var("GSUB_VAD_OUT").expect("GSUB_VAD_OUT");
+        let wav = std::path::PathBuf::from(format!("{out}.wav"));
+        super::extract_audio(&video, None, &wav, &|| false).unwrap();
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let (_, vad) = super::analyze(&wav, true, threads).unwrap();
+        let _ = std::fs::remove_file(&wav);
+        let rows: Vec<(u64, u64, f32)> = vad.iter().map(|s| (s.start_ms, s.end_ms, s.confidence)).collect();
+        std::fs::write(&out, serde_json::to_string(&rows).unwrap()).unwrap();
+        println!("{} segments → {out}", rows.len());
+    }
+}
