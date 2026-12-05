@@ -10,7 +10,7 @@ gSubtitler plays the video next to the subtitle list, finds the right timing fro
 audio, checks the subtitles against common quality rules and downloads subtitles from Titlovi.com
 and OpenSubtitles.
 
-<!-- SCREENSHOTS -->
+![A movie with its subtitles after automatic sync: the waveform with detected speech, and a colored mark on each subtitle for how well it matches the speech](data/screenshots/main.png)
 
 ## Features
 
@@ -34,6 +34,19 @@ and OpenSubtitles.
   - **OpenSubtitles** — search by title, season and episode plus the file hash; exact matches,
     human translations and the same release source as the video come first.
 - **Batch rename** of downloaded subtitles to the names of the episode video files.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="data/screenshots/auto-sync.png" alt="Automatic sync results"><br><sub><b>Automatic sync</b> — the offset found from the speech in the audio, before it is applied.</sub></td>
+    <td width="50%"><img src="data/screenshots/quality-check.png" alt="Quality check"><br><sub><b>Quality check</b> — overlaps and long lines, with the error filter and one-click fixes.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — appearance and the quality check limits.</sub></td>
+    <td width="50%"><img src="data/screenshots/main-dark.png" alt="Main window in the dark style"><br><sub><b>Dark style</b>.</sub></td>
+  </tr>
+</table>
 
 ## Accounts for subtitle search
 
@@ -80,6 +93,11 @@ A personal project, **vibe-coded with [Claude](https://claude.ai)**.
 
 Developed and tested on Arch Linux, mostly with Serbian and Croatian subtitles. It works for the
 author's everyday use; expect rough edges elsewhere.
+
+## Credits
+
+The video in the screenshots is *Tears of Steel* (© Blender Foundation — mango.blender.org, CC BY 3.0),
+with its official English subtitles.
 
 ## License
 

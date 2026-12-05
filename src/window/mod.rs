@@ -2751,7 +2751,7 @@ impl GSubtitlerWindow {
                 format!("{}m", m)
             };
             if let Some(ref label) = *imp.sidebar_status_label.borrow() {
-                label.set_text(&format!("{} titlova", count));
+                label.set_text(&format!("{} subtitle{}", count, if count == 1 { "" } else { "s" }));
             }
             if let Some(ref label) = *imp.sidebar_duration_label.borrow() {
                 label.set_text(&duration_str);

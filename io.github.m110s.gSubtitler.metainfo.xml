@@ -26,6 +26,25 @@
     </ul>
   </description>
 
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/main.png</image>
+      <caption>A movie with its subtitles after automatic sync</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/auto-sync.png</image>
+      <caption>Automatic sync from the speech in the audio</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/quality-check.png</image>
+      <caption>Quality check with one-click fixes</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/preferences.png</image>
+      <caption>Preferences</caption>
+    </screenshot>
+  </screenshots>
+
   <launchable type="desktop-id">io.github.m110s.gSubtitler.desktop</launchable>
 
   <url type="homepage">https://github.com/m110s/gSubtitler</url>
@@ -48,6 +67,15 @@
   </supports>
 
   <releases>
+    <release version="1.0.1" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Piecewise auto-sync no longer pushes a quiet opening (speech the detector misses) to 00:00:00</li>
+          <li>Subtitle count in the sidebar footer in English</li>
+          <li>Screenshots</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-05">
       <description>
         <p>First public release.</p>
