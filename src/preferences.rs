@@ -845,13 +845,18 @@ fn build_subtitle_page(
     });
 
     let lang_row = adw::EntryRow::builder()
-        .title("Default languages")
+        .title("Languages, in order of preference")
         .text(&settings.opensubtitles_languages)
         .show_apply_button(true)
         .build();
+    lang_row.set_tooltip_text(Some(
+        "ISO 639-1 codes separated by commas, most wanted first — e.g. sr,hr,bs,en.\n\
+         Only these languages are searched; the order sorts the results.",
+    ));
 
     lang_row.connect_apply(|row| {
-        let langs = row.text().to_string();
+        let langs = crate::opensubtitles::normalize_languages(&row.text()).join(",");
+        row.set_text(&langs);
         if let Ok(mut s) = SETTINGS.lock() {
             s.opensubtitles_languages = langs;
             s.save();
@@ -871,7 +876,7 @@ fn build_subtitle_page(
     // Filter by title (drop mismatches)
     let osub_filter_switch = adw::SwitchRow::builder()
         .title("Filter mismatched results")
-        .subtitle("Drop subtitles whose title or year doesn't match the search query")
+        .subtitle("Drop subtitles whose title or year doesn't match the search (other episodes are always dropped)")
         .active(settings.opensub_filter_by_title)
         .build();
     osub_filter_switch.connect_active_notify(|sw| {
@@ -885,48 +890,19 @@ fn build_subtitle_page(
     // Group by language
     let osub_lang_switch = adw::SwitchRow::builder()
         .title("Group by language")
-        .subtitle("Pick which language goes first; the rest follow the order from the Default languages field above")
+        .subtitle("Languages in the order above; off = best match first regardless of language")
         .active(settings.opensub_sort_by_lang)
         .build();
-    let osub_lang_combo = adw::ComboRow::builder()
-        .title("First language")
-        .build();
-    let osub_lang_options_iso = ["sr", "hr", "bs", "sl", "mk", "en"];
-    let osub_lang_options_label = ["Srpski (sr)", "Hrvatski (hr)", "Bosanski (bs)", "Slovenski (sl)", "Makedonski (mk)", "Engleski (en)"];
-    let osub_lang_model = gtk::StringList::new(&osub_lang_options_label);
-    osub_lang_combo.set_model(Some(&osub_lang_model));
-    let osub_lang_idx = osub_lang_options_iso
-        .iter()
-        .position(|c| *c == settings.opensub_first_language.to_lowercase())
-        .unwrap_or(0) as u32;
-    osub_lang_combo.set_selected(osub_lang_idx);
-    osub_lang_combo.set_sensitive(settings.opensub_sort_by_lang);
-
-    osub_lang_switch.connect_active_notify(glib::clone!(
-        #[weak] osub_lang_combo,
-        move |sw| {
-            let active = sw.is_active();
-            osub_lang_combo.set_sensitive(active);
-            if let Ok(mut s) = SETTINGS.lock() {
-                s.opensub_sort_by_lang = active;
-                s.save();
-            }
-        }
-    ));
-    osub_lang_combo.connect_selected_notify(|combo| {
-        let opts = ["sr", "hr", "bs", "sl", "mk", "en"];
-        let idx = combo.selected() as usize;
-        if let Some(val) = opts.get(idx) {
-            if let Ok(mut s) = SETTINGS.lock() {
-                s.opensub_first_language = val.to_string();
-                s.save();
-            }
+    osub_lang_switch.connect_active_notify(|sw| {
+        let active = sw.is_active();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.opensub_sort_by_lang = active;
+            s.save();
         }
     });
 
     osub_sort_group.add(&osub_filter_switch);
     osub_sort_group.add(&osub_lang_switch);
-    osub_sort_group.add(&osub_lang_combo);
     page.add(&osub_sort_group);
 
     // ── Titlovi.com ────────────────────────────────────────────────────────────

@@ -24,6 +24,20 @@ pub struct TitloviResult {
     pub date: String, // upload date as returned by API (used as opaque sort key)
 }
 
+// Season/episode values seen in the API (2026-12): movies S-1 E-1, episodes
+// S1 E2, season packs S1 E0, all-season packs S0 with E0 OR E-1 (Friends).
+impl TitloviResult {
+    /// Pack of the whole series ("Sve sezone").
+    pub fn is_series_pack(&self) -> bool {
+        self.season == 0 && self.episode <= 0 && self.media_type != 1
+    }
+
+    /// Pack of one season.
+    pub fn is_season_pack(&self) -> bool {
+        self.season > 0 && self.episode <= 0
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct TokenResponse {
     #[serde(rename = "Token")]
@@ -91,7 +105,7 @@ pub fn login(username: &str, password: &str) -> Result<(String, i64, i64)> {
         .set("User-Agent", USER_AGENT)
         .set("Content-Length", "0")
         .send_bytes(b"")
-        .map_err(|e| anyhow!("Titlovi login failed: {}", e))?;
+        .map_err(|e| anyhow!("Titlovi login failed: {}", http_error(e)))?;
 
     let body: TokenResponse = resp
         .into_json()
@@ -144,9 +158,38 @@ pub struct SearchParams {
     pub episode: Option<u32>,
 }
 
+/// Marks a search request the server rejected because of the token.
+#[derive(Debug)]
+struct TokenRejected(u16);
+
+impl std::fmt::Display for TokenRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Titlovi search failed: token rejected (HTTP {})", self.0)
+    }
+}
+
+impl std::error::Error for TokenRejected {}
+
 pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
     let (token, user_id) = get_valid_token()?;
+    match search_with_token(params, &token, user_id) {
+        // The stored token can be invalidated on the server before its expiry
+        // date (new login elsewhere, password change on the site). Log in again
+        // once instead of failing until the stored expiry passes.
+        Err(e) if e.downcast_ref::<TokenRejected>().is_some() => {
+            app_log!("[Titlovi] {} — logging in again", e);
+            if let Ok(mut s) = crate::settings::SETTINGS.lock() {
+                s.titlovi_token.clear();
+                s.titlovi_token_expires = 0;
+            }
+            let (token, user_id) = get_valid_token()?;
+            search_with_token(params, &token, user_id)
+        }
+        r => r,
+    }
+}
 
+fn search_with_token(params: &SearchParams, token: &str, user_id: i64) -> Result<Vec<TitloviResult>> {
     app_log!("[Titlovi] GET /search query={}", params.query);
 
     let base_url = {
@@ -154,7 +197,7 @@ pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
             "{}/search?query={}&token={}&userid={}&json=True",
             API_BASE,
             urlencod(&params.query),
-            urlencod(&token),
+            urlencod(token),
             user_id
         );
         if let Some(s) = params.season {
@@ -173,10 +216,10 @@ pub fn search(params: &SearchParams) -> Result<Vec<TitloviResult>> {
 
     loop {
         let url = format!("{}&pg={}", base_url, page);
-        let resp = crate::http::agent().get(&url)
-            .set("User-Agent", USER_AGENT)
-            .call()
-            .map_err(|e| anyhow!("Titlovi search failed: {}", e))?;
+        let resp = get_with_retry(&url).map_err(|e| match e {
+            ureq::Error::Status(code @ (401 | 403), _) => anyhow::Error::new(TokenRejected(code)),
+            e => anyhow!("Titlovi search failed: {}", http_error(e)),
+        })?;
 
         let body: SearchResponse = resp
             .into_json()
@@ -251,7 +294,7 @@ pub fn download_zip(result: &TitloviResult) -> Result<Vec<(String, Vec<u8>)>> {
     let resp = crate::http::agent().get(&url)
         .set("User-Agent", USER_AGENT)
         .call()
-        .map_err(|e| anyhow!("Titlovi download failed: {}", e))?;
+        .map_err(|e| anyhow!("Titlovi download failed: {}", http_error(e)))?;
 
     let header_name = resp
         .header("Content-Disposition")
@@ -611,7 +654,7 @@ pub fn analyze_zip_entries(files: Vec<(String, Vec<u8>)>) -> (ZipContents, Vec<Z
         match_nxn,            // "07x01"
         match_leading_num,    // "01. Title", "01 - Title", "01_title"
         match_numeric_se,     // "101 - Title" → S01E01, "212" → S02E12
-        match_part,           // "Part 1", "part_2"
+        match_part,           // "Part 1", "Epizoda 8", "Episode_08", "Deo 2"
     ];
     for pat in patterns {
         let keys: Vec<String> = names.iter().map(|n| pat(n).unwrap_or_default()).collect();
@@ -647,12 +690,22 @@ pub fn analyze_zip_entries(files: Vec<(String, Vec<u8>)>) -> (ZipContents, Vec<Z
         (true, true) => ZipContents::SeasonPackMultiEncoding,
     };
 
-    // Auto-select: prefer latin variant, or first if no variants detected
+    if is_season_pack {
+        // Episode order, not ZIP/text order ("Epizoda 1, 10, 11, …, 2"). Stable,
+        // so the variants of one episode keep their order.
+        entries.sort_by_key(|e| episode_key_order(&e.episode_key));
+    }
+
+    // Auto-select: prefer latin variant. MultiEncoding renames the FIRST selected
+    // file to the video name, so with no variant info select only the first file:
+    // selecting all of several unrecognized files used to load e.g. "Epizoda 1.srt"
+    // as the subtitle of episode 8.
     let preferred = preferred_variant(&entries);
-    for entry in &mut entries {
+    for (i, entry) in entries.iter_mut().enumerate() {
         entry.selected = match kind {
             ZipContents::Single => true,
-            ZipContents::MultiEncoding => entry.variant == preferred || preferred.is_empty(),
+            ZipContents::MultiEncoding if preferred.is_empty() => i == 0,
+            ZipContents::MultiEncoding => entry.variant == preferred,
             ZipContents::SeasonPack => true,
             ZipContents::SeasonPackMultiEncoding => entry.variant == preferred,
         };
@@ -722,28 +775,77 @@ fn match_numeric_se(filename: &str) -> Option<String> {
     }
 }
 
-/// "Part 1", "Part_2", "part-3", "part.4" → episode N.
+/// "Part 1", "Epizoda 8", "Episode_08", "Ep.3", "Deo 2", "Dio-4" → episode N.
 fn match_part(filename: &str) -> Option<String> {
-    let name = basename(filename);
-    let re = regex::Regex::new(r"(?i)part[-_.\s]?(\d+)").unwrap();
-    let c = re.captures(&name)?;
-    let n = c[1].parse::<u32>().ok()?;
-    if (1..=999).contains(&n) {
-        Some(format!("E{:02}", n))
-    } else {
-        None
+    let stem = std::path::Path::new(&basename(filename))
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    episode_word_number(&stem).map(|n| format!("E{:02}", n))
+}
+
+/// Episode number written as a word + number, with no season: "Epizoda 8",
+/// "Episode_08", "Ep.3", "Deo 2", "Dio-4", "Part 1". The word must not be the
+/// end of a longer word ("Video 2", "Sleep 5", "Model 3" are not episodes).
+/// Shared with the rename panel.
+pub fn episode_word_number(stem: &str) -> Option<u32> {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|[^\p{L}])(?:epizoda|episoda|episode|ep|deo|dio|part)[\s._-]*0*(\d{1,3})(?:\D|$)",
+        )
+        .unwrap()
+    });
+    let n = RE.captures(stem)?[1].parse::<u32>().ok()?;
+    (1..=999).contains(&n).then_some(n)
+}
+
+/// Sort key for an episode key ("S01E08" → (1, 8), "E08" → (0, 8)); files
+/// without a key go last. Keeps "Epizoda 2" before "Epizoda 10".
+fn episode_key_order(key: &str) -> (u32, u32, u32) {
+    static RE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:S(\d+))?E(\d+)$").unwrap());
+    match RE.captures(key) {
+        Some(c) => (
+            0,
+            c.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0),
+            c[2].parse().unwrap_or(0),
+        ),
+        None => (1, 0, 0),
     }
 }
 
+/// Encoding/script variant from whole filename tokens ("Film.cir.srt", "Film_LAT_1250.srt",
+/// "Film [UTF-8].srt"). Substrings are not enough: "Circle" is not Cyrillic and
+/// "Platoon" / "Atlantis" / "Translated" are not Latin.
 fn detect_variant(filename: &str) -> String {
-    let lower = filename.to_lowercase();
-    if lower.contains("cyr") || lower.contains("cir") || lower.contains("lat1251")
-        || lower.contains("1251") || lower.contains("ciril")
-    {
+    static TOKEN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^(?:(cyr|cyrillic|cir|ciril|cirilica|ћир|ћирилица)|(lat|latin|latinica)|(utf|utf8|unicode))?(?:cp|win|windows)?(1250|1251)?$",
+        )
+        .unwrap()
+    });
+    let stem = std::path::Path::new(filename)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let (mut cyr, mut lat, mut utf) = (false, false, false);
+    for tok in stem.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()) {
+        let Some(c) = TOKEN.captures(tok) else { continue };
+        // "lat1251" = Latin script in a 1251 file — the codepage decides, as before.
+        match c.get(4).map(|m| m.as_str()) {
+            Some("1251") => cyr = true,
+            Some("1250") if c.get(1).is_none() => lat = true,
+            _ => {}
+        }
+        cyr |= c.get(1).is_some();
+        lat |= c.get(2).is_some();
+        utf |= c.get(3).is_some();
+    }
+    if cyr {
         "cyrillic".to_string()
-    } else if lower.contains("lat") || lower.contains("1250") || lower.contains("latin") {
+    } else if lat {
         "latin".to_string()
-    } else if lower.contains("utf") || lower.contains("unicode") {
+    } else if utf {
         "utf8".to_string()
     } else {
         String::new()
@@ -765,15 +867,48 @@ fn preferred_variant(entries: &[ZipEntry]) -> String {
 /// Strip technical tags from a video filename to get a clean search query.
 /// "Frozen II (2019) (2160p BluRay x265 Tigole)" → "Frozen II 2019"
 pub fn clean_query(raw: &str) -> String {
-    let cut_re = regex::Regex::new(
-        r"(?i)(19|20)\d{2}[^\w]*(19|20)\d{2}|1080[ip]|720[ip]|2160[ip]|4k|uhd|bluray|blu-ray|bdrip|webrip|web-?dl|hdtv|dvdrip|x264|x265|hevc|avc|h\.?264|h\.?265|hdr10?\+?|dv|dolby|atmos|aac|ac3|dts|remux|proper|repack|extended|theatrical|directors\.?cut|tigole|yify|rarbg|ettv|fgt|\d+bit"
-    ).unwrap();
+    // Release tags only count as whole tokens: "dv" must not cut "The.Adventures",
+    // "aac" must not cut "Isaac", "proper" must not cut "Property".
+    static CUT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|[^a-z0-9])((?:19|20)\d{2}[^a-z0-9]+(?:19|20)\d{2}|(?:480|576|720|1080|2160)[ip]|4k|uhd|bluray|blu-ray|bdrip|brrip|webrip|web-?dl|hdtv|pdtv|dvdrip|x264|x265|hevc|avc|h\.?264|h\.?265|hdr10\+?|hdr|dv|dolby|atmos|aac|ac3|dts|remux|proper|repack|extended|theatrical|directors\.?cut|tigole|yify|rarbg|ettv|fgt|\d+bit)(?:[^a-z0-9]|$)",
+        )
+        .unwrap()
+    });
+    // "WEB" / streaming-service tags are title words too ("Charlotte's Web"), so they
+    // only count right after the year: "Tenet.2020.WEB.h264" (Titlovi finds nothing
+    // for "Tenet 2020 WEB"; resolution, the usual cut point, is missing here).
+    static AFTER_YEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|[^a-z0-9])(?:19|20)\d{2}[^a-z0-9]+(web|amzn|nf|dsnp|dsny|hmax|atvp|hulu|pcok|itunes)(?:[^a-z0-9]|$)",
+        )
+        .unwrap()
+    });
+    static YEAR: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)").unwrap());
 
-    let cut_pos = cut_re.find(raw).map(|m| m.start()).unwrap_or(raw.len());
+    let (cut_pos, mut year) = match CUT.captures(raw) {
+        Some(c) => {
+            let m = c.get(1).unwrap();
+            let tag = m.as_str();
+            if tag.chars().filter(|c| c.is_ascii_digit()).count() == 8 {
+                // "Blade.Runner.2049.2017" → title keeps 2049, year = 2017 (last 4 digits)
+                let second = tag.len() - 4;
+                (m.start() + second, Some(tag[second..].to_string()))
+            } else {
+                (m.start(), None)
+            }
+        }
+        None => (raw.len(), None),
+    };
+    let cut_pos = match AFTER_YEAR.captures(raw) {
+        Some(c) => cut_pos.min(c.get(1).unwrap().start()),
+        None => cut_pos,
+    };
+    if year.is_none() {
+        year = YEAR.captures(raw).map(|c| c[1].to_string());
+    }
     let title_part = &raw[..cut_pos];
-
-    let year_re = regex::Regex::new(r"(19|20)\d{2}").unwrap();
-    let year = year_re.find(raw).map(|m| m.as_str().to_string());
 
     let cleaned = title_part
         .trim_end_matches(|c: char| !c.is_alphanumeric())
@@ -783,7 +918,7 @@ pub fn clean_query(raw: &str) -> String {
         .join(" ");
 
     if let Some(yr) = year {
-        if !cleaned.contains(&yr) {
+        if !cleaned.split(' ').any(|w| w == yr) {
             return format!("{} {}", cleaned, yr);
         }
     }
@@ -796,8 +931,10 @@ pub fn clean_query(raw: &str) -> String {
 /// "Boardwalk Empire 01x01 BluRay" → ("Boardwalk Empire", Some(1), Some(1))
 /// "Frozen II 2019" → ("Frozen II 2019", None, None)
 pub fn parse_series(query: &str) -> (String, Option<u32>, Option<u32>) {
-    // Try S##E## first (most explicit).
-    let re_se = regex::Regex::new(r"(?i)\bS(\d{1,2})E(\d{1,3})\b").unwrap();
+    // Try S##E## first (most explicit). No \b around it: "ElementaryS01E02" (glued
+    // to the title) and "S01E23E24" (double episode → E23) must still be series.
+    // "S01 E02" / "S01.E02" are accepted too; a digit after the episode is not.
+    let re_se = regex::Regex::new(r"(?i)S(\d{1,2})[ ._-]?E(\d{1,3})(?:\D|$)").unwrap();
     if let Some(caps) = re_se.captures(query) {
         let season = caps[1].parse::<u32>().ok();
         let episode = caps[2].parse::<u32>().ok();
@@ -832,8 +969,8 @@ pub fn parse_series(query: &str) -> (String, Option<u32>, Option<u32>) {
 ///   2 = individual episode in season N
 ///   3 = anything else (other-season noise — should be filtered before sorting)
 fn scope_rank(r: &TitloviResult, req_season: i64) -> u32 {
-    if r.season == 0 { 0 }
-    else if r.season == req_season && r.episode == 0 { 1 }
+    if r.is_series_pack() { 0 }
+    else if r.season == req_season && r.is_season_pack() { 1 }
     else if r.season == req_season { 2 }
     else { 3 }
 }
@@ -884,8 +1021,8 @@ pub fn sort_results(results: &mut Vec<TitloviResult>, search_ctx: Option<(u32, u
                     return a_rank.cmp(&b_rank);
                 }
             } else {
-                let a_pack = a.season > 0 && a.episode == 0;
-                let b_pack = b.season > 0 && b.episode == 0;
+                let a_pack = a.is_season_pack();
+                let b_pack = b.is_season_pack();
                 if a_pack != b_pack {
                     return if sort1_pack_first {
                         b_pack.cmp(&a_pack)
@@ -920,6 +1057,50 @@ pub fn sort_results(results: &mut Vec<TitloviResult>, search_ctx: Option<(u32, u
 }
 
 // ── Helpers ────────────────────────────────────────────────────
+
+/// The API allows ~10 requests in a burst, then answers 429 with `Retry-After: 10`
+/// (measured 2026-12). One episode search is 3 queries and a long series has
+/// many pages, so wait and retry instead of failing.
+const MAX_RATE_LIMIT_RETRIES: u32 = 3;
+
+fn get_with_retry(url: &str) -> std::result::Result<ureq::Response, ureq::Error> {
+    let mut attempt = 0;
+    loop {
+        match crate::http::agent().get(url).set("User-Agent", USER_AGENT).call() {
+            Err(ureq::Error::Status(429, resp)) if attempt < MAX_RATE_LIMIT_RETRIES => {
+                attempt += 1;
+                let wait = resp
+                    .header("Retry-After")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(10)
+                    .clamp(1, 30);
+                app_log!("[Titlovi] Rate limited (HTTP 429), waiting {} s (retry {}/{})",
+                         wait, attempt, MAX_RATE_LIMIT_RETRIES);
+                std::thread::sleep(std::time::Duration::from_secs(wait));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Error text without the request URL: search URLs carry the token and the
+/// login URL carries the password, and this text ends up in the log and the UI.
+fn http_error(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code, _) => {
+            let hint = match code {
+                401 | 403 => " (check username and password in Preferences)",
+                429 => " (too many requests, try again in a few seconds)",
+                _ => "",
+            };
+            format!("HTTP {code}{hint}")
+        }
+        ureq::Error::Transport(t) => match t.message() {
+            Some(m) => format!("{}: {}", t.kind(), m),
+            None => t.kind().to_string(),
+        },
+    }
+}
 
 fn parse_expiration_date(date_str: &str) -> i64 {
     // Format from API: "/Date(1234567890000)/" or ISO string
@@ -995,6 +1176,28 @@ fn urlencod(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod clean_query_tests {
+    use super::clean_query;
+
+    #[test]
+    fn tags_cut_only_as_whole_tokens() {
+        assert_eq!(clean_query("Elementary.S01E02.1080p.WEBRip.x265-RARBG"), "Elementary S01E02");
+        assert_eq!(clean_query("The.Adventures.of.Tintin.2011.1080p.BluRay"), "The Adventures of Tintin 2011");
+        assert_eq!(clean_query("Isaac.2020.WEBRip.x264"), "Isaac 2020");
+        assert_eq!(clean_query("Property.Brothers.S01E01.HDTV"), "Property Brothers S01E01");
+        assert_eq!(clean_query("Edvard.Munch.1974.DVDRip"), "Edvard Munch 1974");
+        assert_eq!(clean_query("Blade.Runner.2049.2017.1080p.BluRay"), "Blade Runner 2049 2017");
+        assert_eq!(clean_query("1917.2019.1080p.BluRay"), "1917 2019");
+        assert_eq!(clean_query("Elementary.(2012).S01E05"), "Elementary (2012) S01E05".replace(['(', ')'], "").split_whitespace().collect::<Vec<_>>().join(" "));
+        assert_eq!(clean_query("Frozen II (2019) [1080p]"), "Frozen II 2019");
+        assert_eq!(clean_query("Tenet.2020.WEB.h264-GRP"), "Tenet 2020");
+        assert_eq!(clean_query("Tenet.2020.AMZN.WEB-DL.DDP5.1"), "Tenet 2020");
+        assert_eq!(clean_query("Charlottes.Web.2006.1080p.BluRay"), "Charlottes Web 2006");
+        assert_eq!(clean_query("Show.S01E01.NF.WEB.h264"), "Show S01E01 NF WEB");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1004,6 +1207,113 @@ mod tests {
             release: release.into(), season: 0, episode: 0, download_count: 0,
             rating: 0.0, year: 0, date: String::new(),
         }
+    }
+
+    #[test]
+    fn classifies_packs_like_the_api() {
+        let mk = |media_type, season, episode| TitloviResult {
+            media_type, season, episode, ..res("", "")
+        };
+        // Values seen live: movie S-1 E-1, Friends all-season packs S0 E0 and S0 E-1.
+        assert!(!mk(1, -1, -1).is_series_pack() && !mk(1, -1, -1).is_season_pack());
+        assert!(mk(2, 0, 0).is_series_pack());
+        assert!(mk(2, 0, -1).is_series_pack());
+        assert!(!mk(2, 0, 5).is_series_pack()); // special, not a pack
+        assert!(mk(2, 1, 0).is_season_pack() && mk(2, 1, -1).is_season_pack());
+        assert!(!mk(2, 1, 2).is_season_pack());
+        assert_eq!(scope_rank(&mk(2, 0, -1), 1), 0);
+        assert_eq!(scope_rank(&mk(2, 1, -1), 1), 1);
+        assert_eq!(scope_rank(&mk(2, 1, 2), 1), 2);
+    }
+
+    #[test]
+    fn recognizes_word_number_episodes() {
+        assert_eq!(episode_word_number("Epizoda 8"), Some(8));
+        assert_eq!(episode_word_number("Episode_08"), Some(8));
+        assert_eq!(episode_word_number("Elementary - Ep.3"), Some(3));
+        assert_eq!(episode_word_number("Deo 2"), Some(2));
+        assert_eq!(episode_word_number("Dio-04"), Some(4));
+        assert_eq!(episode_word_number("Part 1"), Some(1));
+        assert_eq!(episode_word_number("Video 2"), None);
+        assert_eq!(episode_word_number("Sleep 5"), None);
+        assert_eq!(episode_word_number("Model 3"), None);
+        assert_eq!(episode_word_number("Epizoda"), None);
+    }
+
+    #[test]
+    fn zip_with_epizoda_names_is_a_season_pack() {
+        // ZIP as served for "Elementary S01" season pack (screenshot 2026-12).
+        let mut files: Vec<(String, Vec<u8>)> = (1..=24)
+            .map(|n| (format!("Epizoda {n}.srt"), Vec::new()))
+            .collect();
+        files.sort(); // ZIP order: 1, 10, 11, …, 19, 2, 20, …
+        let (kind, entries) = analyze_zip_entries(files);
+        assert_eq!(kind, ZipContents::SeasonPack);
+        let names: Vec<_> = entries.iter().map(|e| e.filename.as_str()).collect();
+        assert_eq!(&names[..3], &["Epizoda 1.srt", "Epizoda 2.srt", "Epizoda 3.srt"]);
+        assert_eq!(entries[7].episode_key, "E08");
+        assert!(entries.iter().all(|e| e.selected));
+    }
+
+    #[test]
+    fn unrecognized_files_select_only_the_first() {
+        // No episode markers and no variants: only one file may become the
+        // video's subtitle.
+        let files = vec![
+            ("Prvi.srt".to_string(), Vec::new()),
+            ("Drugi.srt".to_string(), Vec::new()),
+            ("Treci.srt".to_string(), Vec::new()),
+        ];
+        let (kind, entries) = analyze_zip_entries(files);
+        assert_eq!(kind, ZipContents::MultiEncoding);
+        let sel: Vec<_> = entries.iter().map(|e| e.selected).collect();
+        assert_eq!(sel, vec![true, false, false]);
+        // With variants the preferred one is still chosen.
+        let files = vec![
+            ("Film.cir.srt".to_string(), Vec::new()),
+            ("Film.lat.srt".to_string(), Vec::new()),
+        ];
+        let (_, entries) = analyze_zip_entries(files);
+        assert!(!entries[0].selected && entries[1].selected);
+    }
+
+    #[test]
+    fn parses_series_markers() {
+        assert_eq!(parse_series("Elementary S01E02"), ("Elementary".into(), Some(1), Some(2)));
+        // Double episode → first episode (was: searched as a movie).
+        assert_eq!(parse_series("Elementary S01E23E24"), ("Elementary".into(), Some(1), Some(23)));
+        assert_eq!(parse_series("Elementary S01E23-E24"), ("Elementary".into(), Some(1), Some(23)));
+        // Glued to the title, as in Titlovi pack file names.
+        assert_eq!(parse_series("ElementaryS01E02"), ("Elementary".into(), Some(1), Some(2)));
+        assert_eq!(parse_series("Elementary S01 E02"), ("Elementary".into(), Some(1), Some(2)));
+        assert_eq!(parse_series("Show S01E010"), ("Show".into(), Some(1), Some(10)));
+        assert_eq!(parse_series("Elementary 1x05"), ("Elementary".into(), Some(1), Some(5)));
+        assert_eq!(parse_series("Frozen II 2019"), ("Frozen II 2019".into(), None, None));
+        assert_eq!(parse_series("Movie 1920x1080"), ("Movie 1920x1080".into(), None, None));
+        let cleaned = clean_query("Elementary.S01E23E24.1080p.WEBRip.x265-RARBG");
+        assert_eq!(parse_series(&cleaned), ("Elementary".into(), Some(1), Some(23)));
+    }
+
+    #[test]
+    fn detects_variant_from_whole_tokens() {
+        assert_eq!(detect_variant("Film.2017.cir.srt"), "cyrillic");
+        assert_eq!(detect_variant("Film_CYR.srt"), "cyrillic");
+        assert_eq!(detect_variant("Film.cp1251.srt"), "cyrillic");
+        assert_eq!(detect_variant("Film-Win1250.srt"), "latin");
+        assert_eq!(detect_variant("Film.1251.srt"), "cyrillic");
+        assert_eq!(detect_variant("Film.lat1251.srt"), "cyrillic");
+        assert_eq!(detect_variant("Film.lat.srt"), "latin");
+        assert_eq!(detect_variant("Film [Latinica].srt"), "latin");
+        assert_eq!(detect_variant("Film.1250.srt"), "latin");
+        assert_eq!(detect_variant("Film [UTF-8].srt"), "utf8");
+        assert_eq!(detect_variant("Film.unicode.srt"), "utf8");
+        // Title words are not variants.
+        assert_eq!(detect_variant("The.Circle.2017.srt"), "");
+        assert_eq!(detect_variant("The.Circle.2017.lat.srt"), "latin");
+        assert_eq!(detect_variant("Platoon.1986.srt"), "");
+        assert_eq!(detect_variant("Atlantis.cyr.srt"), "cyrillic");
+        assert_eq!(detect_variant("Lost.in.Translation.srt"), "");
+        assert_eq!(detect_variant("Mr.Robot.S01E01.srt"), "");
     }
 
     #[test]

@@ -4003,13 +4003,24 @@ impl GSubtitlerWindow {
                     .map(|l| l.text().to_string()).unwrap_or_default()
             }
         };
-        let languages = crate::settings::SETTINGS.lock().unwrap().opensubtitles_languages.clone();
+        let (languages, by_title, group_by_lang) = {
+            let s = crate::settings::SETTINGS.lock().unwrap();
+            (s.opensubtitles_languages.clone(), s.opensub_filter_by_title, s.opensub_sort_by_lang)
+        };
         let moviehash = imp.osub_video_hash.borrow().clone().unwrap_or_default();
 
         if query.is_empty() && moviehash.is_empty() {
             self.show_toast("Enter a search query or load a video first");
             return;
         }
+
+        // Video file name: ranks subtitles of the same release source (WEB/HDTV/…) higher.
+        let video_name = imp
+            .current_video_path_thumb
+            .borrow()
+            .as_ref()
+            .and_then(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| query.clone());
 
         // Update UI
         if let Some(ref label) = *imp.osub_status_label.borrow() {
@@ -4019,22 +4030,15 @@ impl GSubtitlerWindow {
             btn.set_sensitive(false);
         }
 
-        let params = crate::opensubtitles::SearchParams {
-            query: query.clone(),
-            moviehash,
-            languages,
-        };
-
-        let filter_enabled = crate::settings::SETTINGS.lock().unwrap().opensub_filter_by_title;
-        let filter_query = query.clone();
+        let params = crate::opensubtitles::SearchParams::from_input(&query, &moviehash, &languages);
+        app_log!("[OpenSub] Search: {:?}", params);
         let search_result: Arc<Mutex<Option<Result<Vec<crate::opensubtitles::SubtitleResult>, String>>>> = Arc::new(Mutex::new(None));
         let search_result2 = search_result.clone();
         std::thread::spawn(move || {
             let result = crate::opensubtitles::search(&api_key, &params)
-                .map(|mut r| {
-                    if filter_enabled {
-                        r = crate::opensubtitles::filter_by_title(r, &filter_query);
-                    }
+                .map(|r| {
+                    let mut r = crate::opensubtitles::filter_results(r, &params, by_title);
+                    crate::opensubtitles::rank_results(&mut r, &params, &video_name, group_by_lang);
                     r
                 })
                 .map_err(|e| e.to_string());
@@ -4060,11 +4064,15 @@ impl GSubtitlerWindow {
         }
 
         match result {
-            Ok(mut results) => {
+            Ok(results) => {
+                let exact = results.iter().filter(|r| r.hash_match).count();
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    label.set_text(&format!("{} results found", results.len()));
+                    label.set_text(&if exact > 0 {
+                        format!("{} results found, {} made for this exact video file", results.len(), exact)
+                    } else {
+                        format!("{} results found", results.len())
+                    });
                 }
-                crate::opensubtitles::sort_results(&mut results);
                 self.osub_populate_results(&results);
                 *imp.osub_results.borrow_mut() = results;
             }
@@ -4096,20 +4104,70 @@ impl GSubtitlerWindow {
             btn.set_sensitive(false);
         }
 
+        let video_source = imp
+            .current_video_path_thumb
+            .borrow()
+            .as_deref()
+            .and_then(crate::opensubtitles::detect_source);
+        let dark = adw::StyleManager::default().is_dark();
+        let (green, orange) = if dark { ("#33d17a", "#ffa348") } else { ("#26a269", "#c64600") };
+
         for (i, sub) in results.iter().enumerate() {
             let row = adw::ActionRow::new();
+            // Release can be empty → file name → "Title S01E02"
+            let title = if !sub.release.is_empty() {
+                sub.release.clone()
+            } else if !sub.file_name.is_empty() {
+                sub.file_name.clone()
+            } else {
+                match (sub.season, sub.episode) {
+                    (Some(s), Some(e)) => format!("{} S{:02}E{:02}", sub.feature_title, s, e),
+                    _ => sub.feature_title.clone(),
+                }
+            };
             // AdwActionRow title/subtitle parse Pango markup — escape API strings (e.g. "Tom & Jerry")
-            row.set_title(&glib::markup_escape_text(&sub.release));
+            row.set_title(&glib::markup_escape_text(&title));
 
-            let lang_colored = crate::opensubtitles::lang_markup(&sub.language);
-            let subtitle_info = format!(
-                "{} · {} · {} downloads{}",
-                lang_colored,
-                glib::markup_escape_text(&sub.format.to_uppercase()),
-                sub.download_count,
-                if sub.hearing_impaired { " · HI" } else { "" },
-            );
-            row.set_subtitle(&subtitle_info);
+            let mut parts = vec![
+                crate::opensubtitles::lang_markup(&sub.language),
+                glib::markup_escape_text(&sub.format.to_uppercase()).to_string(),
+                format!("{} downloads", sub.download_count),
+            ];
+            if sub.hash_match {
+                parts.push(format!("<span foreground=\"{green}\" weight=\"bold\">✓ exact file</span>"));
+            }
+            let rel = if sub.release.is_empty() { &sub.file_name } else { &sub.release };
+            if let Some(src) = crate::opensubtitles::detect_source(rel) {
+                if video_source.is_some_and(|v| v != src) {
+                    parts.push(format!("<span foreground=\"{orange}\">{}</span>", src.label()));
+                } else {
+                    parts.push(src.label().to_string());
+                }
+            }
+            if sub.hearing_impaired {
+                parts.push("HI".to_string());
+            }
+            if sub.ai_translated || sub.machine_translated {
+                parts.push(format!("<span foreground=\"{orange}\">AI translated</span>"));
+            }
+            row.set_subtitle(&parts.join(" · "));
+            let mut tip = vec![title.clone()];
+            if sub.hash_match {
+                tip.push("Uploaded for this exact video file — timing should match.".to_string());
+            }
+            if let (Some(v), Some(src)) = (video_source, crate::opensubtitles::detect_source(rel)) {
+                if v != src {
+                    tip.push(format!(
+                        "Made for a {} release, your video is {} — timing may differ (Auto sync can fix it).",
+                        src.label(),
+                        v.label()
+                    ));
+                }
+            }
+            if sub.ai_translated || sub.machine_translated {
+                tip.push("Machine (AI) translation.".to_string());
+            }
+            row.set_tooltip_text(Some(&tip.join("\n")));
 
             // Store index for retrieval on selection
             unsafe { row.set_data("osub_index", i); }
@@ -4163,7 +4221,7 @@ impl GSubtitlerWindow {
         }
 
         let file_id = sub.file_id;
-        let dl_result: Arc<Mutex<Option<Result<(String, String), String>>>> = Arc::new(Mutex::new(None));
+        let dl_result: Arc<Mutex<Option<Result<crate::opensubtitles::Downloaded, String>>>> = Arc::new(Mutex::new(None));
         let dl_result2 = dl_result.clone();
         std::thread::spawn(move || {
             let result = crate::opensubtitles::download(&api_key, file_id)
@@ -4182,7 +4240,7 @@ impl GSubtitlerWindow {
         });
     }
 
-    fn osub_on_download_result(&self, result: Result<(String, String), anyhow::Error>) {
+    fn osub_on_download_result(&self, result: Result<crate::opensubtitles::Downloaded, anyhow::Error>) {
         let imp = self.imp();
 
         if let Some(ref btn) = *imp.osub_download_btn.borrow() {
@@ -4190,7 +4248,8 @@ impl GSubtitlerWindow {
         }
 
         match result {
-            Ok((content, filename)) => {
+            Ok(crate::opensubtitles::Downloaded { content, file_name: filename, remaining }) => {
+                let left = remaining.map_or(String::new(), |n| format!(" ({n} downloads left today)"));
                 let video_path = imp.current_video_path_thumb.borrow().clone();
                 let (save_dir, save_name) = if let Some(ref vp) = video_path {
                     let vp = std::path::Path::new(vp);
@@ -4223,7 +4282,7 @@ impl GSubtitlerWindow {
                                 app_log!("[OpenSub] Downloaded: {} → {}", filename, path.display());
                                 window.load_subtitle(path);
                                 window.show_toast(&format!("Loaded: {}", filename));
-                                format!("Downloaded: {}", filename)
+                                format!("Downloaded: {}{}", filename, left)
                             }
                         };
                         if let Some(ref label) = *imp.osub_status_label.borrow() {
@@ -4294,15 +4353,19 @@ impl GSubtitlerWindow {
         }
 
         let is_series = season.is_some() && episode.is_some();
-        let result_slot: Arc<Mutex<Option<Result<Vec<crate::titlovi::TitloviResult>, String>>>> =
-            Arc::new(Mutex::new(None));
+        // Ok((results, warning)): warning = a query that failed while another succeeded.
+        type SearchOutcome = Result<(Vec<crate::titlovi::TitloviResult>, Option<String>), String>;
+        let result_slot: Arc<Mutex<Option<SearchOutcome>>> = Arc::new(Mutex::new(None));
         let result_slot2 = result_slot.clone();
         std::thread::spawn(move || {
             let r = if is_series {
                 let req_season = season.unwrap() as i64;
                 let req_episode = episode.unwrap() as i64;
-                // Three queries: series-wide (no filter), season pack (S only), episode (S+E).
-                // Each query is filtered client-side to its scope so other-season noise is dropped.
+                // Two queries: series-wide (no season) and season N. The API ignores
+                // `episode` (S1E2 returns the same list as S1), so the season query
+                // already holds the season pack AND the episode — a third query only
+                // cost requests (and hit the 10-request rate limit on long series).
+                // Each query is filtered client-side to its scope.
                 let p_series = crate::titlovi::SearchParams {
                     query: show_query.clone(),
                     languages: languages.clone(),
@@ -4315,15 +4378,8 @@ impl GSubtitlerWindow {
                     season,
                     episode: None,
                 };
-                let p_ep = crate::titlovi::SearchParams {
-                    query: show_query.clone(),
-                    languages: languages.clone(),
-                    season,
-                    episode,
-                };
                 let series_res = crate::titlovi::search(&p_series);
-                let pack_res = crate::titlovi::search(&p_pack);
-                let ep_res = crate::titlovi::search(&p_ep);
+                let season_res = crate::titlovi::search(&p_pack);
 
                 let mut merged: Vec<crate::titlovi::TitloviResult> = Vec::new();
                 let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
@@ -4332,9 +4388,10 @@ impl GSubtitlerWindow {
 
                 // Order matters for default display when sort1 is disabled: series → pack → episode.
                 let groups: Vec<(Result<Vec<crate::titlovi::TitloviResult>, _>, Box<dyn Fn(&crate::titlovi::TitloviResult) -> bool>)> = vec![
-                    (series_res, Box::new(|r: &crate::titlovi::TitloviResult| r.season == 0)),
-                    (pack_res, Box::new(move |r: &crate::titlovi::TitloviResult| r.season == req_season && r.episode == 0)),
-                    (ep_res, Box::new(move |r: &crate::titlovi::TitloviResult| r.season == req_season && r.episode == req_episode)),
+                    (series_res, Box::new(|r: &crate::titlovi::TitloviResult| r.is_series_pack())),
+                    (season_res, Box::new(move |r: &crate::titlovi::TitloviResult| {
+                        r.season == req_season && (r.is_season_pack() || r.episode == req_episode)
+                    })),
                 ];
                 for (res, keep) in groups {
                     match res {
@@ -4350,14 +4407,20 @@ impl GSubtitlerWindow {
                         Err(e) => last_err = Some(e.to_string()),
                     }
                 }
-                if had_any { Ok(merged) } else { Err(anyhow::anyhow!(last_err.unwrap_or_default())) }
+                // The season query returns its pack and the episode mixed in API
+                // order; keep the old series → season pack → episode base order
+                // (what the list shows when "Sort 1" is off). Stable sort.
+                merged.sort_by_key(|r| if r.is_series_pack() { 0 } else if r.is_season_pack() { 1 } else { 2 });
+                // A failed query must not vanish silently: the list would just miss
+                // the season pack or the episode with no hint why.
+                if had_any { Ok((merged, last_err)) } else { Err(last_err.unwrap_or_default()) }
             } else {
                 let params = crate::titlovi::SearchParams {
                     query: cleaned, languages, season, episode,
                 };
-                crate::titlovi::search(&params)
+                crate::titlovi::search(&params).map(|r| (r, None)).map_err(|e| e.to_string())
             };
-            *result_slot2.lock().unwrap() = Some(r.map_err(|e| e.to_string()));
+            *result_slot2.lock().unwrap() = Some(r);
         });
 
         let window_weak = self.downgrade();
@@ -4373,15 +4436,28 @@ impl GSubtitlerWindow {
         });
     }
 
-    fn titlovi_on_search_result(&self, result: Result<Vec<crate::titlovi::TitloviResult>, anyhow::Error>, season: Option<u32>, episode: Option<u32>) {
+    fn titlovi_on_search_result(&self, result: Result<(Vec<crate::titlovi::TitloviResult>, Option<String>), anyhow::Error>, season: Option<u32>, episode: Option<u32>) {
         let imp = self.imp();
         if let Some(ref btn) = *imp.osub_search_btn.borrow() {
             btn.set_sensitive(true);
         }
         match result {
-            Ok(mut results) => {
+            Ok((mut results, warning)) => {
                 if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    label.set_text(&format!("{} results found", results.len()));
+                    match &warning {
+                        Some(w) => {
+                            app_log!("[Titlovi] Part of the search failed: {}", w);
+                            label.set_text(&format!(
+                                "{} results found — part of the search failed, results may be incomplete",
+                                results.len()
+                            ));
+                            label.set_tooltip_text(Some(w));
+                        }
+                        None => {
+                            label.set_text(&format!("{} results found", results.len()));
+                            label.set_tooltip_text(None);
+                        }
+                    }
                 }
                 let ctx = match (season, episode) {
                     (Some(s), Some(e)) => Some((s, e)),
@@ -4420,11 +4496,11 @@ impl GSubtitlerWindow {
             // like "HDTV.x264 & x265" don't trigger markup errors.
             row.set_title(&glib::markup_escape_text(&sub.release));
 
-            let ep_info = if sub.season == 0 && sub.episode == 0 {
+            let ep_info = if sub.is_series_pack() {
                 "All seasons pack · ".to_string()
             } else if sub.season > 0 && sub.episode > 0 {
                 format!("S{:02}E{:02} · ", sub.season, sub.episode)
-            } else if sub.season > 0 {
+            } else if sub.is_season_pack() {
                 format!("Season {:02} pack · ", sub.season)
             } else if sub.year > 0 {
                 format!("{} · ", sub.year)

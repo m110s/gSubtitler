@@ -55,8 +55,10 @@ pub struct AppSettings {
     pub opensub_filter_by_title: bool,
     #[serde(default = "default_true")]
     pub opensub_sort_by_lang: bool,
-    #[serde(default = "default_opensub_first_lang")]
-    pub opensub_first_language: String, // ISO code: "sr"|"hr"|"bs"|"sl"|"mk"|"en"
+    /// Obsolete ("First language" combo): moved to the front of
+    /// `opensubtitles_languages` on load, then cleared.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub opensub_first_language: String,
 
     // Titlovi.com
     pub titlovi_username: String,
@@ -108,7 +110,6 @@ fn default_true() -> bool { true }
 fn default_sort1_mode() -> String { "season_pack".to_string() }
 fn default_sort2_first_lang() -> String { "Srpski".to_string() }
 fn default_sort3_mode() -> String { "date".to_string() }
-fn default_opensub_first_lang() -> String { "sr".to_string() }
 fn default_video_timing_offset_ms() -> u32 { 60 }
 
 impl Default for AppSettings {
@@ -128,7 +129,7 @@ impl Default for AppSettings {
             opensubtitles_languages: "sr,hr,en".to_string(),
             opensub_filter_by_title: true,
             opensub_sort_by_lang: true,
-            opensub_first_language: "sr".to_string(),
+            opensub_first_language: String::new(),
             titlovi_username: String::new(),
             titlovi_password: String::new(),
             titlovi_token: String::new(),
@@ -207,12 +208,28 @@ impl AppSettings {
             eprintln!("{msg}");
             app_log!("{msg}");
         }
+        if !settings.opensub_first_language.is_empty() {
+            settings.migrate_opensub_first_language();
+            settings.save();
+        }
         if settings.titlovi_languages == "Srpski|Hrvatski|Engleski" {
             settings.titlovi_languages =
                 "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string();
             settings.save();
         }
         settings
+    }
+
+    /// Old "First language" setting → front of the OpenSubtitles language list.
+    fn migrate_opensub_first_language(&mut self) {
+        let first = self.opensub_first_language.trim().to_lowercase();
+        let mut langs = crate::opensubtitles::normalize_languages(&self.opensubtitles_languages);
+        if !first.is_empty() {
+            langs.retain(|l| *l != first);
+            langs.insert(0, first);
+        }
+        self.opensubtitles_languages = langs.join(",");
+        self.opensub_first_language.clear();
     }
 
     /// Parse settings JSON leniently. Returns the settings and, if something had
@@ -290,6 +307,17 @@ pub fn effective_threads() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opensub_first_language_moves_to_front() {
+        let (mut s, _) = AppSettings::from_json_lenient(
+            r#"{"opensubtitles_languages":"hr, en,sr","opensub_first_language":"sr"}"#,
+        );
+        s.migrate_opensub_first_language();
+        assert_eq!(s.opensubtitles_languages, "sr,hr,en");
+        assert!(s.opensub_first_language.is_empty());
+        assert!(!serde_json::to_string(&s).unwrap().contains("opensub_first_language"));
+    }
 
     #[test]
     fn missing_fields_get_defaults() {
