@@ -16,12 +16,13 @@
     </p>
     <ul>
       <li>Video playback with mpv and hardware decoding (VA-API, NVIDIA)</li>
-      <li>SRT, ASS, SSA, VTT and MicroDVD (SUB) subtitles, with encoding detection for UTF-8, Windows-1250, Windows-1251 and ISO-8859-2</li>
+      <li>SRT, ASS, SSA, VTT and MicroDVD (SUB) subtitles, with encoding detection among the encodings you choose</li>
       <li>Audio waveform and speech detection (Silero VAD)</li>
       <li>Automatic sync: a single offset, frame rate conversion, or piecewise for subtitles cut around ad breaks</li>
       <li>Manual sync from two or more points matched to the video</li>
       <li>Quality checks with one-click fixes: overlaps and gaps, characters per line, line count, minimum and maximum duration</li>
       <li>Subtitle search and download from Titlovi.com and OpenSubtitles, including season packs</li>
+      <li>Your own ordered lists of subtitle languages and encodings</li>
       <li>Batch renaming of subtitles to match the episode video files</li>
     </ul>
   </description>
@@ -41,7 +42,7 @@
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/preferences.png</image>
-      <caption>Preferences</caption>
+      <caption>Preferences: subtitle languages and encodings</caption>
     </screenshot>
   </screenshots>
 
@@ -67,6 +68,16 @@
   </supports>
 
   <releases>
+    <release version="1.0.3" date="2026-12-05">
+      <description>
+        <ul>
+          <li>New Preferences › Languages page: ordered lists of subtitle languages and encodings that you can extend with any language</li>
+          <li>OpenSubtitles and Titlovi.com search and sorting follow the language list</li>
+          <li>Encoding detection chooses among the listed encodings and checks the letters of the listed languages</li>
+          <li>Wider Preferences window so all pages fit in the header bar</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-05">
       <description>
         <ul>

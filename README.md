@@ -17,8 +17,8 @@ and OpenSubtitles.
 - **Video playback** with mpv and hardware decoding (VA-API, NVIDIA), seek preview thumbnails,
   audio and subtitle track selection.
 - **Subtitle editing** — SRT, ASS, SSA, VTT and MicroDVD (SUB); *Save As* converts between them.
-  Encoding detection for UTF-8, Windows-1250, Windows-1251 and ISO-8859-2, with the original
-  encoding and line endings kept on save.
+  Encoding detection among the encodings you list (by default UTF-8, Windows-1250, Windows-1251
+  and ISO-8859-2), with the original encoding and line endings kept on save.
 - **Audio waveform and speech detection** (Silero VAD, optional RNNoise denoising); a colored mark
   on each subtitle shows how well its start matches the speech.
 - **Automatic sync** from the speech in the audio:
@@ -34,6 +34,9 @@ and OpenSubtitles.
   - **OpenSubtitles** — search by title, season and episode plus the file hash; exact matches,
     human translations and the same release source as the video come first.
 - **Batch rename** of downloaded subtitles to the names of the episode video files.
+- **Your languages and encodings** — *Preferences › Languages* holds ordered lists of subtitle
+  languages (any ISO 639 language or BCP 47 tag) and encodings; the order decides the search,
+  the sorting of results and the encoding detection.
 
 ## Screenshots
 
@@ -43,7 +46,7 @@ and OpenSubtitles.
     <td width="50%"><img src="data/screenshots/quality-check.png" alt="Quality check"><br><sub><b>Quality check</b> — overlaps and long lines, with the error filter and one-click fixes.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — appearance and the quality check limits.</sub></td>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — subtitle languages and encodings, in order of preference.</sub></td>
     <td width="50%"><img src="data/screenshots/main-dark.png" alt="Main window in the dark style"><br><sub><b>Dark style</b>.</sub></td>
   </tr>
 </table>
