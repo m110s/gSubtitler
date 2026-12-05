@@ -107,8 +107,8 @@ glib::wrapper! {
 impl GSubtitlerApplication {
     pub fn new() -> Self {
         glib::Object::builder()
-            .property("application-id", "com.gsubtitler.GSubtitler")
-            .property("resource-base-path", "/com/gsubtitler/GSubtitler")
+            .property("application-id", "io.github.m110s.gSubtitler")
+            .property("resource-base-path", "/io/github/m110s/gSubtitler")
             .property("flags", gio::ApplicationFlags::HANDLES_OPEN)
             .build()
     }
@@ -143,7 +143,7 @@ impl GSubtitlerApplication {
 
     fn load_css(&self) {
         let provider = gtk::CssProvider::new();
-        provider.load_from_resource("/com/gsubtitler/GSubtitler/style.css");
+        provider.load_from_resource("/io/github/m110s/gSubtitler/style.css");
 
         if let Some(display) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(
@@ -163,16 +163,17 @@ impl GSubtitlerApplication {
 
     fn show_about(&self) {
         if let Some(ref window) = *self.imp().window.borrow() {
-            let about = adw::AboutDialog::new();
-            about.set_application_name("gSubtitler");
-            about.set_application_icon("com.gsubtitler.GSubtitler");
-            about.set_developer_name("gSubtitler Team");
-            about.set_version("0.1.0");
-            about.set_developers(&["Developer"]);
-            about.set_copyright("© 2025 gSubtitler");
-            about.set_license_type(gtk::License::Gpl30);
-            about.set_website("https://github.com/gsubtitler");
-            about.set_issue_url("https://github.com/gsubtitler/issues");
+            let about = adw::AboutDialog::builder()
+                .application_name("gSubtitler")
+                .application_icon("io.github.m110s.gSubtitler")
+                .version(env!("CARGO_PKG_VERSION"))
+                .copyright("© 2025–2026")
+                .developers(vec!["Milos".to_string(), "Claude.ai".to_string()])
+                .website("https://github.com/m110s/gSubtitler")
+                .issue_url("https://github.com/m110s/gSubtitler/issues")
+                .license_type(gtk::License::Gpl30)
+                .comments("Subtitle editor with automatic sync, quality checks and subtitle search")
+                .build();
             about.present(Some(window));
         }
     }

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.m110s.gSubtitler</id>
+
+  <name>gSubtitler</name>
+  <summary>Edit, sync and check subtitles</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <description>
+    <p>
+      gSubtitler is a subtitle editor for the GNOME desktop. It plays the video next to the
+      subtitle list, finds the right timing from the speech in the audio, checks the subtitles
+      against common quality rules and downloads subtitles from Titlovi.com and OpenSubtitles.
+    </p>
+    <ul>
+      <li>Video playback with mpv and hardware decoding (VA-API, NVIDIA)</li>
+      <li>SRT, ASS, SSA, VTT and MicroDVD (SUB) subtitles, with encoding detection for UTF-8, Windows-1250, Windows-1251 and ISO-8859-2</li>
+      <li>Audio waveform and speech detection (Silero VAD)</li>
+      <li>Automatic sync: a single offset, frame rate conversion, or piecewise for subtitles cut around ad breaks</li>
+      <li>Manual sync from two or more points matched to the video</li>
+      <li>Quality checks with one-click fixes: overlaps and gaps, characters per line, line count, minimum and maximum duration</li>
+      <li>Subtitle search and download from Titlovi.com and OpenSubtitles, including season packs</li>
+      <li>Batch renaming of subtitles to match the episode video files</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.m110s.gSubtitler.desktop</launchable>
+
+  <url type="homepage">https://github.com/m110s/gSubtitler</url>
+  <url type="bugtracker">https://github.com/m110s/gSubtitler/issues</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#62a0ea</color>
+    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+  </branding>
+
+  <content_rating type="oars-1.1" />
+
+  <requires>
+    <display_length compare="ge">1460</display_length>
+  </requires>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <releases>
+    <release version="1.0.0" date="2026-12-05">
+      <description>
+        <p>First public release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

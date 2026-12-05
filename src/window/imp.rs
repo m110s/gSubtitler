@@ -441,7 +441,7 @@ impl ObjectImpl for GSubtitlerWindow {
         let obj = self.obj();
 
         // Load UI from resource
-        let builder = gtk::Builder::from_resource("/com/gsubtitler/GSubtitler/ui/window.ui");
+        let builder = gtk::Builder::from_resource("/io/github/m110s/gSubtitler/ui/window.ui");
 
         // Build log panel
         let (log_panel, log_tv) = crate::log_window::build_log_panel();

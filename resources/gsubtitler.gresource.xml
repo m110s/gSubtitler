@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/com/gsubtitler/GSubtitler">
+  <gresource prefix="/io/github/m110s/gSubtitler">
     <file>ui/window.ui</file>
     <file>ui/preferences.ui</file>
     <file>style.css</file>
+    <file preprocess="xml-stripblanks">icons/scalable/apps/io.github.m110s.gSubtitler.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-stats-symbolic.svg">icons/scalable/actions/gsubtitler-stats-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-open-menu-symbolic.svg">icons/scalable/actions/gsubtitler-open-menu-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/gsubtitler-play-symbolic.svg">icons/scalable/actions/gsubtitler-play-symbolic.svg</file>

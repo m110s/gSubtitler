@@ -21,13 +21,13 @@ cd "$(dirname "$SELF")"
 # ── Project ─────────────────────────────────────────────────────────────────
 
 NAME="gSubtitler"
-APP_ID="com.gsubtitler.GSubtitler"
+APP_ID="io.github.m110s.gSubtitler"
 BIN="gsubtitler"                                    # target/release/$BIN
-DESKTOP="com.gsubtitler.GSubtitler.desktop"
-ICON="icons/gsubtitler.svg"
-METAINFO="com.gsubtitler.GSubtitler.metainfo.xml"   # "" when there is none
+DESKTOP="io.github.m110s.gSubtitler.desktop"
+ICON="resources/icons/scalable/apps/io.github.m110s.gSubtitler.svg"
+METAINFO="io.github.m110s.gSubtitler.metainfo.xml"   # "" when there is none
 EXTRA_ICONS=()     # "source|path under icons/hicolor" — icons loaded from the theme at runtime
-OLD_IDS=()         # earlier app IDs whose installed files are removed
+OLD_IDS=(com.gsubtitler.GSubtitler)   # earlier app IDs whose installed files are removed
 REQUIRES=(ffmpeg)                                   # runtime tools (warning only)
 DEFAULT_FOR=()     # MIME types where the app becomes default only if none is set
 post_install() { :; }                               # project-specific last step
