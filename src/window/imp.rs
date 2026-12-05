@@ -127,7 +127,6 @@ pub struct GSubtitlerWindow {
     pub sync_points: RefCell<Vec<crate::utils::SyncPoint>>,
     pub double_clicked_row: Cell<Option<usize>>,
     pub remove_all_sync_btn: RefCell<Option<gtk::Button>>,
-    pub guided_sync_btn: RefCell<Option<gtk::Button>>,
     pub apply_sync_btn: RefCell<Option<gtk::Button>>,
     pub sync_count_label: RefCell<Option<gtk::Label>>,
     pub sidebar_status_label: RefCell<Option<gtk::Label>>,
@@ -326,7 +325,6 @@ impl Default for GSubtitlerWindow {
             sync_points: RefCell::new(Vec::new()),
             double_clicked_row: Cell::new(None),
             remove_all_sync_btn: RefCell::new(None),
-            guided_sync_btn: RefCell::new(None),
             apply_sync_btn: RefCell::new(None),
             sync_count_label: RefCell::new(None),
             sidebar_status_label: RefCell::new(None),
@@ -413,16 +411,6 @@ impl Default for GSubtitlerWindow {
             max_duration_status_row: RefCell::new(None),
             max_duration_status_icon: RefCell::new(None),
             fix_max_duration_button: RefCell::new(None),
-        }
-    }
-}
-
-impl GSubtitlerWindow {
-    /// Enable/disable guided sync button based on VAD analysis state.
-    /// Called from timer and update_sync_ui where the button reference is live.
-    pub fn update_guided_sync_sensitivity(&self) {
-        if let Some(ref btn) = *self.guided_sync_btn.borrow() {
-            btn.set_sensitive(self.vad_analysis_done.get());
         }
     }
 }
@@ -2268,7 +2256,6 @@ impl ObjectImpl for GSubtitlerWindow {
                             }
                             if let Some(w) = window_weak.upgrade() {
                                 w.compute_vad_scores();
-                                w.imp().update_guided_sync_sensitivity();
                                 w.wake_waveform();
                             }
                         }
@@ -2304,16 +2291,6 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.remove_all_sync_btn.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("guided_sync_btn") {
-            let window_weak = obj.downgrade();
-            btn.connect_clicked(move |_| {
-                if let Some(window) = window_weak.upgrade() {
-                    window.guided_sync();
-                }
-            });
-            self.guided_sync_btn.replace(Some(btn));
         }
 
         if let Some(btn) = builder.object::<gtk::Button>("apply_sync_btn") {

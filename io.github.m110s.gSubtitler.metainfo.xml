@@ -67,6 +67,15 @@
   </supports>
 
   <releases>
+    <release version="1.0.2" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Removed the experimental Guided sync (Auto sync › Piecewise now finds ad breaks)</li>
+          <li>Clear sync and Apply sync are wider and centered under the waveform</li>
+          <li>Updated screenshots</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-05">
       <description>
         <ul>

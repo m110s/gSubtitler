@@ -1531,30 +1531,17 @@
                                                             name="tooltip-text"
                                                         >Remove all sync points</property>
                         <property name="sensitive">false</property>
-                        <property name="width-request">220</property>
+                        <property name="width-request">260</property>
                         <property name="height-request">40</property>
                         <property name="hexpand">true</property>
                         <style><class name="destructive-action" /></style>
                       </object>
                     </child>
                     <child>
-                      <object class="GtkButton" id="guided_sync_btn">
-                        <property name="label">Guided sync</property>
-                        <property
-                                                            name="tooltip-text"
-                                                        >Auto-detect break points from VAD analysis</property>
-                        <property name="sensitive">false</property>
-                        <property name="width-request">220</property>
-                        <property name="height-request">40</property>
-                        <property name="hexpand">true</property>
-                        <style><class name="guided-sync-btn" /></style>
-                      </object>
-                    </child>
-                    <child>
                       <object class="GtkButton" id="apply_sync_btn">
                         <property name="label">Apply sync</property>
                         <property name="sensitive">false</property>
-                        <property name="width-request">220</property>
+                        <property name="width-request">260</property>
                         <property name="height-request">40</property>
                         <property name="hexpand">true</property>
                         <style><class name="suggested-action" /></style>

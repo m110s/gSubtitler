@@ -217,9 +217,6 @@ impl GSubtitlerWindow {
         self.cleanup_temp_subtitle();
         self.reset_waveform();
         imp.vad_analysis_done.set(false);
-        if let Some(ref btn) = *imp.guided_sync_btn.borrow() {
-            btn.set_sensitive(false);
-        }
         self.reset_auto_sync();
 
         // Reset volume tracking for new video
@@ -593,9 +590,6 @@ impl GSubtitlerWindow {
 
         // Disable close-video action
         if let Some(ref a) = *imp.close_video_action.borrow() { a.set_enabled(false); }
-
-        // Disable guided sync
-        if let Some(ref btn) = *imp.guided_sync_btn.borrow() { btn.set_sensitive(false); }
 
         // Reset waveform
         self.reset_waveform();
@@ -2002,9 +1996,6 @@ impl GSubtitlerWindow {
         if let Some(ref btn) = *imp.remove_all_sync_btn.borrow() {
             btn.set_sensitive(count > 0);
         }
-        if let Some(ref btn) = *imp.guided_sync_btn.borrow() {
-            btn.set_sensitive(imp.vad_analysis_done.get());
-        }
         if let Some(ref btn) = *imp.apply_sync_btn.borrow() {
             btn.set_sensitive(count >= 2);
         }
@@ -2124,94 +2115,6 @@ impl GSubtitlerWindow {
             "Sync applied: {} points → {} subtitles",
             points.len(),
             entries_len
-        ));
-    }
-
-    /// Guided sync: auto-detect break points using VAD and insert sync points.
-    /// Uses existing manual sync points as anchors if available, otherwise uses
-    /// VAD cross-correlation to determine global transform. Detects discontinuities
-    /// via sliding window analysis and inserts sync points at break boundaries.
-    fn guided_sync(&self) {
-        let imp = self.imp();
-
-        let entries = imp.subtitle_entries.borrow();
-        if entries.is_empty() {
-            self.show_toast("No subtitles loaded");
-            return;
-        }
-
-        if !imp.vad_analysis_done.get() {
-            self.show_toast("Run audio analysis first");
-            return;
-        }
-
-        if imp.sync_points.borrow().len() < 2 {
-            self.show_toast("Set at least 2 sync points first");
-            return;
-        }
-
-        let vad_guard = imp.vad_segments.lock().unwrap();
-        let Some(ref vad) = *vad_guard else {
-            self.show_toast("No VAD data available");
-            return;
-        };
-
-        let sub_starts: Vec<u64> = entries.iter().map(|e| e.start_ms).collect();
-        let vad_starts: Vec<u64> = vad.iter().map(|s| s.start_ms).collect();
-        drop(entries);
-        let manual_points = self.current_sync_points();
-        drop(vad_guard);
-
-        let result = match utils::find_guided_sync_points(
-            &sub_starts, &vad_starts, &manual_points, 500.0
-        ) {
-            Some(r) => r,
-            None => {
-                self.show_toast("No break points detected — alignment looks good");
-                return;
-            }
-        };
-
-        app_log!("[guided-sync] found {} break(s), inserting {} sync points",
-            result.num_breaks, result.sync_points.len());
-        for (i, sp) in result.sync_points.iter().enumerate() {
-            app_log!("[guided-sync]   point {}: idx={}, original={}ms, target={}ms (delta={}ms)",
-                i, sp.subtitle_index, sp.original_ms, sp.target_ms,
-                sp.target_ms as i64 - sp.original_ms as i64);
-        }
-
-        // Merge: keep existing manual sync points, add new break point sync points
-        let existing_indices: std::collections::HashSet<usize> = imp.sync_points.borrow()
-            .iter().map(|p| p.subtitle_index).collect();
-
-        let new_points: Vec<_> = result.sync_points.iter()
-            .filter(|sp| !existing_indices.contains(&sp.subtitle_index))
-            .cloned()
-            .collect();
-
-        imp.sync_points.borrow_mut().extend(new_points.iter().cloned());
-
-        // Refresh rows for newly added sync points (blue highlight)
-        for sp in &new_points {
-            self.refresh_subtitle_row(sp.subtitle_index);
-        }
-
-        self.update_sync_ui();
-
-        // Scroll to first sync point
-        if let Some(first) = result.sync_points.first() {
-            if let Some(ref list_box) = *imp.subtitle_list_box.borrow() {
-                if let Some(row) = list_box.row_at_index(first.subtitle_index as i32) {
-                    row.grab_focus();
-                }
-            }
-        }
-
-        self.show_toast(&format!(
-            "Guided sync: {} break{} detected, {} sync points added",
-            result.num_breaks,
-            if result.num_breaks == 1 { "" } else { "s" },
-            result.sync_points.len()
         ));
     }
 
