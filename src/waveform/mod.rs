@@ -420,7 +420,8 @@ mod vad_dump {
         let wav = std::path::PathBuf::from(format!("{out}.wav"));
         super::extract_audio(&video, None, &wav, &|| false).unwrap();
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-        let (_, vad) = super::analyze(&wav, true, threads).unwrap();
+        let rnnoise = std::env::var("GSUB_VAD_NO_RNNOISE").is_err();
+        let (_, vad) = super::analyze(&wav, rnnoise, threads).unwrap();
         let _ = std::fs::remove_file(&wav);
         let rows: Vec<(u64, u64, f32)> = vad.iter().map(|s| (s.start_ms, s.end_ms, s.confidence)).collect();
         std::fs::write(&out, serde_json::to_string(&rows).unwrap()).unwrap();

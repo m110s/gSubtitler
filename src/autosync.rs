@@ -79,10 +79,15 @@ impl SpeechMap {
         }
         let mean = sp.iter().sum::<f64>() / n as f64;
         let pad = ((GLOBAL_RANGE_MS + 120_000) as f64 / RES_MS) as i64;
+        // Outside the audio counts as silence (−mean), not as neutral 0: with zero
+        // padding, lines over a quiet stretch the VAD missed (E22 cold open) scored
+        // better shifted off the start of the video than anywhere inside it, so
+        // the first piecewise segment ran to the range limit and was clamped to 0.
         let mut cs = Vec::with_capacity(n + 2 * pad as usize + 1);
         cs.push(0.0);
         let mut acc = 0.0;
         for _ in 0..pad {
+            acc -= mean;
             cs.push(acc);
         }
         for v in &sp {
@@ -90,6 +95,7 @@ impl SpeechMap {
             cs.push(acc);
         }
         for _ in 0..pad {
+            acc -= mean;
             cs.push(acc);
         }
 
@@ -588,6 +594,26 @@ mod tests {
     }
 
     #[test]
+    fn silent_opening_is_not_pushed_off_the_start() {
+        // E22: a dense cold open (45 lines from 3 s, no pauses) whose quiet speech
+        // the VAD misses, then the episode 5 s early with a −2.5 s act break.
+        // With zero padding outside the audio, the silent lines scored best shifted
+        // before 0 → a separate first segment at the range limit, clamped to 0:00.
+        let mut subs: Vec<(u64, u64)> = (0..45u64).map(|i| (3_000 + i * 3_100, 3_000 + i * 3_100 + 3_000)).collect();
+        subs.extend(make_subs(400).iter().map(|&(s, e)| (s + 115_000, e + 115_000)));
+        let off = |i: usize| -> i64 { if i < 245 { -5_000 } else { -7_500 } };
+        let vad: Vec<VadSegment> = speech(&subs, 1.0, off).into_iter().skip(45).collect();
+        let sp = SpeechMap::new(&vad).unwrap();
+        let g = find_offset(&subs, &sp).unwrap();
+        let pw = find_piecewise(&subs, &sp, &g, None).unwrap();
+        let segs = &pw.result.segments;
+        assert_eq!(segs.len(), 2, "{segs:?}");
+        assert_eq!(segs[0].sub_start_idx, 0);
+        assert!((segs[0].offset_ms - -4_900).abs() <= 100, "{segs:?}");
+        assert_eq!(segs[1].sub_start_idx, 245);
+    }
+
+    #[test]
     fn boundary_overlap_is_trimmed() {
         use crate::utils::SubtitleEntry;
         let e = |s, en| SubtitleEntry { index: 0, start_ms: s, end_ms: en, text: String::new() };
@@ -642,11 +668,32 @@ mod real_file {
         println!("time {:.2}s", t.elapsed().as_secs_f64());
         println!("offset: {:+} ms score {:.0} match {:.0}%", off.offset_ms, off.score, off.match_ratio * 100.0);
         println!("fps {}: {:+} ms score {:.0} match {:.0}%", fps.fps_label, fps.offset_ms, fps.score, fps.match_ratio * 100.0);
-        if let Some(pw) = pw {
+        if let Some(pw) = &pw {
             println!("piecewise: gain {:.0}% match {:.0}%", (pw.gain - 1.0) * 100.0, pw.result.match_ratio * 100.0);
             for s in &pw.result.segments {
                 println!("  [{:4}..{:4}) {:+} ms {}", s.sub_start_idx, s.sub_end_idx, s.offset_ms, s.fps_label);
             }
         }
+        // Same choice as the app's Find (window/mod.rs), then Apply.
+        let fps_better = fps.score > off.score * 1.05;
+        let best_match = if fps_better { fps.match_ratio } else { off.match_ratio };
+        let pw_better = pw.as_ref().map_or(false, |p| p.gain >= 1.15 && p.result.match_ratio > best_match + 0.05);
+        let chosen = if pw_better { "piecewise" } else if fps_better { "fps" } else { "offset" };
+        println!("chosen: {chosen}");
+        // GSUB_SYNC_OUT=/x.json: applied timings as [[start, end, text], ...].
+        if let Ok(out) = std::env::var("GSUB_SYNC_OUT") {
+            if pw_better {
+                let r = &pw.as_ref().unwrap().result;
+                apply_piecewise_result(&mut entries, r);
+                fix_boundary_overlaps(&mut entries, r, MIN_GAP_MS);
+            } else if fps_better {
+                apply_linear_sync(&mut entries, fps.offset_ms, fps.scale);
+            } else {
+                apply_global_offset(&mut entries, off.offset_ms);
+            }
+            let rows: Vec<(u64, u64, &str)> = entries.iter().map(|e| (e.start_ms, e.end_ms, e.text.as_str())).collect();
+            std::fs::write(out, serde_json::to_string(&rows).unwrap()).unwrap();
+        }
     }
 }
+
