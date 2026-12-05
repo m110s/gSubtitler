@@ -983,22 +983,18 @@ pub fn sort_results(results: &mut Vec<TitloviResult>, search_ctx: Option<(u32, u
     let sort1_enabled = s.titlovi_sort1_enabled;
     let sort1_pack_first = s.titlovi_sort1_mode == "season_pack";
     let sort2_enabled = s.titlovi_sort2_enabled;
-    let sort2_first_lang_norm = normalize_lang(&s.titlovi_sort2_first_language);
-    let lang_order: Vec<String> = s.titlovi_languages
-        .split('|')
-        .map(|x| normalize_lang(x.trim()))
-        .filter(|x| !x.is_empty())
+    // Order from Preferences › Languages
+    let lang_order: Vec<String> = crate::catalog::titlovi_names_for(&s.languages)
+        .iter()
+        .map(|x| normalize_lang(x))
         .collect();
     let sort3_enabled = s.titlovi_sort3_enabled;
     let sort3_mode = s.titlovi_sort3_mode.clone();
     drop(s);
 
-    // Build language priority map: chosen-first lang gets rank 0, then settings order, then unknown.
+    // Language priority map: settings order, then unknown.
     let mut lang_rank = std::collections::HashMap::<String, usize>::new();
-    if !sort2_first_lang_norm.is_empty() {
-        lang_rank.insert(sort2_first_lang_norm.clone(), 0);
-    }
-    let mut next = lang_rank.len();
+    let mut next = 0;
     for l in &lang_order {
         if !lang_rank.contains_key(l) {
             lang_rank.insert(l.clone(), next);

@@ -762,7 +762,7 @@ impl GSubtitlerWindow {
         let detection = if let Some(enc) = forced_encoding {
             utils::EncodingDetectionResult::forced(enc)
         } else {
-            utils::detect_subtitle_encoding(&data)
+            utils::detect_subtitle_encoding_with_preferences(&data)
         };
         let encoding = detection.encoding.clone();
         let tooltip = detection.tooltip_text();
@@ -791,7 +791,7 @@ impl GSubtitlerWindow {
         // Update encoding combo row (without triggering reload signal)
         imp.inhibit_encoding_change.set(true);
         if let Some(ref row) = *imp.encoding_combo_row.borrow() {
-            row.set_selected(utils::encoding_to_combo_index(&encoding));
+            crate::catalog_combo::select_id(row, &encoding);
             row.set_tooltip_text(Some(&tooltip));
         }
         imp.inhibit_encoding_change.set(false);
@@ -1079,7 +1079,7 @@ impl GSubtitlerWindow {
             label.set_text(le_display);
         }
         if let Some(ref label) = *imp.subtitle_encoding_label.borrow() {
-            label.set_text(&encoding);
+            label.set_text(&crate::catalog::encoding_short_label(&encoding));
             label.set_tooltip_text(Some(&tooltip));
         }
         drop(entries);
@@ -3399,6 +3399,31 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Sidebar footer: the search languages ("SR, HR, BS, EN"); full names in the tooltip.
+    pub fn update_languages_label(&self) {
+        let langs = crate::settings::SETTINGS.lock().unwrap().languages.clone();
+        if let Some(ref label) = *self.imp().sidebar_languages_label.borrow() {
+            let short: Vec<String> = langs.iter().map(|t| t.to_uppercase()).collect();
+            let names: Vec<String> = langs.iter().map(|t| crate::catalog::language_name(t)).collect();
+            label.set_label(&short.join(", "));
+            label.set_tooltip_text(Some(&format!(
+                "Subtitle search languages, in order:\n{}\n\nChange them in Preferences › Languages",
+                names.join(", ")
+            )));
+        }
+    }
+
+    /// Preferences closed: lists from Preferences › Languages may have changed.
+    pub fn on_preferences_closed(&self) {
+        let imp = self.imp();
+        if let Some(ref row) = *imp.encoding_combo_row.borrow() {
+            // Keeps the selected value; the current subtitle's encoding stays even
+            // if it was removed from the list
+            crate::catalog_combo::reload(row, crate::catalog_combo::CatalogKind::SubtitleEncoding);
+        }
+        self.update_languages_label();
+    }
+
     pub fn update_subtitle_title(&self) {
         let imp = self.imp();
         let path = imp.subtitle_path.borrow().clone();
@@ -3445,14 +3470,11 @@ impl GSubtitlerWindow {
             .build();
         format_group.add(&format_row);
 
-        let encodings = ["UTF-8", "Windows-1250", "Windows-1251", "ISO-8859-2"];
-        let enc_selected = encodings.iter().position(|&e| e == def_enc.as_str()).unwrap_or(1) as u32;
-        let enc_model = gtk::StringList::new(&encodings);
         let enc_row = adw::ComboRow::builder()
             .title("Character Encoding")
-            .model(&enc_model)
-            .selected(enc_selected)
             .build();
+        crate::catalog_combo::setup(&enc_row, crate::catalog_combo::CatalogKind::SubtitleEncoding);
+        crate::catalog_combo::select_id(&enc_row, &def_enc);
         format_group.add(&enc_row);
 
         let line_endings = ["LF (Unix/Linux)", "CRLF (Windows)", "CR (macOS classic)"];
@@ -3476,7 +3498,7 @@ impl GSubtitlerWindow {
             let Some(window) = window_weak.upgrade() else { return; };
 
             let fmt = formats[format_row.selected() as usize].to_lowercase();
-            let enc = encodings[enc_row.selected() as usize].to_string();
+            let enc = crate::catalog_combo::selected_id(&enc_row).unwrap_or_else(|| def_enc.clone());
             let le = match le_row.selected() {
                 1 => "CRLF",
                 2 => "CR",
@@ -3908,7 +3930,11 @@ impl GSubtitlerWindow {
         };
         let (languages, by_title, group_by_lang) = {
             let s = crate::settings::SETTINGS.lock().unwrap();
-            (s.opensubtitles_languages.clone(), s.opensub_filter_by_title, s.opensub_sort_by_lang)
+            (
+                crate::catalog::opensubtitles_codes(&s.languages).join(","),
+                s.opensub_filter_by_title,
+                s.opensub_sort_by_lang,
+            )
         };
         let moviehash = imp.osub_video_hash.borrow().clone().unwrap_or_default();
 
@@ -4241,7 +4267,20 @@ impl GSubtitlerWindow {
             return;
         }
 
-        let languages = crate::settings::SETTINGS.lock().unwrap().titlovi_languages.clone();
+        // Titlovi.com has only a few languages (Serbian Latin/Cyrillic, Croatian, …)
+        let languages = {
+            let s = crate::settings::SETTINGS.lock().unwrap();
+            crate::catalog::titlovi_names_for(&s.languages).join("|")
+        };
+        if languages.is_empty() {
+            if let Some(ref label) = *imp.osub_status_label.borrow() {
+                label.set_text(
+                    "Titlovi.com has none of your languages. Add Serbian, Croatian, Bosnian, \
+                     Montenegrin, Slovenian, Macedonian or English in Preferences › Languages.",
+                );
+            }
+            return;
+        }
 
         let cleaned = crate::titlovi::clean_query(&query);
         let (show_query, season, episode) = crate::titlovi::parse_series(&cleaned);

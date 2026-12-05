@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use crate::mpv_engine::player_wrapper::PlayerWrapper;
+use crate::catalog_combo::CatalogKind;
 use crate::settings::{AppSettings, ColorScheme, SETTINGS};
 
 /// Build and present the preferences dialog.
@@ -14,15 +15,61 @@ pub fn show_preferences(
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Preferences");
     dialog.set_search_enabled(true);
+    // Just wide enough for the page switcher to stay in the header bar
+    // (with five pages, narrower than ~735 px moves it to a bottom bar)
+    dialog.set_content_width(740);
 
     let settings = SETTINGS.lock().unwrap().clone();
 
     dialog.add(&build_general_page(&settings));
     dialog.add(&build_video_page(&settings, player.clone()));
-    dialog.add(&build_subtitle_page(&settings, player.clone()));
+    let (subtitle_page, saveas_enc_row) = build_subtitle_page(&settings, player.clone());
+    dialog.add(&subtitle_page);
     dialog.add(&build_audio_page(&settings));
+    dialog.add(&build_languages_page(&dialog));
+
+    // The encoding list can change on the Languages page while the dialog is open
+    dialog.connect_visible_page_notify(move |_| {
+        crate::catalog_combo::reload(&saveas_enc_row, CatalogKind::SubtitleEncoding);
+    });
+    // Main window: encoding menu, language label
+    let parent_weak = parent.upcast_ref::<gtk::Widget>().downgrade();
+    dialog.connect_closed(move |_| {
+        if let Some(window) = parent_weak
+            .upgrade()
+            .and_downcast::<crate::window::GSubtitlerWindow>()
+        {
+            window.on_preferences_closed();
+        }
+    });
 
     dialog.present(Some(parent));
+}
+
+// ─── Languages ──────────────────────────────────────────────────────────────
+
+/// Languages + encodings: ordered lists (order = order in menus and search
+/// ranking, the first = default). Adding goes through a subpage with search.
+fn build_languages_page(dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder()
+        .title("Languages")
+        .icon_name("preferences-desktop-locale-symbolic")
+        .build();
+    page.add(&crate::prefs_lists::create_sortable_group(
+        dialog,
+        CatalogKind::Language,
+        "Languages",
+        "Subtitles in these languages are searched on OpenSubtitles and Titlovi.com, \
+         and results are sorted in this order. Drag to reorder.",
+    ));
+    page.add(&crate::prefs_lists::create_sortable_group(
+        dialog,
+        CatalogKind::SubtitleEncoding,
+        "Subtitle Encodings",
+        "Offered for subtitle files. Detection chooses among them; the first one wins \
+         when it is not confident. Drag to reorder.",
+    ));
+    page
 }
 
 // ─── General ────────────────────────────────────────────────────────────────
@@ -482,7 +529,7 @@ fn build_video_page(
 fn build_subtitle_page(
     settings: &AppSettings,
     player: Rc<RefCell<PlayerWrapper>>,
-) -> adw::PreferencesPage {
+) -> (adw::PreferencesPage, adw::ComboRow) {
     let page = adw::PreferencesPage::builder()
         .name("subtitle")
         .title("Subtitle")
@@ -759,23 +806,21 @@ fn build_subtitle_page(
     });
     saveas_group.add(&fmt_row);
 
-    let encodings = ["UTF-8", "Windows-1250", "Windows-1251", "ISO-8859-2"];
-    let enc_selected = encodings
-        .iter()
-        .position(|&e| e == settings.save_as_encoding.as_str())
-        .unwrap_or(1) as u32;
-    let enc_model = gtk::StringList::new(&encodings);
     let enc_row = adw::ComboRow::builder()
         .title("Encoding")
-        .model(&enc_model)
-        .selected(enc_selected)
+        .subtitle("Choices come from Preferences › Languages")
         .build();
+    crate::catalog_combo::setup(&enc_row, CatalogKind::SubtitleEncoding);
+    crate::catalog_combo::select_id(&enc_row, &settings.save_as_encoding);
     enc_row.connect_selected_notify(|row| {
-        let encodings = ["UTF-8", "Windows-1250", "Windows-1251", "ISO-8859-2"];
-        let value = encodings[row.selected() as usize].to_string();
-        if let Ok(mut s) = SETTINGS.lock() {
-            s.save_as_encoding = value;
-            s.save();
+        if crate::catalog_combo::is_reloading() {
+            return;
+        }
+        if let Some(value) = crate::catalog_combo::selected_id(row) {
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.save_as_encoding = value;
+                s.save();
+            }
         }
     });
     saveas_group.add(&enc_row);
@@ -844,27 +889,7 @@ fn build_subtitle_page(
         }
     });
 
-    let lang_row = adw::EntryRow::builder()
-        .title("Languages, in order of preference")
-        .text(&settings.opensubtitles_languages)
-        .show_apply_button(true)
-        .build();
-    lang_row.set_tooltip_text(Some(
-        "ISO 639-1 codes separated by commas, most wanted first — e.g. sr,hr,bs,en.\n\
-         Only these languages are searched; the order sorts the results.",
-    ));
-
-    lang_row.connect_apply(|row| {
-        let langs = crate::opensubtitles::normalize_languages(&row.text()).join(",");
-        row.set_text(&langs);
-        if let Ok(mut s) = SETTINGS.lock() {
-            s.opensubtitles_languages = langs;
-            s.save();
-        }
-    });
-
     osub_group.add(&api_key_row);
-    osub_group.add(&lang_row);
     page.add(&osub_group);
 
     // ── OpenSubtitles — Filtering & sorting ───────────────────────────────────
@@ -890,7 +915,7 @@ fn build_subtitle_page(
     // Group by language
     let osub_lang_switch = adw::SwitchRow::builder()
         .title("Group by language")
-        .subtitle("Languages in the order above; off = best match first regardless of language")
+        .subtitle("In the order from Preferences › Languages; off = best match first regardless of language")
         .active(settings.opensub_sort_by_lang)
         .build();
     osub_lang_switch.connect_active_notify(|sw| {
@@ -944,24 +969,8 @@ fn build_subtitle_page(
         }
     });
 
-    let titlovi_lang_row = adw::EntryRow::builder()
-        .title("Languages")
-        .text(&settings.titlovi_languages)
-        .show_apply_button(true)
-        .build();
-    titlovi_lang_row.set_tooltip_text(Some("Pipe-separated native names. Options: Srpski (Serbian Latin), Cirilica (Serbian Cyrillic), Hrvatski (Croatian), Bosanski (Bosnian), Crnogorski (Montenegrin), Slovenski (Slovenian), Makedonski (Macedonian), Engleski (English)"));
-
-    titlovi_lang_row.connect_apply(|row| {
-        let val = row.text().to_string();
-        if let Ok(mut s) = SETTINGS.lock() {
-            s.titlovi_languages = val;
-            s.save();
-        }
-    });
-
     titlovi_group.add(&username_row);
     titlovi_group.add(&password_row);
-    titlovi_group.add(&titlovi_lang_row);
     page.add(&titlovi_group);
 
     // ── Titlovi.com — Sorting ─────────────────────────────────────────────────
@@ -1006,41 +1015,14 @@ fn build_subtitle_page(
     // Sort 2: Language grouping
     let sort2_switch = adw::SwitchRow::builder()
         .title("Group by language")
-        .subtitle("Pick which language goes first; the rest follow the order from the Languages field above")
+        .subtitle("In the order from Preferences › Languages")
         .active(settings.titlovi_sort2_enabled)
         .build();
-    let sort2_combo = adw::ComboRow::builder()
-        .title("First language")
-        .build();
-    let lang_options = ["Srpski", "Cirilica", "Hrvatski", "Bosanski", "Engleski"];
-    let sort2_model = gtk::StringList::new(&lang_options);
-    sort2_combo.set_model(Some(&sort2_model));
-    let sort2_idx = lang_options
-        .iter()
-        .position(|l| *l == settings.titlovi_sort2_first_language)
-        .unwrap_or(0) as u32;
-    sort2_combo.set_selected(sort2_idx);
-    sort2_combo.set_sensitive(settings.titlovi_sort2_enabled);
-
-    sort2_switch.connect_active_notify(glib::clone!(
-        #[weak] sort2_combo,
-        move |sw| {
-            let active = sw.is_active();
-            sort2_combo.set_sensitive(active);
-            if let Ok(mut s) = SETTINGS.lock() {
-                s.titlovi_sort2_enabled = active;
-                s.save();
-            }
-        }
-    ));
-    sort2_combo.connect_selected_notify(|combo| {
-        let opts = ["Srpski", "Cirilica", "Hrvatski", "Bosanski", "Engleski"];
-        let idx = combo.selected() as usize;
-        if let Some(val) = opts.get(idx) {
-            if let Ok(mut s) = SETTINGS.lock() {
-                s.titlovi_sort2_first_language = val.to_string();
-                s.save();
-            }
+    sort2_switch.connect_active_notify(|sw| {
+        let active = sw.is_active();
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.titlovi_sort2_enabled = active;
+            s.save();
         }
     });
 
@@ -1089,12 +1071,11 @@ fn build_subtitle_page(
     sort_group.add(&sort1_switch);
     sort_group.add(&sort1_combo);
     sort_group.add(&sort2_switch);
-    sort_group.add(&sort2_combo);
     sort_group.add(&sort3_switch);
     sort_group.add(&sort3_combo);
     page.add(&sort_group);
 
-    page
+    (page, enc_row)
 }
 
 // ─── Audio ───────────────────────────────────────────────────────────────────

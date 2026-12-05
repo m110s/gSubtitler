@@ -386,7 +386,7 @@ pub struct EncodingVote {
 /// Full result of encoding detection with details for tooltip display
 #[derive(Debug, Clone)]
 pub struct EncodingDetectionResult {
-    pub encoding: String, // "UTF-8", "WINDOWS-1250", "WINDOWS-1251", "ISO-8859-2"
+    pub encoding: String, // catalog id: "utf-8", "cp1250", "cp1251", ...
     pub method: String,
     pub confidence: f32,
     pub votes: Vec<EncodingVote>,
@@ -406,7 +406,7 @@ impl EncodingDetectionResult {
         let mut lines = Vec::new();
         lines.push(format!(
             "Encoding: {} ({:.0}%)",
-            self.encoding,
+            crate::catalog::encoding_label(&self.encoding),
             self.confidence * 100.0
         ));
         lines.push(format!("Method: {}", self.method));
@@ -417,7 +417,7 @@ impl EncodingDetectionResult {
                 lines.push(format!(
                     "  \u{2022} {}: {} ({:.0}%)",
                     vote.algorithm,
-                    normalize_encoding_display(&vote.encoding),
+                    crate::catalog::encoding_short_label(&vote.encoding),
                     vote.confidence * 100.0
                 ));
             }
@@ -426,65 +426,47 @@ impl EncodingDetectionResult {
     }
 }
 
-fn normalize_encoding(raw: &str) -> String {
-    match raw.to_lowercase().as_str() {
-        "utf-8" | "ascii" | "utf8" => "UTF-8".to_string(),
-        "windows-1250" | "cp1250" => "WINDOWS-1250".to_string(),
-        "windows-1251" | "cp1251" => "WINDOWS-1251".to_string(),
-        "iso-8859-1" | "iso8859-1" | "latin1" | "iso-8859-2" | "iso8859-2" | "latin2" => {
-            "ISO-8859-2".to_string()
-        }
-        other => other.to_uppercase(),
-    }
+/// Detect the encoding of subtitle data with the lists from Preferences › Languages.
+pub fn detect_subtitle_encoding_with_preferences(data: &[u8]) -> EncodingDetectionResult {
+    let (encodings, languages) = {
+        let s = crate::settings::SETTINGS.lock().unwrap();
+        (s.subtitle_encodings.clone(), s.languages.clone())
+    };
+    detect_subtitle_encoding_in(data, &encodings, &languages)
 }
 
-fn normalize_encoding_display(raw: &str) -> String {
-    match raw.to_lowercase().as_str() {
-        "utf-8" | "ascii" | "utf8" => "UTF-8".to_string(),
-        "windows-1250" | "cp1250" => "CP1250".to_string(),
-        "windows-1251" | "cp1251" => "CP1251".to_string(),
-        "iso-8859-1" | "iso8859-1" | "latin1" | "iso-8859-2" | "iso8859-2" | "latin2" => {
-            "ISO-8859-2".to_string()
-        }
-        other => other.to_uppercase(),
-    }
+/// Detect with the default lists (tests).
+#[cfg(test)]
+pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
+    let encodings: Vec<String> =
+        crate::catalog::DEFAULT_SUBTITLE_ENCODINGS.iter().map(|s| s.to_string()).collect();
+    let languages: Vec<String> =
+        crate::catalog::DEFAULT_LANGUAGES.iter().map(|s| s.to_string()).collect();
+    detect_subtitle_encoding_in(data, &encodings, &languages)
 }
 
-/// Map encoding name to combo row index (UTF-8=0, CP1250=1, CP1251=2, ISO-8859-2=3)
-pub fn encoding_to_combo_index(encoding: &str) -> u32 {
-    match encoding.to_uppercase().as_str() {
-        "WINDOWS-1250" | "CP1250" => 1,
-        "WINDOWS-1251" | "CP1251" => 2,
-        "ISO-8859-2" | "ISO-8859-1" => 3,
-        _ => 0,
-    }
-}
-
-/// Map combo row index to canonical encoding name
-pub fn combo_index_to_encoding(idx: u32) -> &'static str {
-    match idx {
-        1 => "WINDOWS-1250",
-        2 => "WINDOWS-1251",
-        3 => "ISO-8859-2",
-        _ => "UTF-8",
-    }
-}
-
-/// Detect encoding of subtitle data (whole file, no sampling).
+/// Detect the encoding of subtitle data (whole file, no sampling). Returns a
+/// catalog id ("utf-8", "cp1250", ...).
 ///
 /// 1. BOM → immediate answer.
-/// 2. Whole file is valid UTF-8 → UTF-8 (a CP125x file with any š/đ/č/ć/ž or Cyrillic
-///    is practically never valid UTF-8, while sampling only the first few KB used to
-///    misdetect files whose first part is pure ASCII).
-/// 3. Otherwise decode with CP1250 / CP1251 / ISO-8859-2 and score each by how the
-///    words look: a word with non-ASCII letters is "clean" if it belongs entirely to the
-///    expected script (Latin + čćđšž for CP1250/ISO-8859-2, only Cyrillic for CP1251),
-///    "mixed" otherwise. Control characters (e.g. CP1250 š/ž read as ISO-8859-2) count
-///    as mixed. Highest clean − mixed wins; ties prefer CP1250 > CP1251 > ISO-8859-2.
-pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
+/// 2. Whole file is valid UTF-8 → UTF-8 (a legacy-encoded file with any non-ASCII
+///    letter is practically never valid UTF-8, while sampling only the first few KB
+///    used to misdetect files whose first part is pure ASCII).
+/// 3. Otherwise decode with every non-UTF encoding from `candidates` and score each
+///    by how the words look: a word with non-ASCII letters is "clean" if all its
+///    letters are from one script — and, for Latin, its non-ASCII letters are ones
+///    the configured `languages` use (e.g. čćđšž for Serbian, so Windows-1250
+///    "čovek" beats the same bytes read as Windows-1252 "èovek") — and "mixed"
+///    otherwise. Control and replacement characters count as mixed.
+///    Highest clean − mixed wins; ties go to the encoding listed first.
+pub fn detect_subtitle_encoding_in(
+    data: &[u8],
+    candidates: &[String],
+    languages: &[String],
+) -> EncodingDetectionResult {
     if data.is_empty() {
         return EncodingDetectionResult {
-            encoding: "UTF-8".to_string(),
+            encoding: "utf-8".to_string(),
             method: "Default for empty file".to_string(),
             confidence: 1.0,
             votes: Vec::new(),
@@ -492,14 +474,13 @@ pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
     }
 
     if let Some(bom_enc) = detect_bom(data) {
-        let normalized = normalize_encoding(&bom_enc);
         return EncodingDetectionResult {
-            encoding: normalized.clone(),
+            encoding: bom_enc.to_string(),
             method: "BOM detection".to_string(),
             confidence: 1.0,
             votes: vec![EncodingVote {
                 algorithm: "BOM",
-                encoding: normalized,
+                encoding: bom_enc.to_string(),
                 confidence: 1.0,
             }],
         };
@@ -512,31 +493,36 @@ pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
             "Valid UTF-8 (whole file)"
         };
         return EncodingDetectionResult {
-            encoding: "UTF-8".to_string(),
+            encoding: "utf-8".to_string(),
             method: method.to_string(),
             confidence: 1.0,
             votes: Vec::new(),
         };
     }
 
-    // (canonical name, encoding, is_cyrillic, display label)
-    let candidates: [(&str, &'static encoding_rs::Encoding, bool, &'static str); 3] = [
-        ("WINDOWS-1250", encoding_rs::WINDOWS_1250, false, "CP1250 words"),
-        ("WINDOWS-1251", encoding_rs::WINDOWS_1251, true, "CP1251 words"),
-        ("ISO-8859-2", encoding_rs::ISO_8859_2, false, "ISO-8859-2 words"),
-    ];
+    // Legacy encodings from the list, in order (UTF-* are settled above)
+    let mut legacy: Vec<String> = candidates
+        .iter()
+        .map(|c| crate::catalog::normalize_encoding(c))
+        .filter(|c| !c.starts_with("utf-") && crate::catalog::find_encoding(c).is_some())
+        .collect();
+    legacy.dedup();
+    if legacy.is_empty() {
+        legacy.push("cp1252".to_string());
+    }
+    let expected_latin = crate::catalog::expected_latin_letters(languages);
 
     let mut best: Option<(usize, i64)> = None;
     let mut votes = Vec::new();
     let mut scores = Vec::new();
-    for (i, (name, enc, cyrillic, label)) in candidates.iter().enumerate() {
-        let (text, _) = enc.decode_without_bom_handling(data);
-        let (clean, mixed) = score_words(&text, *cyrillic);
+    for (i, id) in legacy.iter().enumerate() {
+        let (text, _) = crate::catalog::encoding_rs_for(id).decode_without_bom_handling(data);
+        let (clean, mixed) = score_words(&text, expected_latin.as_deref());
         let score = clean as i64 - mixed as i64;
         let total = (clean + mixed).max(1);
         votes.push(EncodingVote {
-            algorithm: label,
-            encoding: name.to_string(),
+            algorithm: "Word analysis",
+            encoding: id.clone(),
             confidence: clean as f32 / total as f32,
         });
         scores.push((clean, mixed));
@@ -548,29 +534,59 @@ pub fn detect_subtitle_encoding(data: &[u8]) -> EncodingDetectionResult {
     let (idx, _) = best.unwrap_or((0, 0));
     let (clean, mixed) = scores[idx];
     EncodingDetectionResult {
-        encoding: candidates[idx].0.to_string(),
-        method: format!("Word script analysis ({} clean / {} mixed words)", clean, mixed),
+        encoding: legacy[idx].clone(),
+        method: if clean + mixed == 0 {
+            "No accented letters — first encoding in Preferences".to_string()
+        } else {
+            format!("Word script analysis ({} clean / {} mixed words)", clean, mixed)
+        },
         confidence: clean as f32 / (clean + mixed).max(1) as f32,
         votes,
     }
 }
 
-/// Count (clean, mixed) words in `text` for the given script. Only words containing
-/// non-ASCII letters are counted; stray control characters count as mixed.
-fn score_words(text: &str, cyrillic: bool) -> (usize, usize) {
-    const LATIN_EXTRA: &str = "čćđšžČĆĐŠŽ";
-    let is_cyr = |c: char| ('\u{0400}'..='\u{04FF}').contains(&c);
+#[derive(Clone, Copy, PartialEq)]
+enum Script {
+    Latin,
+    Cyrillic,
+    Greek,
+    Hebrew,
+    Arabic,
+    Thai,
+    Cjk,
+    Other,
+}
+
+fn script_of(c: char) -> Script {
+    match c as u32 {
+        0x0041..=0x024F | 0x1E00..=0x1EFF => Script::Latin,
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => Script::Greek,
+        0x0400..=0x052F => Script::Cyrillic,
+        0x0590..=0x05FF => Script::Hebrew,
+        0x0600..=0x06FF | 0x0750..=0x077F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => Script::Arabic,
+        0x0E00..=0x0E7F => Script::Thai,
+        0x1100..=0x11FF | 0x3040..=0x30FF | 0x3130..=0x318F | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF66..=0xFF9F => Script::Cjk,
+        _ => Script::Other,
+    }
+}
+
+/// Count (clean, mixed) words in `text`. Only words containing non-ASCII letters
+/// count; stray control / replacement characters count as mixed. `expected_latin`
+/// = allowed non-ASCII Latin letters (`None` = any).
+fn score_words(text: &str, expected_latin: Option<&str>) -> (usize, usize) {
     let mut clean = 0usize;
     let mut mixed = 0usize;
     let mut word = String::new();
     let flush = |word: &mut String, clean: &mut usize, mixed: &mut usize| {
         if word.chars().any(|c| !c.is_ascii()) {
-            let ok = if cyrillic {
-                word.chars().all(is_cyr)
-            } else {
-                word.chars().all(|c| c.is_ascii() || LATIN_EXTRA.contains(c))
-            };
-            if ok {
+            let first = word.chars().map(script_of).next().unwrap_or(Script::Other);
+            let one_script = first != Script::Other && word.chars().all(|c| script_of(c) == first);
+            let letters_ok = first != Script::Latin
+                || expected_latin.map_or(true, |set| {
+                    word.chars().all(|c| c.is_ascii() || set.contains(c))
+                });
+            if one_script && letters_ok {
                 *clean += 1;
             } else {
                 *mixed += 1;
@@ -583,7 +599,7 @@ fn score_words(text: &str, cyrillic: bool) -> (usize, usize) {
             word.push(c);
         } else {
             flush(&mut word, &mut clean, &mut mixed);
-            if !c.is_ascii() && c.is_control() {
+            if c == '\u{FFFD}' || (!c.is_ascii() && c.is_control()) {
                 mixed += 1;
             }
         }
@@ -592,45 +608,41 @@ fn score_words(text: &str, cyrillic: bool) -> (usize, usize) {
     (clean, mixed)
 }
 
-fn detect_bom(bytes: &[u8]) -> Option<String> {
+fn detect_bom(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Some("utf-8".to_string());
+        return Some("utf-8");
     }
     if bytes.starts_with(&[0xFF, 0xFE]) {
-        return Some("utf-16le".to_string());
+        return Some("utf-16le");
     }
     if bytes.starts_with(&[0xFE, 0xFF]) {
-        return Some("utf-16be".to_string());
+        return Some("utf-16be");
     }
     None
 }
 
-/// Convert bytes to string with specified encoding
+/// Decode bytes with an encoding id (catalog id or alias). A BOM wins.
 pub fn decode_bytes(data: &[u8], encoding: &str) -> Option<String> {
-    let encoding = match encoding {
-        "UTF-8" => encoding_rs::UTF_8,
-        "WINDOWS-1250" | "CP1250" => encoding_rs::WINDOWS_1250,
-        "WINDOWS-1251" | "CP1251" => encoding_rs::WINDOWS_1251,
-        "ISO-8859-1" | "LATIN1" => encoding_rs::ISO_8859_2,
-        "ISO-8859-2" | "LATIN2" => encoding_rs::ISO_8859_2,
-        _ => encoding_rs::UTF_8,
-    };
-
-    encoding.decode(data).0.into_owned().into()
+    let enc = crate::catalog::encoding_rs_for(encoding);
+    Some(enc.decode(data).0.into_owned())
 }
 
-/// Encode a string to bytes using the specified encoding
+/// Encode a string with an encoding id (catalog id or alias). UTF-16 gets a BOM
+/// (`encoding_rs` only decodes UTF-16, so it is written here).
 pub fn encode_string(text: &str, encoding_name: &str) -> Vec<u8> {
-    let enc = match encoding_name.to_uppercase().as_str() {
-        "WINDOWS-1250" | "CP1250" => encoding_rs::WINDOWS_1250,
-        "WINDOWS-1251" | "CP1251" => encoding_rs::WINDOWS_1251,
-        "ISO-8859-1" | "LATIN1" => encoding_rs::ISO_8859_2,
-        "ISO-8859-2" | "LATIN2" => encoding_rs::ISO_8859_2,
-        _ => return text.as_bytes().to_vec(), // UTF-8 passthrough
-    };
-
-    let (bytes, _, _) = enc.encode(text);
-    bytes.into_owned()
+    let enc = crate::catalog::encoding_rs_for(encoding_name);
+    if enc == encoding_rs::UTF_16LE || enc == encoding_rs::UTF_16BE {
+        let le = enc == encoding_rs::UTF_16LE;
+        let mut out = if le { vec![0xFF, 0xFE] } else { vec![0xFE, 0xFF] };
+        for u in text.encode_utf16() {
+            out.extend_from_slice(&if le { u.to_le_bytes() } else { u.to_be_bytes() });
+        }
+        return out;
+    }
+    if enc == encoding_rs::UTF_8 {
+        return text.as_bytes().to_vec();
+    }
+    enc.encode(text).0.into_owned()
 }
 
 /// Format milliseconds as SRT time format (HH:MM:SS,mmm)
@@ -1388,31 +1400,31 @@ mod encoding_tests {
     #[test]
     fn cp1250_late_non_ascii() {
         let s = srt_with_late_text("Šta ćeš, đače? Čekaj žabu.");
-        assert_eq!(detect(encoding_rs::WINDOWS_1250, &s), "WINDOWS-1250");
+        assert_eq!(detect(encoding_rs::WINDOWS_1250, &s), "cp1250");
     }
 
     #[test]
     fn cp1251_cyrillic() {
         let s = srt_with_late_text("Шта ћеш, ђаче? Чекај жабу. Љубав и њива, џеп.");
-        assert_eq!(detect(encoding_rs::WINDOWS_1251, &s), "WINDOWS-1251");
+        assert_eq!(detect(encoding_rs::WINDOWS_1251, &s), "cp1251");
     }
 
     #[test]
     fn cp1250_short() {
-        assert_eq!(detect(encoding_rs::WINDOWS_1250, "Šta ćeš?"), "WINDOWS-1250");
-        assert_eq!(detect(encoding_rs::WINDOWS_1250, "Gde je đak? Čovek."), "WINDOWS-1250");
+        assert_eq!(detect(encoding_rs::WINDOWS_1250, "Šta ćeš?"), "cp1250");
+        assert_eq!(detect(encoding_rs::WINDOWS_1250, "Gde je đak? Čovek."), "cp1250");
     }
 
     #[test]
     fn iso_8859_2_with_s_and_z() {
-        assert_eq!(detect(encoding_rs::ISO_8859_2, "Šta je žaba? Šuma."), "ISO-8859-2");
+        assert_eq!(detect(encoding_rs::ISO_8859_2, "Šta je žaba? Šuma."), "iso-8859-2");
     }
 
     #[test]
     fn utf8_and_ascii() {
         let s = srt_with_late_text("Šta ćeš, đače?");
-        assert_eq!(detect_subtitle_encoding(s.as_bytes()).encoding, "UTF-8");
-        assert_eq!(detect_subtitle_encoding(b"1\n00:00:01,000 --> 00:00:02,000\nHi\n").encoding, "UTF-8");
+        assert_eq!(detect_subtitle_encoding(s.as_bytes()).encoding, "utf-8");
+        assert_eq!(detect_subtitle_encoding(b"1\n00:00:01,000 --> 00:00:02,000\nHi\n").encoding, "utf-8");
     }
 
     #[test]
@@ -1422,7 +1434,39 @@ mod encoding_tests {
             bytes.extend_from_slice(&u.to_le_bytes());
         }
         let det = detect_subtitle_encoding(&bytes);
+        assert_eq!(det.encoding, "utf-16le");
         assert_eq!(decode_bytes(&bytes, &det.encoding).unwrap(), "Šta ćeš");
+        assert_eq!(encode_string("Šta ćeš", "utf-16le"), bytes);
+    }
+
+    fn v(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn candidates_come_from_preferences() {
+        let s = srt_with_late_text("Gde je đak? Čovek. Šta ćeš?");
+        let bytes = encoding_rs::WINDOWS_1250.encode(&s).0.into_owned();
+        // Windows-1252 shows the same bytes as "Gde je ðak? Èovek." — all Latin,
+        // but not Serbian letters
+        let det = detect_subtitle_encoding_in(&bytes, &v(&["cp1252", "cp1250"]), &v(&["sr", "en"]));
+        assert_eq!(det.encoding, "cp1250");
+        // A French user: "café" in Windows-1252
+        let fr = encoding_rs::WINDOWS_1252.encode("Un café, très bien. Où est-il?").0.into_owned();
+        let det = detect_subtitle_encoding_in(&fr, &v(&["cp1250", "cp1252"]), &v(&["fr"]));
+        assert_eq!(det.encoding, "cp1252");
+        // Tie (no accented letters at all in a non-UTF-8 file): first in the list
+        let det = detect_subtitle_encoding_in(b"Hi \x85", &v(&["cp1251", "cp1250"]), &v(&["en"]));
+        assert_eq!(det.encoding, "cp1251");
+    }
+
+    #[test]
+    fn legacy_roundtrip() {
+        for (id, text) in [("cp1250", "Čovek šiša žabu"), ("cp1251", "Човек"), ("koi8-r", "Привет"),
+            ("iso-8859-2", "Šuma"), ("shift_jis", "日本語")] {
+            assert_eq!(decode_bytes(&encode_string(text, id), id).unwrap(), text, "{id}");
+        }
+        assert_eq!(encode_string("x", "UTF-8"), b"x");
     }
 }
 

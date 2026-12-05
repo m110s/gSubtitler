@@ -1134,25 +1134,22 @@ impl ObjectImpl for GSubtitlerWindow {
         // --- Encoding combo row ---
 
         if let Some(row) = builder.object::<adw::ComboRow>("encoding_combo_row") {
-            let full_names: &[&str] = &[
-                "UTF-8",
-                "Windows-1250 (CP1250)",
-                "Windows-1251 (CP1251)",
-                "ISO-8859-2",
-            ];
+            // Choices = Preferences › Languages › Subtitle Encodings
+            crate::catalog_combo::setup(&row, crate::catalog_combo::CatalogKind::SubtitleEncoding);
             let window_weak = obj.downgrade();
             row.connect_notify_local(Some("selected"), move |row, _| {
-                let idx = row.selected() as usize;
-                row.set_tooltip_text(full_names.get(idx).copied());
+                if crate::catalog_combo::is_reloading() {
+                    return;
+                }
                 if let Some(window) = window_weak.upgrade() {
                     let imp = window.imp();
                     if imp.inhibit_encoding_change.get() {
                         return;
                     }
-                    let enc = crate::utils::combo_index_to_encoding(idx as u32);
+                    let Some(enc) = crate::catalog_combo::selected_id(row) else { return };
                     let path = imp.subtitle_path.borrow().clone();
                     if let Some(path) = path {
-                        window.load_subtitle_forced(&path, Some(enc));
+                        window.load_subtitle_forced(&path, Some(&enc));
                     }
                 }
             });
@@ -2384,11 +2381,8 @@ impl ObjectImpl for GSubtitlerWindow {
             self.osub_search_edit_btn.replace(Some(btn));
         }
         if let Some(label) = builder.object::<gtk::Label>("sidebar_languages_label") {
-            // Initialize from settings
-            let langs = crate::settings::SETTINGS.lock().unwrap().opensubtitles_languages.clone();
-            let display = langs.split(',').map(|s| s.trim().to_uppercase()).collect::<Vec<_>>().join(", ");
-            label.set_label(&display);
             self.sidebar_languages_label.replace(Some(label));
+            obj.update_languages_label();
         }
         if let Some(label) = builder.object::<gtk::Label>("osub_status_label") {
             self.osub_status_label.replace(Some(label));

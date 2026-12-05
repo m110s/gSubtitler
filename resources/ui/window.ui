@@ -125,16 +125,6 @@
                     <child>
                       <object class="AdwComboRow" id="encoding_combo_row">
                         <property name="title">Encoding</property>
-                        <property name="model">
-                          <object class="GtkStringList">
-                            <items>
-                              <item>UTF-8</item>
-                              <item>Windows-1250</item>
-                              <item>Windows-1251</item>
-                              <item>ISO-8859-2</item>
-                            </items>
-                          </object>
-                        </property>
                       </object>
                     </child>
                   </object>

@@ -46,8 +46,18 @@ pub struct AppSettings {
     #[serde(default)]
     pub download_ask_overwrite: bool,
 
+    /// Preferences › Languages: BCP 47 tags in order of preference — which
+    /// subtitle languages are searched (OpenSubtitles, Titlovi) and how the
+    /// results are sorted.
+    pub languages: Vec<String>,
+    /// Preferences › Languages: encodings offered for subtitle files. Detection
+    /// chooses among them; the first one wins when it is not confident.
+    pub subtitle_encodings: Vec<String>,
+
     // OpenSubtitles
     pub opensubtitles_api_key: String,
+    /// Obsolete (moved to `languages` on load, then cleared).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub opensubtitles_languages: String,
 
     // OpenSubtitles — sorting & filtering
@@ -66,7 +76,9 @@ pub struct AppSettings {
     pub titlovi_token: String,
     pub titlovi_token_expires: i64, // Unix timestamp, 0 = no token
     pub titlovi_user_id: i64,
-    pub titlovi_languages: String, // pipe-separated: "Srpski|Hrvatski|Engleski"
+    /// Obsolete (moved to `languages` on load, then cleared).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub titlovi_languages: String,
 
     // Titlovi.com — sorting (3 ordered priorities, each independently toggleable)
     #[serde(default = "default_true")]
@@ -75,8 +87,9 @@ pub struct AppSettings {
     pub titlovi_sort1_mode: String, // "season_pack" | "episode"
     #[serde(default = "default_true")]
     pub titlovi_sort2_enabled: bool,
-    #[serde(default = "default_sort2_first_lang")]
-    pub titlovi_sort2_first_language: String, // "Srpski" | "Cirilica" | "Hrvatski" | "Bosanski" | "Engleski"
+    /// Obsolete ("First language" combo; the order of `languages` decides).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub titlovi_sort2_first_language: String,
     #[serde(default = "default_true")]
     pub titlovi_sort3_enabled: bool,
     #[serde(default = "default_sort3_mode")]
@@ -108,7 +121,6 @@ pub struct AppSettings {
 
 fn default_true() -> bool { true }
 fn default_sort1_mode() -> String { "season_pack".to_string() }
-fn default_sort2_first_lang() -> String { "Srpski".to_string() }
 fn default_sort3_mode() -> String { "date".to_string() }
 fn default_video_timing_offset_ms() -> u32 { 60 }
 
@@ -126,7 +138,12 @@ impl Default for AppSettings {
             vad_threads: 0,
             opensubtitles_api_key: String::new(),
             download_ask_overwrite: false,
-            opensubtitles_languages: "sr,hr,en".to_string(),
+            languages: crate::catalog::DEFAULT_LANGUAGES.iter().map(|s| s.to_string()).collect(),
+            subtitle_encodings: crate::catalog::DEFAULT_SUBTITLE_ENCODINGS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            opensubtitles_languages: String::new(),
             opensub_filter_by_title: true,
             opensub_sort_by_lang: true,
             opensub_first_language: String::new(),
@@ -135,11 +152,11 @@ impl Default for AppSettings {
             titlovi_token: String::new(),
             titlovi_token_expires: 0,
             titlovi_user_id: 0,
-            titlovi_languages: "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string(),
+            titlovi_languages: String::new(),
             titlovi_sort1_enabled: true,
             titlovi_sort1_mode: "season_pack".to_string(),
             titlovi_sort2_enabled: true,
-            titlovi_sort2_first_language: "Srpski".to_string(),
+            titlovi_sort2_first_language: String::new(),
             titlovi_sort3_enabled: true,
             titlovi_sort3_mode: "date".to_string(),
             hwdec: "auto".to_string(),
@@ -152,7 +169,7 @@ impl Default for AppSettings {
             max_subtitle_duration_ms: 6000,
             rename_default_folder: String::new(),
             save_as_format: "srt".to_string(),
-            save_as_encoding: "Windows-1250".to_string(),
+            save_as_encoding: "cp1250".to_string(),
             save_as_line_ending: "CRLF".to_string(),
             sub_font: "Sans".to_string(),
             sub_font_size: 26,
@@ -208,16 +225,36 @@ impl AppSettings {
             eprintln!("{msg}");
             app_log!("{msg}");
         }
-        if !settings.opensub_first_language.is_empty() {
-            settings.migrate_opensub_first_language();
-            settings.save();
-        }
-        if settings.titlovi_languages == "Srpski|Hrvatski|Engleski" {
-            settings.titlovi_languages =
-                "Srpski|Cirilica|Hrvatski|Bosanski|Engleski".to_string();
+        if settings.migrate() {
             settings.save();
         }
         settings
+    }
+
+    /// Bring older settings up to date. Returns true if anything changed.
+    fn migrate(&mut self) -> bool {
+        let before = serde_json::to_string(self).unwrap_or_default();
+        if !self.opensub_first_language.is_empty() {
+            self.migrate_opensub_first_language();
+        }
+        // Two per-service language settings → one list (Preferences › Languages).
+        if !self.opensubtitles_languages.is_empty() || !self.titlovi_languages.is_empty() {
+            self.languages = crate::catalog::migrate_language_lists(
+                &self.opensubtitles_languages,
+                &self.titlovi_languages,
+            );
+        }
+        self.opensubtitles_languages.clear();
+        self.titlovi_languages.clear();
+        self.titlovi_sort2_first_language.clear();
+        self.languages = crate::catalog::sanitize_languages(&self.languages);
+        self.subtitle_encodings = crate::catalog::sanitize_encodings(&self.subtitle_encodings);
+        // "Windows-1250" → "cp1250"
+        self.save_as_encoding = crate::catalog::normalize_encoding(&self.save_as_encoding);
+        if crate::catalog::find_encoding(&self.save_as_encoding).is_none() {
+            self.save_as_encoding = self.subtitle_encodings[0].clone();
+        }
+        serde_json::to_string(self).unwrap_or_default() != before
     }
 
     /// Old "First language" setting → front of the OpenSubtitles language list.
@@ -317,6 +354,22 @@ mod tests {
         assert_eq!(s.opensubtitles_languages, "sr,hr,en");
         assert!(s.opensub_first_language.is_empty());
         assert!(!serde_json::to_string(&s).unwrap().contains("opensub_first_language"));
+    }
+
+    #[test]
+    fn old_language_settings_become_one_list() {
+        let (mut s, _) = AppSettings::from_json_lenient(
+            r#"{"opensubtitles_languages":"sr,hr,en","titlovi_languages":"Srpski|Cirilica|Hrvatski|Bosanski|Engleski",
+                "titlovi_sort2_first_language":"Srpski","save_as_encoding":"Windows-1250"}"#,
+        );
+        assert!(s.migrate());
+        assert_eq!(s.languages, ["sr", "hr", "en", "bs"]);
+        assert_eq!(s.save_as_encoding, "cp1250");
+        assert_eq!(s.subtitle_encodings, ["cp1250", "utf-8", "cp1251", "iso-8859-2"]);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("opensubtitles_languages") && !json.contains("titlovi_languages"));
+        assert!(!s.migrate(), "second run changes nothing");
+        assert!(!AppSettings::default().clone().migrate());
     }
 
     #[test]
