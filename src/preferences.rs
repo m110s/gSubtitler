@@ -623,6 +623,33 @@ fn build_subtitle_page(
 
     font_group.add(&size_row);
 
+    // sub-scale (percent): multiplies Font Size for SRT/VTT and also scales ASS/SSA
+    // dialogue — sub-font-size has no effect on ASS styles
+    let scale_adj = gtk::Adjustment::new(settings.sub_scale as f64, 50.0, 200.0, 5.0, 10.0, 0.0);
+    let scale_row = adw::SpinRow::builder()
+        .title("Scale (%)")
+        .subtitle("Subtitle scale factor, also for ASS/SSA (sub-scale)")
+        .tooltip_text("100% = original size.\nSRT/VTT: multiplies Font Size.\nASS/SSA: scales dialogue (Font Size has no effect there); signs are left unchanged.")
+        .adjustment(&scale_adj)
+        .digits(0)
+        .build();
+
+    {
+        let player = player.clone();
+        scale_row.connect_value_notify(move |row| {
+            let value = row.value().round() as u32;
+            if let Ok(mut s) = SETTINGS.lock() {
+                s.sub_scale = value;
+                s.save();
+            }
+            if let Ok(p) = player.try_borrow() {
+                p.set_property_string("sub-scale", &format!("{:.2}", value as f64 / 100.0));
+            }
+        });
+    }
+
+    font_group.add(&scale_row);
+
     let bold_row = adw::SwitchRow::builder()
         .title("Bold")
         .subtitle("Force bold style on all subtitles (sub-bold)")

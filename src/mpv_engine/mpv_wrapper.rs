@@ -264,6 +264,7 @@ impl MpvWrapper {
             set_opt("sub-auto", "no");
             set_opt("sub-font", &s.sub_font);
             set_opt("sub-font-size", &s.sub_font_size.to_string());
+            set_opt("sub-scale", &format!("{:.2}", s.sub_scale as f64 / 100.0));
             set_opt("sub-bold", if s.sub_bold { "yes" } else { "no" });
             set_opt("sub-italic", if s.sub_italic { "yes" } else { "no" });
             set_opt("sub-border-style", &s.sub_border_style);

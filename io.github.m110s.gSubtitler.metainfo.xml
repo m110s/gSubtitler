@@ -68,6 +68,13 @@
   </supports>
 
   <releases>
+    <release version="1.0.4" date="2026-12-06">
+      <description>
+        <ul>
+          <li>New Preferences › Subtitle › Scale (%) option (mpv sub-scale): resizes subtitles in the video, including ASS/SSA dialogue, which Font Size does not affect</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-05">
       <description>
         <ul>

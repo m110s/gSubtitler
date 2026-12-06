@@ -111,6 +111,9 @@ pub struct AppSettings {
     // Subtitle rendering (via mpv)
     pub sub_font: String,
     pub sub_font_size: u32,
+    /// mpv `sub-scale` in percent (100 = 1.0). Multiplies sub-font-size for text subs and
+    /// also scales ASS/SSA dialogue (sub-ass-override=scale, mpv default), unlike sub-font-size
+    pub sub_scale: u32,
     pub sub_bold: bool,
     pub sub_italic: bool,
     pub sub_border_style: String,
@@ -173,6 +176,7 @@ impl Default for AppSettings {
             save_as_line_ending: "CRLF".to_string(),
             sub_font: "Sans".to_string(),
             sub_font_size: 26,
+            sub_scale: 100,
             sub_bold: false,
             sub_italic: false,
             sub_border_style: "outline-and-shadow".to_string(),
