@@ -68,6 +68,13 @@
   </supports>
 
   <releases>
+    <release version="1.0.5" date="2026-12-06">
+      <description>
+        <ul>
+          <li>The Flatpak now uses the GNOME 50 runtime (GNOME 49 reaches end of life next)</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.4" date="2026-12-06">
       <description>
         <ul>

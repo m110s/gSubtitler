@@ -61,7 +61,7 @@ and OpenSubtitles.
 ## Install (Flatpak)
 
 A Flatpak bundle from the [Releases](https://github.com/m110s/gSubtitler/releases) page. It includes
-mpv, FFmpeg, ONNX Runtime and 7-Zip; the GNOME 49 runtime comes from [Flathub](https://flathub.org).
+mpv, FFmpeg, ONNX Runtime and 7-Zip; the GNOME 50 runtime comes from [Flathub](https://flathub.org).
 
 1. Flatpak with the Flathub repository — already there on most distributions; if not, see
    [flathub.org/setup](https://flathub.org/setup) or add Flathub with:
