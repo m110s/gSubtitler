@@ -37,6 +37,8 @@ and OpenSubtitles.
 - **Your languages and encodings** — *Preferences › Languages* holds ordered lists of subtitle
   languages (any ISO 639 language or BCP 47 tag) and encodings; the order decides the search,
   the sorting of results and the encoding detection.
+- **Keyboard shortcuts** for the menu and the player (Space, arrows to seek, A / S for tracks);
+  *Keyboard Shortcuts* (Ctrl+?) lists them all.
 
 ## Screenshots
 

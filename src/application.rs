@@ -132,13 +132,27 @@ impl GSubtitlerApplication {
             })
             .build();
 
-        self.add_action_entries([preferences_action, about_action, quit_action]);
+        let shortcuts_action = gio::ActionEntry::builder("shortcuts")
+            .activate(move |app: &Self, _, _| {
+                app.show_shortcuts();
+            })
+            .build();
+
+        self.add_action_entries([preferences_action, about_action, quit_action, shortcuts_action]);
     }
 
     fn setup_accels(&self) {
+        // Spisak u show_shortcuts() mora da prati ove prečice
         self.set_accels_for_action("app.preferences", &["<primary>comma"]);
         self.set_accels_for_action("app.quit", &["<primary>q"]);
-        self.set_accels_for_action("win.open", &["<primary>o"]);
+        self.set_accels_for_action("app.shortcuts", &["<primary>question"]);
+        self.set_accels_for_action("win.open-video", &["<primary>o"]);
+        self.set_accels_for_action("win.open-subtitle", &["<primary><shift>o"]);
+        self.set_accels_for_action("win.save", &["<primary>s"]);
+        self.set_accels_for_action("win.save-as", &["<primary><shift>s"]);
+        self.set_accels_for_action("win.close-video", &["<primary>w"]);
+        self.set_accels_for_action("win.rename-subtitles", &["<primary><shift>r"]);
+        self.set_accels_for_action("win.toggle-logs", &["<primary>l"]);
     }
 
     fn load_css(&self) {
@@ -159,6 +173,55 @@ impl GSubtitlerApplication {
             let player = window.imp().player.clone();
             crate::preferences::show_preferences(window, player);
         }
+    }
+
+    /// Prozor "Keyboard Shortcuts" (Ctrl+?) — AdwShortcutsDialog (libadwaita 1.8)
+    fn show_shortcuts(&self) {
+        let Some(ref window) = *self.imp().window.borrow() else { return };
+        let dialog = adw::ShortcutsDialog::new();
+
+        let section = |title: &str, items: &[(&str, &str)]| {
+            let section = adw::ShortcutsSection::new(Some(title));
+            for (name, accel) in items {
+                section.add(adw::ShortcutsItem::new(name, accel));
+            }
+            section
+        };
+
+        dialog.add(section("Files", &[
+            ("Open Video", "<Control>o"),
+            ("Open Subtitle", "<Shift><Control>o"),
+            ("Save Subtitle", "<Control>s"),
+            ("Save Subtitle As", "<Shift><Control>s"),
+            ("Close Video", "<Control>w"),
+        ]));
+        // Tasteri plejera se obrađuju u window/imp.rs (EventControllerKey, capture faza)
+        dialog.add(section("Player", &[
+            ("Play / Pause", "space"),
+            ("Back / Forward 1 s", "Left Right"),
+            ("Back / Forward 5 s", "<Shift>Left <Shift>Right"),
+            ("Back / Forward 100 ms", "<Control>Left <Control>Right"),
+            ("Audio Track", "a"),
+            ("Subtitle Track", "s"),
+            ("Video Stats", "<Shift>i"),
+            ("Toggle Sidebar", "F9"),
+        ]));
+        dialog.add(section("Tools", &[
+            ("Rename Subtitle Files", "<Shift><Control>r"),
+            ("Logs", "<Control>l"),
+        ]));
+        dialog.add(section("Subtitle List", &[
+            ("Edit Subtitle", "F2"),
+            ("Delete Subtitle", "Delete"),
+        ]));
+        dialog.add(section("General", &[
+            ("Main Menu", "F10"),
+            ("Preferences", "<Control>comma"),
+            ("Keyboard Shortcuts", "<Control>question"),
+            ("Quit", "<Control>q"),
+        ]));
+
+        dialog.present(Some(window));
     }
 
     fn show_about(&self) {

@@ -27,13 +27,13 @@
             <child type="start">
               <object class="GtkButton" id="log_button">
                 <property name="icon-name">gsubtitler-log-symbolic</property>
-                <property name="tooltip-text">Log</property>
+                <property name="tooltip-text">Logs (Ctrl+L)</property>
               </object>
             </child>
             <child type="start">
               <object class="GtkButton" id="rename_button">
                 <property name="icon-name">gsubtitler-rename-sub-symbolic</property>
-                <property name="tooltip-text">Rename subtitle files</property>
+                <property name="tooltip-text">Rename Subtitle Files (Ctrl+Shift+R)</property>
               </object>
             </child>
             <child type="end">
@@ -41,7 +41,8 @@
                 <property
                                     name="icon-name"
                                 >gsubtitler-open-menu-symbolic</property>
-                <property name="tooltip-text">Menu</property>
+                <property name="tooltip-text">Main Menu (F10)</property>
+                <property name="primary">true</property>
                 <property name="menu-model">primary_menu</property>
               </object>
             </child>
@@ -1100,7 +1101,7 @@
                         <property
                                                             name="icon-name"
                                                         >gsubtitler-toggle-sidebar-symbolic</property>
-                        <property name="tooltip-text">Toggle Sidebar</property>
+                        <property name="tooltip-text">Toggle Sidebar (F9)</property>
                       </object>
                     </child>
                     <child type="start">
@@ -1242,7 +1243,7 @@
                                                                                 >mpvg-audio-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >Audio track</property>
+                                                                                >Audio Track (A)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1270,7 +1271,7 @@
                                                                                 >gsubtitler-seek-back-5s-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >-5s</property>
+                                                                                >-5s (Shift+←)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1287,7 +1288,7 @@
                                                                                 >gsubtitler-seek-backward-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >-1s</property>
+                                                                                >-1s (←)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1304,7 +1305,7 @@
                                                                                 >gsubtitler-seek-back-100ms-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >-100ms</property>
+                                                                                >-100ms (Ctrl+←)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1322,7 +1323,7 @@
                                                                                 >gsubtitler-play-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >Play/Pause</property>
+                                                                                >Play/Pause (Space)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1340,7 +1341,7 @@
                                                                                 >gsubtitler-seek-fwd-100ms-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >+100ms</property>
+                                                                                >+100ms (Ctrl+→)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1357,7 +1358,7 @@
                                                                                 >gsubtitler-seek-forward-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >+1s</property>
+                                                                                >+1s (→)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1374,7 +1375,7 @@
                                                                                 >gsubtitler-seek-fwd-5s-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >+5s</property>
+                                                                                >+5s (Shift+→)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1401,7 +1402,7 @@
                                                                                 >gsubtitler-subtitles-symbolic</property>
                                         <property
                                                                                     name="tooltip-text"
-                                                                                >Subtitle track</property>
+                                                                                >Subtitle Track (S)</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -1923,6 +1924,16 @@
     </section>
     <section>
       <item>
+        <attribute name="label">_Rename Subtitle Files…</attribute>
+        <attribute name="action">win.rename-subtitles</attribute>
+      </item>
+      <item>
+        <attribute name="label">_Logs</attribute>
+        <attribute name="action">win.toggle-logs</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
         <attribute name="label">_Preferences</attribute>
         <attribute name="action">app.preferences</attribute>
       </item>
@@ -1930,7 +1941,7 @@
     <section>
       <item>
         <attribute name="label">_Keyboard Shortcuts</attribute>
-        <attribute name="action">win.show-help-overlay</attribute>
+        <attribute name="action">app.shortcuts</attribute>
       </item>
       <item>
         <attribute name="label">_About gSubtitler</attribute>

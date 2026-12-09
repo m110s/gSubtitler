@@ -68,6 +68,16 @@
   </supports>
 
   <releases>
+    <release version="1.0.6" date="2026-12-09">
+      <description>
+        <ul>
+          <li>Keyboard shortcuts for every menu item and the player buttons (Space, arrows for seeking, A / S for audio and subtitle tracks), listed in the new Keyboard Shortcuts window (Ctrl+?)</li>
+          <li>Rename Subtitle Files and Logs are now also in the main menu</li>
+          <li>Ctrl+O and Ctrl+S work again</li>
+          <li>ASS/SSA and MicroDVD (.sub) files can be opened with gSubtitler from the file manager</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.5" date="2026-12-06">
       <description>
         <ul>

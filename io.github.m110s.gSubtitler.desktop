@@ -7,6 +7,6 @@ Icon=io.github.m110s.gSubtitler
 Exec=gsubtitler %U
 Terminal=false
 Categories=AudioVideo;Video;GTK;
-MimeType=application/x-subrip;application/x-ass;application/x-ssa;text/vtt;video/mp4;video/x-matroska;video/x-msvideo;video/quicktime;video/webm;video/mpeg;video/x-flv;
+MimeType=application/x-subrip;text/x-ssa;text/vtt;text/x-microdvd;video/mp4;video/matroska;video/x-matroska;video/vnd.avi;video/x-msvideo;video/quicktime;video/webm;video/mpeg;video/mp2t;video/x-flv;video/x-ms-wmv;video/ogg;
 Keywords=subtitle;editor;srt;sync;video;
 StartupNotify=true

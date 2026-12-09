@@ -1071,10 +1071,12 @@ impl ObjectImpl for GSubtitlerWindow {
 
         // --- Sidebar widgets ---
 
+        // Logs: akcija `win.toggle-logs` (dugme, hamburger meni, Ctrl+L) — otvara / zatvara panel
         if let Some(btn) = builder.object::<gtk::Button>("log_button") {
             let log_split = self.log_split_view.borrow().clone();
             let log_tv = self.log_text_view.borrow().clone();
-            btn.connect_clicked(move |_| {
+            let logs_action = gio::SimpleAction::new("toggle-logs", None);
+            logs_action.connect_activate(move |_, _| {
                 if let Some(ref split) = log_split {
                     let showing = split.shows_sidebar();
                     split.set_show_sidebar(!showing);
@@ -1086,13 +1088,18 @@ impl ObjectImpl for GSubtitlerWindow {
                     }
                 }
             });
+            obj.add_action(&logs_action);
+            btn.set_action_name(Some("win.toggle-logs"));
             self.log_button.replace(Some(btn));
         }
 
+        // Rename Subtitle Files: akcija `win.rename-subtitles` (dugme, hamburger meni,
+        // Ctrl+Shift+R) — otvara panel, drugi put ga zatvara
         if let Some(btn) = builder.object::<gtk::Button>("rename_button") {
             let rename_split = self.rename_split_view.borrow().clone();
             let obj_weak = obj.downgrade();
-            btn.connect_clicked(move |_| {
+            let rename_action = gio::SimpleAction::new("rename-subtitles", None);
+            rename_action.connect_activate(move |_, _| {
                 let Some(ref split) = rename_split else { return };
                 if split.shows_sidebar() {
                     split.set_show_sidebar(false);
@@ -1124,6 +1131,8 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
                 split.set_show_sidebar(true);
             });
+            obj.add_action(&rename_action);
+            btn.set_action_name(Some("win.rename-subtitles"));
             self.rename_button.replace(Some(btn));
         }
 
@@ -1203,6 +1212,96 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             self.info_button.replace(Some(btn));
+        }
+
+        // Player shortcuts: each key "clicks" the existing button, so behaviour (and the
+        // disabled state without a video) stays the same. Capture phase, so Space/arrows
+        // work while the subtitle list or a button has focus — but keys are left alone
+        // while typing (entries, the subtitle text view), inside dialogs (Preferences,
+        // alerts) and, for arrows, in widgets that use them (other sliders, tab switchers).
+        // The list in application.rs show_shortcuts() must follow these keys.
+        {
+            use gtk::gdk::{Key, ModifierType};
+            let btn = |id: &str| builder.object::<gtk::Button>(id);
+            let play = btn("play_pause_btn");
+            let back_5s = btn("seek_back_5s_btn");
+            let back_1s = btn("seek_back_1s_btn");
+            let back_100ms = btn("seek_back_100ms_btn");
+            let fwd_100ms = btn("seek_fwd_100ms_btn");
+            let fwd_1s = btn("seek_fwd_1s_btn");
+            let fwd_5s = btn("seek_fwd_5s_btn");
+            let stats = btn("info_button");
+            let sidebar = btn("toggle_sidebar_button");
+            let audio_tracks = builder.object::<gtk::MenuButton>("audio_track_button");
+            let subtitle_tracks = builder.object::<gtk::MenuButton>("subtitle_track_button");
+            let position_scale = builder.object::<gtk::Scale>("position_scale");
+
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let obj_weak = obj.downgrade();
+            keys.connect_key_pressed(move |_, key, _, state| {
+                let Some(win) = obj_weak.upgrade() else { return glib::Propagation::Proceed };
+                let mods = state & (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK
+                    | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
+
+                if let Some(focus) = gtk::prelude::RootExt::focus(&win) {
+                    let typing = focus.is::<gtk::Editable>()
+                        || focus.is::<gtk::TextView>()
+                        || focus.ancestor(adw::Dialog::static_type()).is_some();
+                    if typing {
+                        return glib::Propagation::Proceed;
+                    }
+                    let is_arrow = matches!(key, Key::Left | Key::Right);
+                    let uses_arrows = (focus.is::<gtk::Range>()
+                        && position_scale.as_ref().map_or(true, |s| focus != *s.upcast_ref::<gtk::Widget>()))
+                        || focus.ancestor(adw::ToggleGroup::static_type()).is_some()
+                        || focus.ancestor(adw::InlineViewSwitcher::static_type()).is_some();
+                    if is_arrow && uses_arrows {
+                        return glib::Propagation::Proceed;
+                    }
+                }
+
+                let none = mods.is_empty();
+                let shift = mods == ModifierType::SHIFT_MASK;
+                let ctrl = mods == ModifierType::CONTROL_MASK;
+                let target: Option<&gtk::Button> = match key {
+                    Key::space if none => play.as_ref(),
+                    Key::Left if none => back_1s.as_ref(),
+                    Key::Right if none => fwd_1s.as_ref(),
+                    Key::Left if shift => back_5s.as_ref(),
+                    Key::Right if shift => fwd_5s.as_ref(),
+                    Key::Left if ctrl => back_100ms.as_ref(),
+                    Key::Right if ctrl => fwd_100ms.as_ref(),
+                    Key::i | Key::I if shift => stats.as_ref(),
+                    Key::F9 if none => sidebar.as_ref(),
+                    Key::a | Key::A if none => {
+                        if let Some(b) = audio_tracks.as_ref().filter(|b| b.is_sensitive()) {
+                            b.popup();
+                            return glib::Propagation::Stop;
+                        }
+                        None
+                    }
+                    Key::s | Key::S if none => {
+                        if let Some(b) = subtitle_tracks.as_ref().filter(|b| b.is_sensitive()) {
+                            b.popup();
+                            return glib::Propagation::Stop;
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                match target {
+                    Some(b) if b.is_sensitive() => {
+                        b.emit_clicked();
+                        glib::Propagation::Stop
+                    }
+                    // Known key but the button is disabled (no video): swallow Space and
+                    // arrows anyway, so they don't move focus around the window instead
+                    Some(_) => glib::Propagation::Stop,
+                    None => glib::Propagation::Proceed,
+                }
+            });
+            obj.add_controller(keys);
         }
 
         if let Some(btn) = builder.object::<gtk::MenuButton>("video_recent_btn") {
