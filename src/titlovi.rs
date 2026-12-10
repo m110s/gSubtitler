@@ -875,12 +875,13 @@ pub fn clean_query(raw: &str) -> String {
         )
         .unwrap()
     });
-    // "WEB" / streaming-service tags are title words too ("Charlotte's Web"), so they
-    // only count right after the year: "Tenet.2020.WEB.h264" (Titlovi finds nothing
-    // for "Tenet 2020 WEB"; resolution, the usual cut point, is missing here).
+    // "WEB" / streaming-service and edition tags are title words too ("Charlotte's
+    // Web", "Uncut Gems", "IMAX: Hubble 3D"), so they only count right after the
+    // year: "Tenet.2020.WEB.h264" (Titlovi finds nothing for "Tenet 2020 WEB"),
+    // "Limitless.2011.Unrated.Extended-Cut" (nothing for "Limitless 2011 Unrated").
     static AFTER_YEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
-            r"(?i)(?:^|[^a-z0-9])(?:19|20)\d{2}[^a-z0-9]+(web|amzn|nf|dsnp|dsny|hmax|atvp|hulu|pcok|itunes)(?:[^a-z0-9]|$)",
+            r"(?i)(?:^|[^a-z0-9])(?:19|20)\d{2}[^a-z0-9]+(web|amzn|nf|dsnp|dsny|hmax|atvp|hulu|pcok|itunes|unrated|uncut|uncensored|remastered|restored|imax|criterion|limited|internal|final[^a-z0-9]?cut|special[^a-z0-9]?edition|collectors|anniversary|open[^a-z0-9]?matte|dc)(?:[^a-z0-9]|$)",
         )
         .unwrap()
     });
@@ -1190,6 +1191,12 @@ mod clean_query_tests {
         assert_eq!(clean_query("Tenet.2020.AMZN.WEB-DL.DDP5.1"), "Tenet 2020");
         assert_eq!(clean_query("Charlottes.Web.2006.1080p.BluRay"), "Charlottes Web 2006");
         assert_eq!(clean_query("Show.S01E01.NF.WEB.h264"), "Show S01E01 NF WEB");
+        assert_eq!(clean_query("Limitless.2011.Unrated.Extended-Cut.4K.UHD.BluRay.DTS.H265-MassModz"), "Limitless 2011");
+        assert_eq!(clean_query("Limitless (2011) UNRATED 720p"), "Limitless 2011");
+        assert_eq!(clean_query("Aliens.1986.Special.Edition.Remastered.1080p"), "Aliens 1986");
+        assert_eq!(clean_query("Blade.Runner.1982.Final.Cut.2160p"), "Blade Runner 1982");
+        assert_eq!(clean_query("Uncut.Gems.2019.1080p.WEBRip"), "Uncut Gems 2019");
+        assert_eq!(clean_query("Limitless.2011.DC.1080p"), "Limitless 2011");
     }
 }
 
