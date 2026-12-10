@@ -300,10 +300,17 @@ pub fn find_fps(subs: &SubTimes, sp: &SpeechMap) -> Option<GlobalSync> {
     if subs.len() < 10 {
         return None;
     }
-    FPS_PAIRS
-        .iter()
-        .map(|&(from, to, label)| global_for_scale(subs, sp, to / from, label))
-        .max_by(|a, b| a.score.partial_cmp(&b.score).unwrap())
+    // Independent searches over ±300 s each: one thread per pair (1.6 s → 0.25 s
+    // on a 2 h film with 2700 lines).
+    std::thread::scope(|s| {
+        let handles: Vec<_> = FPS_PAIRS
+            .iter()
+            .map(|&(from, to, label)| s.spawn(move || global_for_scale(subs, sp, to / from, label)))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>()
+    })
+    .into_iter()
+    .max_by(|a, b| a.score.partial_cmp(&b.score).unwrap())
 }
 
 /// Piecewise result plus the numbers used to decide whether it is worth it.
@@ -411,7 +418,9 @@ fn piecewise_for_scale(
             .map(|&o| (o, (a..b).map(|i| sc.score(i, o as f64)).sum::<f64>()))
             .fold((base, f64::MIN), |acc, x| if x.1 > acc.1 { x } else { acc })
     };
-    let single = best_single(0, subs.len(), i64::MIN, i64::MAX).1;
+    // `base` is already the best single offset of this scale (±300 s search), so
+    // only its neighbourhood is scored; the whole range took as long as the DP.
+    let single = best_single(0, subs.len(), base - 2_000, base + 2_000).1;
 
     // Merge tiny segments (< 20 lines) and near-equal neighbours (< 0.5 s).
     loop {
@@ -487,8 +496,11 @@ pub fn find_piecewise(
     if subs.len() < 60 {
         return None;
     }
-    let plain = piecewise_for_scale(subs, sp, 1.0, "", offset.offset_ms);
-    let scaled = fps.and_then(|f| piecewise_for_scale(subs, sp, f.scale, &f.fps_label, f.offset_ms));
+    let (plain, scaled) = std::thread::scope(|s| {
+        let scaled = s.spawn(|| fps.and_then(|f| piecewise_for_scale(subs, sp, f.scale, &f.fps_label, f.offset_ms)));
+        let plain = piecewise_for_scale(subs, sp, 1.0, "", offset.offset_ms);
+        (plain, scaled.join().unwrap())
+    });
     let pick = match (plain, scaled) {
         (Some(p), Some(s)) => {
             if s.1 > p.1 * 1.03 { s } else { p }
