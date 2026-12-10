@@ -28,8 +28,10 @@ const GAP_CAP_MS: f64 = 5000.0;
 const JUMP_MIN_GAP_MS: f64 = 1000.0;
 /// Penalty for each offset change (seconds of coverage score).
 const JUMP_PENALTY: f64 = 8.0;
-/// Piecewise search range around the global offset.
-const PIECEWISE_RANGE_MS: i64 = 20_000;
+/// Piecewise search range around the global offset. As wide as the global search:
+/// an extended cut adds scenes along the film (Limitless Extended: +1 s → +50 s), so
+/// later parts can be far from the global (average) offset; ±20 s cut that off.
+const PIECEWISE_RANGE_MS: i64 = 300_000;
 const PIECEWISE_STEP_MS: i64 = 100;
 /// Global search range.
 const GLOBAL_RANGE_MS: i64 = 300_000;
@@ -78,7 +80,8 @@ impl SpeechMap {
             }
         }
         let mean = sp.iter().sum::<f64>() / n as f64;
-        let pad = ((GLOBAL_RANGE_MS + 120_000) as f64 / RES_MS) as i64;
+        // Covers the farthest piecewise offset (global ± piecewise range) + a margin.
+        let pad = ((GLOBAL_RANGE_MS + PIECEWISE_RANGE_MS + 120_000) as f64 / RES_MS) as i64;
         // Outside the audio counts as silence (−mean), not as neutral 0: with zero
         // padding, lines over a quiet stretch the VAD missed (E22 cold open) scored
         // better shifted off the start of the video than anywhere inside it, so
@@ -307,7 +310,7 @@ pub fn find_fps(subs: &SubTimes, sp: &SpeechMap) -> Option<GlobalSync> {
 #[derive(Debug, Clone)]
 pub struct PiecewiseFound {
     pub result: PiecewiseResult,
-    /// DP total / best single offset at the same scale (1.0 = no gain).
+    /// DP total / best global result (offset or FPS, any scale; 1.0 = no gain).
     pub gain: f64,
 }
 
@@ -401,13 +404,14 @@ fn piecewise_for_scale(
         .collect();
     let (mut segs, total) = dp_segments(&sc, &offs);
 
-    // Best single offset over a range of subtitles.
-    let best_single = |a: usize, b: usize| -> (i64, f64) {
+    // Best single offset over a range of subtitles, among offsets in [lo, hi].
+    let best_single = |a: usize, b: usize, lo: i64, hi: i64| -> (i64, f64) {
         offs.iter()
+            .filter(|&&o| o >= lo && o <= hi)
             .map(|&o| (o, (a..b).map(|i| sc.score(i, o as f64)).sum::<f64>()))
             .fold((base, f64::MIN), |acc, x| if x.1 > acc.1 { x } else { acc })
     };
-    let single = best_single(0, subs.len()).1;
+    let single = best_single(0, subs.len(), i64::MIN, i64::MAX).1;
 
     // Merge tiny segments (< 20 lines) and near-equal neighbours (< 0.5 s).
     loop {
@@ -428,7 +432,10 @@ fn piecewise_for_scale(
             if b - a < 20 || (segs[j].2 - o).abs() < 500 {
                 let (lo, hi) = (i.min(j), i.max(j));
                 let (sa, sb) = (segs[lo].0, segs[hi].1);
-                let (off, _) = best_single(sa, sb);
+                // The merged offset lies around the two parts' offsets; searching
+                // the whole ±300 s for every merge would be slow.
+                let (oa, ob) = (segs[lo].2.min(segs[hi].2), segs[lo].2.max(segs[hi].2));
+                let (off, _) = best_single(sa, sb, oa - 1_000, ob + 1_000);
                 segs.splice(lo..=hi, [(sa, sb, off)]);
                 merged = true;
                 break;
@@ -491,7 +498,14 @@ pub fn find_piecewise(
         (None, None) => return None,
     };
     let (result, total, single) = pick;
-    Some(PiecewiseFound { result, gain: if single > 0.0 { total / single } else { 0.0 } })
+    // Gain against the best global result of any scale, not just the same scale:
+    // DP at a wrong FPS scale beats that scale's single offset by a lot while
+    // still being worse than the plain offset (Limitless UNRATED: "+37 %").
+    let best_global = [Some(single), Some(offset.score), fps.map(|f| f.score)]
+        .into_iter()
+        .flatten()
+        .fold(f64::MIN, f64::max);
+    Some(PiecewiseFound { result, gain: if best_global > 0.0 { total / best_global } else { 0.0 } })
 }
 
 /// Keep at least `min_gap` ms between lines where a piecewise boundary moved them
@@ -591,6 +605,25 @@ mod tests {
         }
         assert!(pw.gain > 1.15);
         assert!(pw.result.match_ratio > off.match_ratio + 0.05);
+    }
+
+    #[test]
+    fn finds_extended_cut_far_from_global_offset() {
+        // Theatrical subtitle on an extended cut: added scenes push later parts
+        // +18 s, +36 s, +54 s (Limitless: +1 s → +50 s). With the old ±20 s range
+        // around the global offset the last parts were out of reach.
+        let subs = make_subs(400);
+        let step = |i: usize| -> i64 { 1_000 + 18_000 * (i / 100) as i64 };
+        let sp = SpeechMap::new(&speech(&subs, 1.0, step)).unwrap();
+        let off = find_offset(&subs, &sp).unwrap();
+        let pw = find_piecewise(&subs, &sp, &off, None).unwrap();
+        let segs = &pw.result.segments;
+        assert_eq!(segs.len(), 4, "{segs:?}");
+        for (k, s) in segs.iter().enumerate() {
+            assert_eq!(s.sub_start_idx, k * 100);
+            assert!((s.offset_ms - (step(k * 100) + 100)).abs() <= 100, "{segs:?}");
+        }
+        assert!(pw.gain > 1.15);
     }
 
     #[test]
