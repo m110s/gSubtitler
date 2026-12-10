@@ -68,6 +68,17 @@
   </supports>
 
   <releases>
+    <release version="1.0.7" date="2026-12-10">
+      <description>
+        <ul>
+          <li>Auto sync finds the dialogue in 5.1 and 7.1 films much better: audio analysis listens to the centre channel instead of a downmix full of music and effects</li>
+          <li>Piecewise sync now also fixes long extended cuts (shifts up to ±5 minutes) and is recommended more reliably</li>
+          <li>Find is about four times faster on long films</li>
+          <li>"% match" explained in a tooltip</li>
+          <li>Subtitle search ignores edition tags such as Unrated or Extended Cut after the year</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.6" date="2026-12-09">
       <description>
         <ul>
