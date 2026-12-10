@@ -607,22 +607,41 @@ pub struct ZipEntry {
     pub selected: bool,
 }
 
-/// Group entries by season key. Returns Some(map) only when ≥2 distinct
-/// seasons are detected from S##E## episode_keys. Map: season_num → entry indices.
+/// A multi-season ZIP grouped for the picker tree.
+#[derive(Debug, Default, PartialEq)]
+pub struct SeasonGroups {
+    /// Season number → entry indices.
+    pub seasons: std::collections::BTreeMap<u32, Vec<usize>>,
+    /// Entries with no season in their name. The picker must show them too: they
+    /// used to be left out of the tree while staying selected, so Extract wrote a
+    /// file nobody saw (A Touch of Frost "S08.Benefit Of The Doubt - 1. i 2.
+    /// deo.srt" extracted along with season 1).
+    pub other: Vec<usize>,
+}
+
+/// Group entries by season. Returns Some only when ≥2 distinct seasons are found.
+/// The season comes from the S##E## episode key, or else from the name alone
+/// ("S08.Title", "Season 8", "Sezona 8") for files without an episode number.
 /// Used to render multi-season ZIPs (e.g. "Sve sezone" packs) as a tree.
-pub fn group_by_season(entries: &[ZipEntry]) -> Option<std::collections::BTreeMap<u32, Vec<usize>>> {
-    let mut groups: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
-    let re = regex::Regex::new(r"(?i)^S(\d{1,2})E\d{1,3}$").unwrap();
+pub fn group_by_season(entries: &[ZipEntry]) -> Option<SeasonGroups> {
+    let mut g = SeasonGroups::default();
+    let key = regex::Regex::new(r"(?i)^S(\d{1,2})E\d{1,3}$").unwrap();
+    let name = regex::Regex::new(r"(?i)(?:^|[^a-z0-9])(?:S|Season[ ._-]?|Sezona[ ._-]?)(\d{1,2})(?:[^0-9]|$)").unwrap();
     for (i, e) in entries.iter().enumerate() {
-        if let Some(c) = re.captures(&e.episode_key) {
-            let s = c[1].parse::<u32>().unwrap_or(0);
-            groups.entry(s).or_default().push(i);
+        let base = basename(&e.filename);
+        let season = key
+            .captures(&e.episode_key)
+            .or_else(|| name.captures(&base))
+            .and_then(|c| c[1].parse::<u32>().ok());
+        match season {
+            Some(s) => g.seasons.entry(s).or_default().push(i),
+            None => g.other.push(i),
         }
     }
-    if groups.len() < 2 {
+    if g.seasons.len() < 2 {
         return None;
     }
-    Some(groups)
+    Some(g)
 }
 
 pub fn analyze_zip_entries(files: Vec<(String, Vec<u8>)>) -> (ZipContents, Vec<ZipEntry>) {
@@ -1202,6 +1221,34 @@ mod clean_query_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn season_groups_keep_files_without_episode() {
+        let e = |name: &str, key: &str| ZipEntry {
+            filename: name.into(),
+            bytes: Vec::new(),
+            episode_key: key.into(),
+            variant: String::new(),
+            selected: true,
+        };
+        let entries = vec![
+            e("S01.E1.Care and protection.srt", "S01E01"),
+            e("S01.E2.Not with kindness.srt", "S01E02"),
+            e("S02.E1.Nothing to hide.srt", "S02E01"),
+            e("S08.Benefit Of The Doubt - 1. i 2. deo.srt", ""),
+            e("Season 9 - Held in trust.srt", ""),
+            e("Readme.srt", ""),
+            e("Specials.srt", ""),
+        ];
+        let g = group_by_season(&entries).unwrap();
+        assert_eq!(g.seasons.get(&1), Some(&vec![0, 1]));
+        assert_eq!(g.seasons.get(&2), Some(&vec![2]));
+        assert_eq!(g.seasons.get(&8), Some(&vec![3]));
+        assert_eq!(g.seasons.get(&9), Some(&vec![4]));
+        assert_eq!(g.other, vec![5, 6]);
+        // One season only: no tree.
+        assert!(group_by_season(&entries[..2]).is_none());
+    }
+
     use super::*;
 
     fn res(release: &str, title: &str) -> TitloviResult {
