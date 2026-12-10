@@ -2377,21 +2377,38 @@ impl GSubtitlerWindow {
                     .first()
                     .filter(|s| !s.fps_label.is_empty())
                     .map_or(String::new(), |s| format!(", {}", s.fps_label));
+                let left_out: usize = r.dropped.iter().map(|d| d.1 - d.0).sum();
+                let left_out_note = if left_out > 0 {
+                    format!(" · {left_out} line{} don’t fit", if left_out == 1 { "" } else { "s" })
+                } else {
+                    String::new()
+                };
                 if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
                     row.set_subtitle(&format!(
-                        "{} → {}{}\n{}% match",
+                        "{} → {}{}\n{}% match{}",
                         fmt_secs(first),
                         fmt_secs(last),
                         scale_note,
-                        pct(r.match_ratio)
+                        pct(r.match_ratio),
+                        left_out_note
                     ));
+                    if left_out > 0 {
+                        row.set_tooltip_text(Some(&format!(
+                            "{left_out} line{} from {} scene{} have no place in this video \
+                             (scenes cut from a longer version, or out of order). Apply lists \
+                             them and asks whether to remove them.\n\n{MATCH_TIP}",
+                            if left_out == 1 { "" } else { "s" },
+                            r.dropped.len(),
+                            if r.dropped.len() == 1 { "" } else { "s" },
+                        )));
+                    }
                 }
                 if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
                     lbl.set_label(&format!("{} parts", r.segments.len()));
                 }
                 app_log!(
-                    "[auto-sync] piecewise: {} segments, gain {:.0}%, match {:.1}%",
-                    r.segments.len(), (pw.gain - 1.0) * 100.0, r.match_ratio * 100.0
+                    "[auto-sync] piecewise: {} segments, gain {:.0}%, match {:.1}%, {} lines don't fit {:?}",
+                    r.segments.len(), (pw.gain - 1.0) * 100.0, r.match_ratio * 100.0, left_out, r.dropped
                 );
                 for (i, seg) in r.segments.iter().enumerate() {
                     app_log!(
@@ -2460,18 +2477,12 @@ impl GSubtitlerWindow {
                 self.show_toast("No piecewise result — click Find first");
                 return;
             };
-
-            {
-                let mut entries = imp.subtitle_entries.borrow_mut();
-                utils::apply_piecewise_result(&mut entries, &pw);
-                crate::autosync::fix_boundary_overlaps(&mut entries, &pw, utils::MIN_GAP_MS);
+            if pw.dropped.is_empty() {
+                self.apply_piecewise_now(&pw, false);
+            } else {
+                self.confirm_left_out_lines(pw);
             }
-
-            toast_msg = format!(
-                "Piecewise sync applied: {} segments → {} subtitles",
-                pw.segments.len(),
-                imp.subtitle_entries.borrow().len()
-            );
+            return;
         } else if use_fps {
             let fps = imp.auto_sync_fps_result.borrow().clone();
             let Some(fps) = fps else {
@@ -2515,6 +2526,141 @@ impl GSubtitlerWindow {
             }
         }
 
+        self.finish_auto_sync_apply(&toast_msg, false);
+    }
+
+    /// Piecewise Apply; left-out lines are removed when `remove_dropped`.
+    fn apply_piecewise_now(&self, pw: &utils::PiecewiseResult, remove_dropped: bool) {
+        let imp = self.imp();
+        if remove_dropped {
+            let entries = imp.subtitle_entries.borrow();
+            for &(a, b) in &pw.dropped {
+                for e in entries.iter().take(b).skip(a) {
+                    app_log!(
+                        "[auto-sync] removed #{} {}: {}",
+                        e.index,
+                        utils::format_srt_time(e.start_ms),
+                        e.text.replace('\n', " | ")
+                    );
+                }
+            }
+        }
+        let removed = {
+            let mut entries = imp.subtitle_entries.borrow_mut();
+            crate::autosync::apply_piecewise(&mut entries, pw, remove_dropped, utils::MIN_GAP_MS)
+        };
+        let n = imp.subtitle_entries.borrow().len();
+        let msg = if removed > 0 {
+            format!(
+                "Piecewise sync applied: {} parts, {} line{} removed → {} subtitles",
+                pw.segments.len(), removed, if removed == 1 { "" } else { "s" }, n
+            )
+        } else {
+            format!("Piecewise sync applied: {} segments → {} subtitles", pw.segments.len(), n)
+        };
+        self.finish_auto_sync_apply(&msg, removed > 0);
+    }
+
+    /// Asks before a piecewise Apply that leaves lines out (scenes the video does
+    /// not have): lists them per scene, then removes or keeps them.
+    fn confirm_left_out_lines(&self, pw: utils::PiecewiseResult) {
+        let clock = |ms: u64| {
+            let s = ms / 1000;
+            if s >= 3600 {
+                format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+            } else {
+                format!("{:02}:{:02}", s / 60, s % 60)
+            }
+        };
+        let one_line = |t: &str| {
+            let t = utils::strip_html_tags(t).replace('\n', " / ");
+            glib::markup_escape_text(t.trim()).to_string()
+        };
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let lines: usize = pw.dropped.iter().map(|d| d.1 - d.0).sum();
+        let scenes = pw.dropped.len();
+
+        let list = gtk::ListBox::new();
+        list.add_css_class("boxed-list");
+        list.set_selection_mode(gtk::SelectionMode::None);
+        {
+            let entries = self.imp().subtitle_entries.borrow();
+            for &(a, b) in &pw.dropped {
+                let b = b.min(entries.len());
+                if a >= b {
+                    continue;
+                }
+                // Where the scene was cut: end of the line before it, after sync.
+                let cut_at = a.checked_sub(1).and_then(|p| {
+                    let seg = pw.segments.iter().find(|s| p >= s.sub_start_idx && p < s.sub_end_idx)?;
+                    Some(((entries[p].end_ms as f64 * seg.scale) as i64 + seg.offset_ms).max(0) as u64)
+                });
+                let row = adw::ExpanderRow::new();
+                row.set_title(&format!(
+                    "{} – {} · {} line{}",
+                    clock(entries[a].start_ms),
+                    clock(entries[b - 1].end_ms),
+                    b - a,
+                    plural(b - a)
+                ));
+                let first = one_line(&entries[a].text);
+                row.set_subtitle(&match cut_at {
+                    Some(t) => format!("Cut at {} in the video · “{}”", clock(t), first),
+                    None => format!("“{}”", first),
+                });
+                row.set_subtitle_lines(1);
+                for e in &entries[a..b] {
+                    let r = adw::ActionRow::new();
+                    r.set_title(&one_line(&e.text));
+                    let time = gtk::Label::new(Some(&clock(e.start_ms)));
+                    time.add_css_class("dim-label");
+                    time.add_css_class("numeric");
+                    r.add_prefix(&time);
+                    row.add_row(&r);
+                }
+                list.append(&row);
+            }
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(360)
+            .child(&list)
+            .build();
+
+        let body = format!(
+            "{lines} line{} from {scenes} scene{} have no place in this video: the lines \
+             around them leave no room. Usually the subtitle is made for a longer version \
+             (an extended cut or another release) and these scenes were cut, or its scenes \
+             are out of order.\n\nTimes below are from the subtitle. Kept lines overlap \
+             the following lines (Quality Check marks them).",
+            plural(lines),
+            plural(scenes)
+        );
+        let dialog = adw::AlertDialog::new(Some("Some Lines Don’t Fit This Video"), Some(&body));
+        dialog.set_prefer_wide_layout(true);
+        dialog.set_extra_child(Some(&scroll));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("keep", "Keep Lines");
+        dialog.add_response("remove", "Remove Lines");
+        dialog.set_response_appearance("remove", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("remove"));
+        dialog.set_close_response("cancel");
+        let weak = self.downgrade();
+        dialog.connect_response(None, move |_, response| {
+            let Some(win) = weak.upgrade() else { return };
+            match response {
+                "keep" => win.apply_piecewise_now(&pw, false),
+                "remove" => win.apply_piecewise_now(&pw, true),
+                _ => {}
+            }
+        });
+        dialog.present(Some(self));
+    }
+
+    /// Common end of every auto-sync Apply: UI, mpv and state refresh.
+    fn finish_auto_sync_apply(&self, toast_msg: &str, count_changed: bool) {
+        let imp = self.imp();
         // Update waveform markers
         *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
             .borrow()
@@ -2527,10 +2673,14 @@ impl GSubtitlerWindow {
         imp.sync_points.borrow_mut().clear();
         imp.double_clicked_row.set(None);
 
-        // Refresh subtitle list
-        let entries_len = imp.subtitle_entries.borrow().len();
-        for i in 0..entries_len {
-            self.refresh_subtitle_row(i);
+        // Refresh subtitle list (rebuilt when lines were removed)
+        if count_changed {
+            self.rebuild_subtitle_list();
+        } else {
+            let entries_len = imp.subtitle_entries.borrow().len();
+            for i in 0..entries_len {
+                self.refresh_subtitle_row(i);
+            }
         }
 
         // Write to temp file and reload in mpv (original untouched until Save)
@@ -2546,7 +2696,7 @@ impl GSubtitlerWindow {
         self.compute_vad_scores();
         self.mark_subtitle_modified();
 
-        self.show_toast(&toast_msg);
+        self.show_toast(toast_msg);
     }
 
     fn refresh_all_vad_indicators(&self) {
@@ -4611,15 +4761,37 @@ impl GSubtitlerWindow {
         // For multi-season packs, override default selection: only preferred season's
         // entries are selected (or first season if no preference detected).
         let mut entries = entries;
-        if let Some(ref groups) = season_groups {
+        // Every entry gets a row; files without a season start unselected.
+        let tree: Option<Vec<(String, Vec<usize>, bool)>> = season_groups.as_ref().map(|g| {
             let target_season = preferred_season
-                .filter(|s| groups.contains_key(s))
-                .or_else(|| groups.keys().next().copied());
-            for (s, idxs) in groups.iter() {
-                let pick = Some(*s) == target_season;
+                .filter(|s| g.seasons.contains_key(s))
+                .or_else(|| g.seasons.keys().next().copied());
+            let plural = |n: usize| if n == 1 { "" } else { "s" };
+            let mut tree: Vec<(String, Vec<usize>, bool)> = g
+                .seasons
+                .iter()
+                .map(|(s, idxs)| {
+                    (
+                        format!("Season {:02} ({} subtitle{})", s, idxs.len(), plural(idxs.len())),
+                        idxs.clone(),
+                        Some(*s) == target_season,
+                    )
+                })
+                .collect();
+            if !g.other.is_empty() {
+                tree.push((
+                    format!("Other files ({})", g.other.len()),
+                    g.other.clone(),
+                    false,
+                ));
+            }
+            tree
+        });
+        if let Some(ref tree) = tree {
+            for (_, idxs, pick) in tree {
                 for &i in idxs {
                     if let Some(e) = entries.get_mut(i) {
-                        e.selected = pick;
+                        e.selected = *pick;
                     }
                 }
             }
@@ -4636,13 +4808,11 @@ impl GSubtitlerWindow {
         check_widgets.borrow_mut().resize_with(
             entries_rc.borrow().len(), gtk::CheckButton::new);
 
-        if let Some(ref groups) = season_groups {
-            // ── Tree mode: AdwExpanderRow per season with select-all check ──
-            for (season, indices) in groups.iter() {
+        if let Some(ref tree) = tree {
+            // ── Tree mode: AdwExpanderRow per season (+ "Other files") with select-all check ──
+            for (title, indices, is_preferred) in tree.iter() {
                 let expander = adw::ExpanderRow::new();
-                expander.set_title(&format!("Season {:02} ({} subtitle{})",
-                    season, indices.len(),
-                    if indices.len() == 1 { "" } else { "s" }));
+                expander.set_title(&glib::markup_escape_text(title));
 
                 let header_check = gtk::CheckButton::new();
                 header_check.set_valign(gtk::Align::Center);
@@ -4650,8 +4820,7 @@ impl GSubtitlerWindow {
                 expander.add_prefix(&header_check);
 
                 let group_indices = indices.clone();
-                let is_preferred = preferred_season == Some(*season)
-                    || (preferred_season.is_none() && groups.keys().next() == Some(season));
+                let is_preferred = *is_preferred;
                 expander.set_expanded(is_preferred);
                 header_check.set_active(is_preferred);
 

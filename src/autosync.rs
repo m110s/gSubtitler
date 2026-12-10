@@ -13,6 +13,12 @@
 //! Typical case: HDTV vs WEB rip — each act break differs by a few seconds
 //! (Elementary S01: 4 breaks of ≈ −2.5 s per episode).
 //!
+//! Lines may also be left out: a subtitle for a longer version has scenes the
+//! video lacks, and their lines have no place (the offset falls by more than any
+//! pause). Only where the offset falls by ≥ 5 s, and only lines that do not fit;
+//! with none left out the plain DP result is used unchanged. Apply asks before
+//! removing them.
+//!
 //! The coverage score places subtitles ≈ 0.6 s early (subtitles stay up after
 //! speech ends), so every result is refined with "anchors": a subtitle after a
 //! ≥ 2 s pause vs. the nearest speech onset after ≥ 1.5 s of silence
@@ -33,6 +39,14 @@ const JUMP_PENALTY: f64 = 8.0;
 /// later parts can be far from the global (average) offset; ±20 s cut that off.
 const PIECEWISE_RANGE_MS: i64 = 300_000;
 const PIECEWISE_STEP_MS: i64 = 100;
+/// Penalty for each line the piecewise DP leaves out (seconds of coverage score).
+const DROP_PENALTY: f64 = 1.0;
+/// Lines are left out only where the offset falls by at least this much. Smaller
+/// falls keep every line: without this, 1–3 s jumps left out single real lines
+/// (Elementary S06E05 AMZN, S01E20); cut scenes in A Touch of Frost are 5–105 s.
+const DROP_MIN_FALL_MS: i64 = 5_000;
+/// Bits of a DP back pointer that hold the offset index.
+const BACK_J_BITS: u32 = 13;
 /// Global search range.
 const GLOBAL_RANGE_MS: i64 = 300_000;
 
@@ -216,9 +230,12 @@ impl<'a> Scorer<'a> {
     }
 
     /// Anchor residuals (onset − subtitle start) for subtitles [a, b) at offset `off`.
-    fn anchor_residuals(&self, a: usize, b: usize, off: f64) -> Vec<f64> {
+    fn anchor_residuals(&self, a: usize, b: usize, off: f64, skip: &[bool]) -> Vec<f64> {
         let mut r = Vec::new();
         for i in a.max(1)..b {
+            if skip.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             if self.subs[i].0.saturating_sub(self.subs[i - 1].1) < ANCHOR_SUB_GAP_MS {
                 continue;
             }
@@ -233,8 +250,9 @@ impl<'a> Scorer<'a> {
     }
 
     /// Offset corrected by the median anchor residual (when there are enough anchors).
-    fn refine(&self, a: usize, b: usize, off: i64) -> i64 {
-        let mut r = self.anchor_residuals(a, b, off as f64);
+    /// Lines marked in `skip` (left out) are ignored.
+    fn refine(&self, a: usize, b: usize, off: i64, skip: &[bool]) -> i64 {
+        let mut r = self.anchor_residuals(a, b, off as f64, skip);
         if r.len() < ANCHOR_MIN_COUNT {
             return off;
         }
@@ -251,10 +269,14 @@ fn anchor_hit_ratio(
     subs: &SubTimes,
     range: std::ops::Range<usize>,
     sp: &SpeechMap,
+    skip: &[bool],
     map: impl Fn(usize) -> f64,
 ) -> f64 {
     let (mut n, mut hit) = (0usize, 0usize);
     for i in range.start.max(1)..range.end.min(subs.len()) {
+        if skip.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         if subs[i].0.saturating_sub(subs[i - 1].1) < ANCHOR_SUB_GAP_MS {
             continue;
         }
@@ -282,8 +304,8 @@ pub struct GlobalSync {
 fn global_for_scale(subs: &SubTimes, sp: &SpeechMap, scale: f64, label: &str) -> GlobalSync {
     let sc = Scorer::new(subs, sp, scale);
     let (off, score) = sc.best_offset(0, GLOBAL_RANGE_MS);
-    let off = sc.refine(0, subs.len(), off);
-    let match_ratio = anchor_hit_ratio(subs, 0..subs.len(), sp, |i| subs[i].0 as f64 * scale + off as f64);
+    let off = sc.refine(0, subs.len(), off, &[]);
+    let match_ratio = anchor_hit_ratio(subs, 0..subs.len(), sp, &[], |i| subs[i].0 as f64 * scale + off as f64);
     GlobalSync { offset_ms: off, scale, fps_label: label.to_string(), score, match_ratio }
 }
 
@@ -321,27 +343,110 @@ pub struct PiecewiseFound {
     pub gain: f64,
 }
 
-/// Dynamic programming: one offset per subtitle (offsets[k]), penalty per change.
-/// Returns segments as (start_idx, end_idx, offset_ms) and the total score.
-fn dp_segments(sc: &Scorer, offs: &[i64]) -> (Vec<(usize, usize, i64)>, f64) {
+/// Index of the largest value (first one on ties) and the value.
+fn arg_max(v: &[f64]) -> (f64, usize) {
+    v.iter().enumerate().fold((f64::MIN, 0), |acc, (j, &x)| if x > acc.0 { (x, j) } else { acc })
+}
+
+/// Line runs [a, b) that are left out (None) in a path.
+fn left_out_runs(path: &[Option<i64>]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < path.len() {
+        if path[i].is_some() {
+            i += 1;
+            continue;
+        }
+        let a = i;
+        while i < path.len() && path[i].is_none() {
+            i += 1;
+        }
+        runs.push((a, i));
+    }
+    runs
+}
+
+/// Dynamic programming: one offset per subtitle (offs[j]), a penalty per change,
+/// and lines may be left out (DROP_PENALTY each) when the subtitle is for a longer
+/// version: a cut scene with dialogue needs the offset to fall by more than any
+/// pause allows, and without leaving its lines out the DP made up a far too early
+/// start and climbed from it (A Touch of Frost S01E01 DVD subtitle on the WEB-DL:
+/// first part −141 s instead of −10 s, lines piled up at 00:00:00).
+///
+/// With `allow_drops` false this is the plain DP (every line kept, an offset falls
+/// at most by the pause before the line).
+///
+/// Returns the offset index per subtitle (None = left out) and the total score.
+fn dp_path(sc: &Scorer, offs: &[i64], allow_drops: bool) -> (Vec<Option<usize>>, f64) {
     let n = sc.subs.len();
     let k = offs.len();
-    let mut scores = vec![0.0f64; k];
+    assert!(k < 1 << BACK_J_BITS && n < 1 << (32 - BACK_J_BITS));
+    // Back pointer: (line it came from + 1) << BACK_J_BITS | offset index there;
+    // origin 0 = start (every line before it left out).
+    let pack = |origin_plus1: usize, j: usize| ((origin_plus1 as u32) << BACK_J_BITS) | j as u32;
+    let jmask = (1u32 << BACK_J_BITS) - 1;
+
+    // Video-time grid for the "lines left out" carry: for each t, the best path
+    // whose last kept line m ends by t, stored as B[m][j] + DROP_PENALTY·m so the
+    // per-line penalty needs no update (prefix max over t, non-decreasing).
+    let step = PIECEWISE_STEP_MS as f64;
+    let (lo, hi) = sc.subs.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &(s, e)| {
+        (lo.min(s as f64 * sc.scale), hi.max(e as f64 * sc.scale))
+    });
+    let t0 = lo + offs[0] as f64 - 2.0 * step;
+    let tl = ((hi + offs[k - 1] as f64 - t0) / step).max(0.0) as usize + 4;
+    let t_ceil = |ms: f64| (((ms - t0) / step).ceil().max(0.0) as usize).min(tl - 1);
+    let t_floor = |ms: f64| (((ms - t0) / step).floor().max(0.0) as usize).min(tl - 1);
+    let mut gv = vec![f64::MIN; tl];
+    let mut go = vec![0u32; tl];
+
+    let mut back = vec![0u32; n * k];
     let mut best: Vec<f64> = (0..k).map(|j| sc.score(0, offs[j] as f64)).collect();
-    // back[i*k + j] = offset index of subtitle i−1 on the best path ending at (i, j)
-    let mut back = vec![0u16; n * k];
     for (j, b) in back.iter_mut().take(k).enumerate() {
-        *b = j as u16;
+        *b = pack(0, j);
     }
+    let mut row_max = vec![(f64::MIN, 0usize); n];
+    row_max[0] = arg_max(&best);
+    let mut prev2 = vec![f64::MIN; k]; // B[i − 2]
+    let mut new = vec![0.0f64; k];
+    let mut scores = vec![0.0f64; k];
     let mut prefix_max = vec![0.0f64; k];
     let mut prefix_arg = vec![0usize; k];
     for i in 1..n {
+        if allow_drops && i >= 2 {
+            // Paths that keep line i − 2 and leave out line i − 1 join the carry.
+            let m = i - 2;
+            let e = sc.subs[m].1 as f64 * sc.scale;
+            // offs and the grid share the step, so offset j lands on t0e + j.
+            let t0e = t_ceil(e + offs[0] as f64);
+            let (mut run, mut run_o) = (f64::MIN, 0u32);
+            for j in 0..k.min(tl - t0e) {
+                let v = prev2[j] + DROP_PENALTY * m as f64;
+                if v > run {
+                    run = v;
+                    run_o = pack(m + 1, j);
+                }
+                let t = t0e + j;
+                if run > gv[t] {
+                    gv[t] = run;
+                    go[t] = run_o;
+                }
+            }
+            // gv must stay a prefix max: carry `run` on until it is no longer higher.
+            for t in (t0e + k).min(tl)..tl {
+                if run <= gv[t] {
+                    break;
+                }
+                gv[t] = run;
+                go[t] = run_o;
+            }
+        }
         for (j, s) in scores.iter_mut().enumerate() {
             *s = sc.score(i, offs[j] as f64);
         }
         let gap = sc.gap_before(i);
-        let row = &mut back[i * k..(i + 1) * k];
-        if gap >= JUMP_MIN_GAP_MS {
+        let can_jump = gap >= JUMP_MIN_GAP_MS;
+        if can_jump {
             let mut cur = 0usize;
             for j in 0..k {
                 if best[j] >= best[cur] {
@@ -350,52 +455,145 @@ fn dp_segments(sc: &Scorer, offs: &[i64]) -> (Vec<(usize, usize, i64)>, f64) {
                 prefix_max[j] = best[cur];
                 prefix_arg[j] = cur;
             }
-            let mut new = vec![0.0f64; k];
-            let mut lim = 0usize;
-            for j in 0..k {
+        }
+        let tq0 = t_floor(sc.subs[i].0 as f64 * sc.scale + offs[0] as f64);
+        let from_start = -DROP_PENALTY * i as f64 - JUMP_PENALTY;
+        let row = &mut back[i * k..(i + 1) * k];
+        let mut lim = 0usize;
+        for j in 0..k {
+            let (mut v, mut b) = (best[j], pack(i, j));
+            if can_jump {
                 // previous offset o' may be at most o + gap (decrease bounded by the pause)
                 let max_prev = offs[j] as f64 + gap;
                 while lim + 1 < k && (offs[lim + 1] as f64) <= max_prev {
                     lim += 1;
                 }
-                let stay = best[j];
                 let jump = prefix_max[lim] - JUMP_PENALTY;
-                if jump > stay {
-                    new[j] = jump;
-                    row[j] = prefix_arg[lim] as u16;
-                } else {
-                    new[j] = stay;
-                    row[j] = j as u16;
+                if jump > v {
+                    v = jump;
+                    b = pack(i, prefix_arg[lim]);
                 }
             }
-            for j in 0..k {
-                best[j] = new[j] + scores[j];
+            if allow_drops && i >= 2 {
+                let t = (tq0 + j).min(tl - 1);
+                if gv[t] > f64::MIN {
+                    let d = gv[t] - DROP_PENALTY * (i - 1) as f64 - JUMP_PENALTY;
+                    if d > v {
+                        v = d;
+                        b = go[t];
+                    }
+                }
             }
-        } else {
-            for j in 0..k {
-                row[j] = j as u16;
-                best[j] += scores[j];
+            if allow_drops && from_start > v {
+                v = from_start;
+                b = pack(0, 0);
             }
+            new[j] = v + scores[j];
+            row[j] = b;
+        }
+        std::mem::swap(&mut prev2, &mut best); // prev2 = B[i − 1]
+        std::mem::swap(&mut best, &mut new); // best = B[i]
+        row_max[i] = arg_max(&best);
+    }
+    // The last lines may be left out too.
+    let (mut end, mut total) = (n - 1, row_max[n - 1].0);
+    for (m, &(v, _)) in row_max.iter().enumerate().filter(|_| allow_drops) {
+        let v = v - DROP_PENALTY * (n - 1 - m) as f64;
+        if v > total {
+            total = v;
+            end = m;
         }
     }
-    let (mut j, total) = best
-        .iter()
-        .enumerate()
-        .fold((0usize, f64::MIN), |acc, (j, &v)| if v > acc.1 { (j, v) } else { acc });
-    let mut path = vec![0usize; n];
-    for i in (0..n).rev() {
-        path[i] = j;
-        j = back[i * k + j] as usize;
+    let mut path = vec![None; n];
+    let (mut i, mut j) = (end, row_max[end].1);
+    loop {
+        path[i] = Some(j);
+        let b = back[i * k + j];
+        let origin = (b >> BACK_J_BITS) as usize;
+        if origin == 0 {
+            break;
+        }
+        i = origin - 1;
+        j = (b & jmask) as usize;
     }
-    let mut segs = Vec::new();
-    let mut st = 0usize;
-    for i in 1..=n {
-        if i == n || path[i] != path[i - 1] {
-            segs.push((st, i, offs[path[st]]));
-            st = i;
+    (path, total)
+}
+
+/// Leaves out as few lines as possible: a left-out run keeps the lines that fit
+/// next to its neighbours, and a run at either end or where the offset falls by
+/// less than DROP_MIN_FALL_MS keeps all its lines (best split between the two
+/// neighbouring offsets; they may overlap a little, as before).
+fn settle_drops(sc: &Scorer, path: &mut [Option<i64>]) {
+    let start = |i: usize| sc.subs[i].0 as f64 * sc.scale;
+    let end = |i: usize| sc.subs[i].1 as f64 * sc.scale;
+    let gap = crate::utils::MIN_GAP_MS as f64;
+    for (a, b) in left_out_runs(path) {
+        let (Some(o1), Some(o2)) = (a.checked_sub(1).and_then(|p| path[p]), path.get(b).copied().flatten())
+        else {
+            continue;
+        };
+        let (o1, o2) = (o1 as f64, o2 as f64);
+        // Lines a..k at o1, k..l left out, l..b at o2: keep the most lines.
+        let mut keep = (0usize, a, b); // nothing kept
+        for k in a..=b {
+            let prev_end = if k > a { end(k - 1) } else { end(a - 1) } + o1;
+            for l in k..=b {
+                let next_start = if l < b { start(l) } else { start(b) } + o2;
+                if prev_end + gap > next_start {
+                    continue;
+                }
+                let kept = (k - a) + (b - l);
+                if kept > keep.0 {
+                    keep = (kept, k, l);
+                }
+            }
+        }
+        let (_, k, l) = keep;
+        for x in a..k {
+            path[x] = Some(o1 as i64);
+        }
+        for x in l..b {
+            path[x] = Some(o2 as i64);
         }
     }
-    (segs, total)
+    for (a, b) in left_out_runs(path) {
+        let o1 = a.checked_sub(1).and_then(|p| path[p]);
+        let o2 = path.get(b).copied().flatten();
+        if let (Some(x), Some(y)) = (o1, o2) {
+            if x - y >= DROP_MIN_FALL_MS {
+                continue;
+            }
+        }
+        let (Some(o1), Some(o2)) = (o1.or(o2), o2.or(o1)) else { continue };
+        let split = (a..=b)
+            .map(|k| {
+                let s: f64 = (a..k).map(|x| sc.score(x, o1 as f64)).sum::<f64>()
+                    + (k..b).map(|x| sc.score(x, o2 as f64)).sum::<f64>();
+                (k, s)
+            })
+            .fold((a, f64::MIN), |acc, x| if x.1 > acc.1 { x } else { acc })
+            .0;
+        for x in a..split {
+            path[x] = Some(o1);
+        }
+        for x in split..b {
+            path[x] = Some(o2);
+        }
+    }
+}
+
+/// Segments (a, b, offset) of a path; left-out lines join the segment before them.
+fn path_segments(path: &[Option<i64>]) -> Vec<(usize, usize, i64)> {
+    let mut segs: Vec<(usize, usize, i64)> = Vec::new();
+    for (i, o) in path.iter().enumerate() {
+        match (o, segs.last_mut()) {
+            (Some(o), Some(last)) if last.2 != *o => segs.push((i, i + 1, *o)),
+            (_, Some(last)) => last.1 = i + 1,
+            (Some(o), None) => segs.push((i, i + 1, *o)),
+            (None, None) => segs.push((i, i + 1, 0)),
+        }
+    }
+    segs
 }
 
 fn piecewise_for_scale(
@@ -409,20 +607,43 @@ fn piecewise_for_scale(
     let offs: Vec<i64> = (base - PIECEWISE_RANGE_MS..=base + PIECEWISE_RANGE_MS)
         .step_by(PIECEWISE_STEP_MS as usize)
         .collect();
-    let (mut segs, total) = dp_segments(&sc, &offs);
+    let to_ms = |raw: Vec<Option<usize>>| -> Vec<Option<i64>> { raw.iter().map(|o| o.map(|j| offs[j])).collect() };
+    // Both DPs at once (separate threads): the plain one is used when the other
+    // finds no cut scene, exactly as before; lines that DP leaves out around small
+    // jumps are only put back by a best split, which may overlap.
+    let ((raw, mut total), plain) = std::thread::scope(|s| {
+        let plain = s.spawn(|| dp_path(&sc, &offs, false));
+        (dp_path(&sc, &offs, true), plain.join().unwrap())
+    });
+    let mut path = to_ms(raw);
+    settle_drops(&sc, &mut path);
+    if path.iter().all(Option::is_some) {
+        path = to_ms(plain.0);
+        total = plain.1;
+    }
+    let skip: Vec<bool> = path.iter().map(Option::is_none).collect();
+    let mut segs = path_segments(&path);
 
-    // Best single offset over a range of subtitles, among offsets in [lo, hi].
+    // Best single offset over a range of subtitles (left-out lines not counted),
+    // among offsets in [lo, hi].
     let best_single = |a: usize, b: usize, lo: i64, hi: i64| -> (i64, f64) {
         offs.iter()
             .filter(|&&o| o >= lo && o <= hi)
-            .map(|&o| (o, (a..b).map(|i| sc.score(i, o as f64)).sum::<f64>()))
+            .map(|&o| (o, (a..b).filter(|&i| !skip[i]).map(|i| sc.score(i, o as f64)).sum::<f64>()))
             .fold((base, f64::MIN), |acc, x| if x.1 > acc.1 { x } else { acc })
     };
     // `base` is already the best single offset of this scale (±300 s search), so
     // only its neighbourhood is scored; the whole range took as long as the DP.
-    let single = best_single(0, subs.len(), base - 2_000, base + 2_000).1;
+    // Every line counts here: a single offset leaves nothing out.
+    let single = offs
+        .iter()
+        .filter(|&&o| (o - base).abs() <= 2_000)
+        .map(|&o| (0..subs.len()).map(|i| sc.score(i, o as f64)).sum::<f64>())
+        .fold(f64::MIN, f64::max);
 
-    // Merge tiny segments (< 20 lines) and near-equal neighbours (< 0.5 s).
+    // Merge tiny segments (< 20 kept lines) and near-equal neighbours (< 0.5 s),
+    // but never across left-out lines: those mark a cut scene.
+    let hard = |at: usize| skip[at - 1];
     loop {
         let mut merged = false;
         for i in 0..segs.len() {
@@ -430,15 +651,18 @@ fn piecewise_for_scale(
                 break;
             }
             let (a, b, o) = segs[i];
-            let j = match (i.checked_sub(1), (i + 1 < segs.len()).then_some(i + 1)) {
+            let prev = i.checked_sub(1).filter(|_| !hard(a));
+            let next = (i + 1 < segs.len()).then_some(i + 1).filter(|_| !hard(b));
+            let j = match (prev, next) {
                 (Some(p), Some(n)) => {
                     if (segs[p].2 - o).abs() <= (segs[n].2 - o).abs() { p } else { n }
                 }
                 (Some(p), None) => p,
                 (None, Some(n)) => n,
-                (None, None) => break,
+                (None, None) => continue,
             };
-            if b - a < 20 || (segs[j].2 - o).abs() < 500 {
+            let kept = (a..b).filter(|&x| !skip[x]).count();
+            if kept < 20 || (segs[j].2 - o).abs() < 500 {
                 let (lo, hi) = (i.min(j), i.max(j));
                 let (sa, sb) = (segs[lo].0, segs[hi].1);
                 // The merged offset lies around the two parts' offsets; searching
@@ -454,6 +678,15 @@ fn piecewise_for_scale(
             break;
         }
     }
+    // Merging moved offsets: check again which lines still have no place.
+    for &(a, b, o) in &segs {
+        for x in a..b {
+            path[x] = (!skip[x]).then_some(o);
+        }
+    }
+    settle_drops(&sc, &mut path);
+    let skip: Vec<bool> = path.iter().map(Option::is_none).collect();
+    let segs = path_segments(&path);
     if segs.len() < 2 {
         return None;
     }
@@ -461,8 +694,9 @@ fn piecewise_for_scale(
     let segments: Vec<PiecewiseSegment> = segs
         .iter()
         .map(|&(a, b, o)| {
-            let off = sc.refine(a, b, o);
-            let ratio = anchor_hit_ratio(subs, a..b, sp, |i| subs[i].0 as f64 * scale + off as f64);
+            let off = sc.refine(a, b, o, &skip);
+            let ratio =
+                anchor_hit_ratio(subs, a..b, sp, &skip, |i| subs[i].0 as f64 * scale + off as f64);
             PiecewiseSegment {
                 sub_start_idx: a,
                 sub_end_idx: b,
@@ -473,13 +707,18 @@ fn piecewise_for_scale(
             }
         })
         .collect();
-    let match_ratio = anchor_hit_ratio(subs, 0..subs.len(), sp, |i| {
+    let match_ratio = anchor_hit_ratio(subs, 0..subs.len(), sp, &skip, |i| {
         let seg = segments.iter().find(|s| i < s.sub_end_idx).unwrap_or(segments.last().unwrap());
         subs[i].0 as f64 * scale + seg.offset_ms as f64
     });
     let n = segments.len();
     Some((
-        PiecewiseResult { segments, match_ratio, num_discontinuities: n - 1 },
+        PiecewiseResult {
+            segments,
+            match_ratio,
+            num_discontinuities: n - 1,
+            dropped: left_out_runs(&path),
+        },
         total,
         single,
     ))
@@ -563,15 +802,43 @@ pub fn choose(offset: &GlobalSync, fps: Option<&GlobalSync>, pw: Option<&Piecewi
     }
 }
 
-/// Keep at least `min_gap` ms between lines where a piecewise boundary moved them
-/// closer (only touches the last line before each boundary).
-pub fn fix_boundary_overlaps(
-    entries: &mut [crate::utils::SubtitleEntry],
+/// Applies a piecewise result. Left-out lines (`result.dropped`, scenes the video
+/// does not have) are removed when `remove_dropped`; otherwise they move with the
+/// part before them and overlap the next one (QC flags them). Keeps at least
+/// `min_gap` ms where a part boundary moved lines closer (only the last line
+/// before each boundary is shortened). Returns the number of removed lines.
+pub fn apply_piecewise(
+    entries: &mut Vec<crate::utils::SubtitleEntry>,
     result: &PiecewiseResult,
+    remove_dropped: bool,
     min_gap: u64,
-) {
-    for seg in result.segments.iter().skip(1) {
-        let i = seg.sub_start_idx;
+) -> usize {
+    crate::utils::apply_piecewise_result(entries, result);
+    let mut bounds: Vec<usize> = result.segments.iter().skip(1).map(|s| s.sub_start_idx).collect();
+    let mut removed = 0;
+    if remove_dropped {
+        let len = entries.len();
+        let mut runs: Vec<(usize, usize)> = result
+            .dropped
+            .iter()
+            .map(|&(a, b)| (a.min(len), b.min(len)))
+            .filter(|(a, b)| a < b)
+            .collect();
+        runs.sort_unstable();
+        for i in bounds.iter_mut() {
+            *i -= runs.iter().filter(|r| r.1 <= *i).map(|r| r.1 - r.0).sum::<usize>();
+        }
+        for &(a, b) in runs.iter().rev() {
+            entries.drain(a..b);
+            removed += b - a;
+        }
+        if removed > 0 {
+            for (k, e) in entries.iter_mut().enumerate() {
+                e.index = k as u32 + 1;
+            }
+        }
+    }
+    for i in bounds {
         if i == 0 || i >= entries.len() {
             continue;
         }
@@ -581,6 +848,7 @@ pub fn fix_boundary_overlaps(
             prev.end_ms = next_start.saturating_sub(min_gap).max(prev.start_ms + 1);
         }
     }
+    removed
 }
 
 #[cfg(test)]
@@ -685,7 +953,7 @@ mod tests {
     fn choice_rule() {
         let g = |score: f64, m: f64| GlobalSync { offset_ms: 0, scale: 1.0, fps_label: String::new(), score, match_ratio: m };
         let pw = |gain: f64, m: f64| PiecewiseFound {
-            result: PiecewiseResult { segments: Vec::new(), match_ratio: m, num_discontinuities: 1 },
+            result: PiecewiseResult { segments: Vec::new(), match_ratio: m, num_discontinuities: 1, dropped: Vec::new() },
             gain,
         };
         let off = g(900.0, 0.27);
@@ -725,14 +993,70 @@ mod tests {
     fn boundary_overlap_is_trimmed() {
         use crate::utils::SubtitleEntry;
         let e = |s, en| SubtitleEntry { index: 0, start_ms: s, end_ms: en, text: String::new() };
-        let mut v = vec![e(0, 1000), e(1050, 2000)];
         let seg = |a, b| PiecewiseSegment {
             sub_start_idx: a, sub_end_idx: b, offset_ms: 0, scale: 1.0,
             fps_label: String::new(), match_ratio: 0.0,
         };
-        let r = PiecewiseResult { segments: vec![seg(0, 1), seg(1, 2)], match_ratio: 0.0, num_discontinuities: 1 };
-        fix_boundary_overlaps(&mut v, &r, 80);
+        let r = PiecewiseResult {
+            segments: vec![seg(0, 1), seg(1, 2)], match_ratio: 0.0, num_discontinuities: 1, dropped: Vec::new(),
+        };
+        let mut v = vec![e(0, 1000), e(1050, 2000)];
+        assert_eq!(apply_piecewise(&mut v, &r, true, 80), 0);
         assert_eq!(v[0].end_ms, 970);
+
+        // Left-out lines 1–2 at the end of the first part: removed, and the
+        // boundary check then applies to line 0 and the former line 3.
+        let r = PiecewiseResult {
+            segments: vec![seg(0, 3), seg(3, 4)], match_ratio: 0.0, num_discontinuities: 1, dropped: vec![(1, 3)],
+        };
+        let mut v = vec![e(0, 1000), e(1100, 1500), e(1600, 1900), e(1020, 2000)];
+        assert_eq!(apply_piecewise(&mut v, &r.clone(), false, 80), 0);
+        assert_eq!(v.len(), 4);
+        let mut v = vec![e(0, 1000), e(1100, 1500), e(1600, 1900), e(1020, 2000)];
+        assert_eq!(apply_piecewise(&mut v, &r, true, 80), 2);
+        assert_eq!(v.iter().map(|x| (x.start_ms, x.end_ms)).collect::<Vec<_>>(), vec![(0, 940), (1020, 2000)]);
+    }
+
+    #[test]
+    fn leaves_out_lines_of_cut_scenes() {
+        // Subtitle for a longer version: the video lacks two scenes with dialogue
+        // (lines 120–135 and 260–279). Without leaving lines out, the offset could
+        // not fall by more than a pause and the DP invented wrong parts.
+        let subs = make_subs(400);
+        let cut1 = (subs[136].0 - subs[120].0) as i64;
+        let cut2 = (subs[280].0 - subs[260].0) as i64;
+        let off = |i: usize| -> i64 {
+            2_000 - if i >= 136 { cut1 } else { 0 } - if i >= 280 { cut2 } else { 0 }
+        };
+        let vad: Vec<VadSegment> = speech(&subs, 1.0, off)
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !(120..136).contains(i) && !(260..280).contains(i))
+            .map(|(_, v)| v)
+            .collect();
+        let sp = SpeechMap::new(&vad).unwrap();
+        let g = find_offset(&subs, &sp).unwrap();
+        let pw = find_piecewise(&subs, &sp, &g, None).unwrap();
+        let r = &pw.result;
+        assert_eq!(r.dropped.len(), 2, "{:?} {:?} cut {cut1} {cut2}", r.dropped, r.segments);
+        // Lines that still fit next to the cut may stay; most of each scene goes.
+        for (&(a, b), (ca, cb)) in r.dropped.iter().zip([(120, 136), (260, 280)]) {
+            assert!(a >= ca && b == cb && b - a >= (cb - ca) / 2, "{:?}", r.dropped);
+        }
+        for s in &r.segments {
+            let want = off(s.sub_end_idx - 1) + 100;
+            assert!((s.offset_ms - want).abs() <= 100, "{:?}", r.segments);
+        }
+        assert!(r.segments.iter().any(|s| s.sub_start_idx == 136));
+        assert!(r.segments.iter().any(|s| s.sub_start_idx == 280));
+    }
+
+    #[test]
+    fn act_breaks_leave_nothing_out() {
+        let subs = make_subs(400);
+        let sp = SpeechMap::new(&speech(&subs, 1.0, |i| 1_000 - 2_500 * (i / 100) as i64)).unwrap();
+        let g = find_offset(&subs, &sp).unwrap();
+        assert!(find_piecewise(&subs, &sp, &g, None).unwrap().result.dropped.is_empty());
     }
 }
 
@@ -781,6 +1105,9 @@ mod real_file {
             for s in &pw.result.segments {
                 println!("  [{:4}..{:4}) {:+} ms {}", s.sub_start_idx, s.sub_end_idx, s.offset_ms, s.fps_label);
             }
+            let r = &pw.result;
+            let n: usize = r.dropped.iter().map(|d| d.1 - d.0).sum();
+            println!("dropped: {n} lines {:?}", r.dropped);
         }
         // Same choice as the app's Find (window/mod.rs), then Apply.
         let choice = choose(&off, Some(&fps), pw.as_ref());
@@ -791,8 +1118,7 @@ mod real_file {
         if let Ok(out) = std::env::var("GSUB_SYNC_OUT") {
             if pw_better {
                 let r = &pw.as_ref().unwrap().result;
-                apply_piecewise_result(&mut entries, r);
-                fix_boundary_overlaps(&mut entries, r, MIN_GAP_MS);
+                apply_piecewise(&mut entries, r, true, MIN_GAP_MS);
             } else if fps_better {
                 apply_linear_sync(&mut entries, fps.offset_ms, fps.scale);
             } else {

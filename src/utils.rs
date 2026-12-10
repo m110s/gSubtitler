@@ -829,6 +829,10 @@ pub struct PiecewiseResult {
     pub segments: Vec<PiecewiseSegment>,
     pub match_ratio: f64, // overall weighted match
     pub num_discontinuities: usize,
+    /// Line ranges [start, end) that have no place in the video (scenes cut from
+    /// it: the subtitle is for a longer version). Each range sits at the end of a
+    /// segment and moves with it unless it is removed on Apply.
+    pub dropped: Vec<(usize, usize)>,
 }
 
 
