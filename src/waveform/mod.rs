@@ -345,26 +345,74 @@ pub fn kill_running_extraction() {
 /// `audio_stream` selects which audio stream to extract (0-based); None = default stream.
 /// `is_cancelled` is polled every 100 ms: when it returns true, ffmpeg is killed,
 /// `out` is removed and an error is returned (a newer analysis/video replaced this one).
+///
+/// Surround tracks (5.1, 7.1 …) use only the centre channel, where films keep the
+/// dialogue: a mono downmix buries it under music and effects from the other
+/// channels (Antz: VAD heard speech in 10.7 % of the film, centre only 32.4 %;
+/// the offset score went 382 → 967). The layout is checked first: on a stereo
+/// track `pan=mono|c0=FC` does not fail, it silently produces silence.
 pub fn extract_audio(
     video_path: &PathBuf,
     audio_stream: Option<usize>,
     out: &std::path::Path,
     is_cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<()> {
-    let map_arg = audio_stream.map(|n| format!("a:{}", n));
+    let layout = audio_layout(video_path, audio_stream);
+    let centre = layout.as_deref().is_some_and(layout_has_centre);
+    crate::app_log!(
+        "[waveform] audio layout {}: {}",
+        layout.as_deref().unwrap_or("unknown"),
+        if centre { "centre channel" } else { "mono downmix" }
+    );
+    let mono: &[&str] = if centre { &["-af", "pan=mono|c0=FC"] } else { &["-ac", "1"] };
+    run_ffmpeg_extract(video_path, audio_stream, out, is_cancelled, mono)
+}
+
+/// Channel layout ("5.1(side)", "stereo" …) of the audio stream, from ffprobe
+/// (the GNOME runtime ships it next to ffmpeg). None = first audio stream.
+fn audio_layout(video_path: &PathBuf, audio_stream: Option<usize>) -> Option<String> {
+    let output = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams"])
+        .arg(format!("a:{}", audio_stream.unwrap_or(0)))
+        .args(["-show_entries", "stream=channel_layout", "-of", "csv=p=0"])
+        .arg(video_path)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let layout = String::from_utf8_lossy(&output.stdout).lines().next()?.trim().to_string();
+    (!layout.is_empty() && layout != "unknown").then_some(layout)
+}
+
+/// Layouts with a front-centre channel (`ffmpeg -layouts`).
+fn layout_has_centre(layout: &str) -> bool {
+    const NO_CENTRE: &[&str] = &[
+        "stereo", "2.1", "quad", "quad(side)", "3.0(back)", "6.0(front)", "6.1(front)",
+        "downmix", "binaural", "cube",
+    ];
+    let known_centre = layout.starts_with(|c: char| c.is_ascii_digit())
+        || matches!(layout, "mono" | "hexagonal" | "octagonal" | "hexadecagonal");
+    known_centre && !NO_CENTRE.contains(&layout) && !layout.contains("channels")
+}
+
+fn run_ffmpeg_extract(
+    video_path: &PathBuf,
+    audio_stream: Option<usize>,
+    out: &std::path::Path,
+    is_cancelled: &dyn Fn() -> bool,
+    mono_args: &[&str],
+) -> anyhow::Result<()> {
     let mut args = vec![
         "-y".to_string(),
         "-i".to_string(),
         video_path.to_str().unwrap_or("").to_string(),
         "-vn".to_string(),
     ];
-    if let Some(ref map) = map_arg {
+    if let Some(n) = audio_stream {
         args.push("-map".to_string());
-        args.push(map.clone());
+        args.push(format!("a:{}", n));
     }
+    args.extend(mono_args.iter().map(|a| a.to_string()));
     args.extend([
-        "-ac".to_string(),
-        "1".to_string(),
         "-ar".to_string(),
         "48000".to_string(),
         "-acodec".to_string(),
@@ -418,7 +466,13 @@ mod vad_dump {
         let video = std::path::PathBuf::from(std::env::var("GSUB_VIDEO").expect("GSUB_VIDEO"));
         let out = std::env::var("GSUB_VAD_OUT").expect("GSUB_VAD_OUT");
         let wav = std::path::PathBuf::from(format!("{out}.wav"));
-        super::extract_audio(&video, None, &wav, &|| false).unwrap();
+        // GSUB_AUDIO_STREAM=N (default 0); GSUB_VAD_MONO=1 = old mono downmix, for comparison
+        let stream = std::env::var("GSUB_AUDIO_STREAM").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+        if std::env::var("GSUB_VAD_MONO").is_ok() {
+            super::run_ffmpeg_extract(&video, Some(stream), &wav, &|| false, &["-ac", "1"]).unwrap();
+        } else {
+            super::extract_audio(&video, Some(stream), &wav, &|| false).unwrap();
+        }
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         let rnnoise = std::env::var("GSUB_VAD_NO_RNNOISE").is_err();
         let (_, vad) = super::analyze(&wav, rnnoise, threads).unwrap();
@@ -426,5 +480,20 @@ mod vad_dump {
         let rows: Vec<(u64, u64, f32)> = vad.iter().map(|s| (s.start_ms, s.end_ms, s.confidence)).collect();
         std::fs::write(&out, serde_json::to_string(&rows).unwrap()).unwrap();
         println!("{} segments → {out}", rows.len());
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn centre_only_for_layouts_with_fc() {
+        for l in ["5.1", "5.1(side)", "7.1", "7.1(wide)", "5.1.4", "3.0", "4.0", "6.1", "mono", "hexagonal"] {
+            assert!(layout_has_centre(l), "{l}");
+        }
+        for l in ["stereo", "2.1", "quad", "3.0(back)", "6.1(front)", "6 channels", "downmix"] {
+            assert!(!layout_has_centre(l), "{l}");
+        }
     }
 }

@@ -623,18 +623,21 @@ impl GSubtitlerWindow {
         }
         if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
             row.set_subtitle("Click Find to detect offset\n ");
+            row.set_tooltip_text(None);
         }
         if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
             lbl.set_label("");
         }
         if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
             row.set_subtitle("FPS detection (23.976↔25)\n ");
+            row.set_tooltip_text(None);
         }
         if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
             lbl.set_label("");
         }
         if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
             row.set_subtitle("Different shift per part (e.g. ad breaks)\n ");
+            row.set_tooltip_text(None);
         }
         if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
             lbl.set_label("");
@@ -2317,6 +2320,15 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         let fmt_secs = |ms: i64| format!("{}{:.1}s", if ms >= 0 { "+" } else { "" }, ms as f64 / 1000.0);
         let pct = |r: f64| (r * 100.0).round() as u32;
+        const MATCH_TIP: &str = "% match: share of subtitles after a pause (≥ 2 s) that start within \
+            0.5 s of detected speech. Only a guide for comparing the options: music, effects and \
+            quiet lines hide speech from the analysis, so a well-fitting subtitle can still show a \
+            low percentage. The recommended option is chosen from the overall fit, not only from it.";
+        for row in [&imp.auto_sync_offset_row, &imp.auto_sync_fps_row, &imp.auto_sync_piecewise_row] {
+            if let Some(ref row) = *row.borrow() {
+                row.set_tooltip_text(Some(MATCH_TIP));
+            }
+        }
 
         // 1. Offset
         imp.auto_sync_offset_ms.set(Some(offset.offset_ms));

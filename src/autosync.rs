@@ -523,12 +523,15 @@ pub fn fps_is_better(offset: &GlobalSync, fps: Option<&GlobalSync>) -> bool {
 
 /// The option Find selects (same rule in the app and in `real_file_autosync`).
 ///
-/// Piecewise wins with a clear score gain (≥ 15 %) and a better "% match", or with
-/// a much better "% match" (≥ 15 points) and a small score gain (≥ 3 %). The second
-/// path is for dense dialogue: few pauses make the score nearly blind to ±1 s jumps
-/// (Elementary S06E05 AMZN WEB-DL subtitle on a RARBG WEBRip: gain 7 %, match
-/// 27 → 51 %, piecewise right on 93 % of lines within 1 s vs 56 % for the offset).
-/// Already synced subtitles stay below that: match +4 points at most, gain ≤ 0 %.
+/// Piecewise wins with a score gain ≥ 5 % and a better "% match" (> 5 points), or
+/// with a much better "% match" (≥ 15 points) and a small score gain (≥ 3 %). The
+/// gain is measured against the best global result, so subtitles that one offset
+/// or FPS fits stay at ≤ 3 % (23 already synced or constant-offset subtitles on
+/// Elementary, Limitless, Antz, The Mosquito Bowl). Real cases: Elementary S01E05
+/// RARBG subtitle (−1.5 s for 14 min, then 0: gain 6 %, match 44 → 51 % over FPS,
+/// which drifts 0.5 s off), S06E05 AMZN WEB-DL on a RARBG WEBRip (dense dialogue,
+/// ±1 s jumps: gain 7 %, match 27 → 51 %, piecewise right on 93 % of lines within
+/// 1 s vs 56 % for the offset).
 pub fn choose(offset: &GlobalSync, fps: Option<&GlobalSync>, pw: Option<&PiecewiseFound>) -> Choice {
     let fps_better = fps_is_better(offset, fps);
     let best_match = match fps {
@@ -537,7 +540,7 @@ pub fn choose(offset: &GlobalSync, fps: Option<&GlobalSync>, pw: Option<&Piecewi
     };
     let pw_better = pw.is_some_and(|p| {
         let m = p.result.match_ratio;
-        (p.gain >= 1.15 && m > best_match + 0.05) || (p.gain >= 1.03 && m >= best_match + 0.15)
+        (p.gain >= 1.05 && m > best_match + 0.05) || (p.gain >= 1.03 && m >= best_match + 0.15)
     });
     if pw_better {
         Choice::Piecewise
@@ -677,11 +680,13 @@ mod tests {
         // Values from real files (see `choose`).
         assert_eq!(choose(&off, Some(&g(905.0, 0.35)), Some(&pw(1.07, 0.51))), Choice::Piecewise); // S06E05 AMZN
         assert_eq!(choose(&off, None, Some(&pw(1.02, 0.50))), Choice::Offset); // gain too small
-        assert_eq!(choose(&off, None, Some(&pw(1.10, 0.39))), Choice::Offset); // +12 points only
+        assert_eq!(choose(&off, None, Some(&pw(1.04, 0.39))), Choice::Offset); // small gain, +12 points only
+        assert_eq!(choose(&g(941.0, 0.31), Some(&g(993.0, 0.44)), Some(&pw(1.06, 0.51))), Choice::Piecewise); // S01E05 RARBG
+        assert_eq!(choose(&g(1000.0, 0.50), None, Some(&pw(1.03, 0.48))), Choice::Offset); // S01E02 RARBG
         assert_eq!(choose(&off, None, Some(&pw(1.38, 0.66))), Choice::Piecewise); // HDTV act breaks
         assert_eq!(choose(&off, None, Some(&pw(1.20, 0.30))), Choice::Offset); // gain without match
         assert_eq!(choose(&off, Some(&g(1000.0, 0.56)), Some(&pw(0.95, 0.55))), Choice::Fps); // Limitless YIFY
-        assert_eq!(choose(&off, Some(&g(1000.0, 0.43)), Some(&pw(1.05, 0.55))), Choice::Fps); // +12 points over FPS → FPS
+        assert_eq!(choose(&off, Some(&g(1000.0, 0.43)), Some(&pw(1.04, 0.55))), Choice::Fps); // small gain, +12 points over FPS → FPS
     }
 
     #[test]
