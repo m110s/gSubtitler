@@ -68,6 +68,14 @@
   </supports>
 
   <releases>
+    <release version="1.0.8" date="2026-12-10">
+      <description>
+        <ul>
+          <li>Piecewise sync handles subtitles made for a longer version: lines of scenes the video does not have are listed, and Apply asks whether to remove them</li>
+          <li>Subtitle packs with several seasons show every file in the picker; files without an episode number are no longer extracted unseen</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.7" date="2026-12-10">
       <description>
         <ul>
