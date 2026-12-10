@@ -2331,8 +2331,9 @@ impl GSubtitlerWindow {
             offset.offset_ms, offset.score, offset.match_ratio * 100.0
         );
 
-        // 2. FPS + offset — preferred over the plain offset when its score is clearly higher
-        let mut fps_is_better = false;
+        let choice = crate::autosync::choose(&offset, fps.as_ref(), piecewise.as_ref());
+
+        // 2. FPS + offset
         if let Some(ref f) = fps {
             imp.auto_sync_fps_result.replace(Some(utils::FpsSyncResult {
                 offset_ms: f.offset_ms,
@@ -2346,7 +2347,6 @@ impl GSubtitlerWindow {
             if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
                 lbl.set_label(&fmt_secs(f.offset_ms));
             }
-            fps_is_better = f.score > offset.score * 1.05;
             app_log!(
                 "[auto-sync] fps {}: offset={}ms, scale={:.5}, score {:.0}, match {:.1}%",
                 f.fps_label, f.offset_ms, f.scale, f.score, f.match_ratio * 100.0
@@ -2354,14 +2354,7 @@ impl GSubtitlerWindow {
         } else {
             imp.auto_sync_fps_result.replace(None);
         }
-        let best_global_match = if fps_is_better {
-            fps.as_ref().map_or(offset.match_ratio, |f| f.match_ratio)
-        } else {
-            offset.match_ratio
-        };
-
-        // 3. Piecewise — chosen when it beats the best single shift by a clear margin
-        let mut piecewise_is_better = false;
+        // 3. Piecewise
         match piecewise {
             Some(pw) => {
                 let r = &pw.result;
@@ -2384,7 +2377,6 @@ impl GSubtitlerWindow {
                 if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
                     lbl.set_label(&format!("{} parts", r.segments.len()));
                 }
-                piecewise_is_better = pw.gain >= 1.15 && r.match_ratio > best_global_match + 0.05;
                 app_log!(
                     "[auto-sync] piecewise: {} segments, gain {:.0}%, match {:.1}%",
                     r.segments.len(), (pw.gain - 1.0) * 100.0, r.match_ratio * 100.0
@@ -2409,12 +2401,10 @@ impl GSubtitlerWindow {
         }
 
         // Auto-select the best option
-        let radio = if piecewise_is_better {
-            imp.auto_sync_piecewise_radio.borrow().clone()
-        } else if fps_is_better {
-            imp.auto_sync_fps_radio.borrow().clone()
-        } else {
-            imp.auto_sync_offset_radio.borrow().clone()
+        let radio = match choice {
+            crate::autosync::Choice::Piecewise => imp.auto_sync_piecewise_radio.borrow().clone(),
+            crate::autosync::Choice::Fps => imp.auto_sync_fps_radio.borrow().clone(),
+            crate::autosync::Choice::Offset => imp.auto_sync_offset_radio.borrow().clone(),
         };
         if let Some(radio) = radio {
             radio.set_active(true);

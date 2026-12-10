@@ -508,6 +508,46 @@ pub fn find_piecewise(
     Some(PiecewiseFound { result, gain: if best_global > 0.0 { total / best_global } else { 0.0 } })
 }
 
+/// Which auto-sync result Find selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Offset,
+    Fps,
+    Piecewise,
+}
+
+/// FPS + offset is preferred over the plain offset when its score is clearly higher.
+pub fn fps_is_better(offset: &GlobalSync, fps: Option<&GlobalSync>) -> bool {
+    fps.is_some_and(|f| f.score > offset.score * 1.05)
+}
+
+/// The option Find selects (same rule in the app and in `real_file_autosync`).
+///
+/// Piecewise wins with a clear score gain (≥ 15 %) and a better "% match", or with
+/// a much better "% match" (≥ 15 points) and a small score gain (≥ 3 %). The second
+/// path is for dense dialogue: few pauses make the score nearly blind to ±1 s jumps
+/// (Elementary S06E05 AMZN WEB-DL subtitle on a RARBG WEBRip: gain 7 %, match
+/// 27 → 51 %, piecewise right on 93 % of lines within 1 s vs 56 % for the offset).
+/// Already synced subtitles stay below that: match +4 points at most, gain ≤ 0 %.
+pub fn choose(offset: &GlobalSync, fps: Option<&GlobalSync>, pw: Option<&PiecewiseFound>) -> Choice {
+    let fps_better = fps_is_better(offset, fps);
+    let best_match = match fps {
+        Some(f) if fps_better => f.match_ratio,
+        _ => offset.match_ratio,
+    };
+    let pw_better = pw.is_some_and(|p| {
+        let m = p.result.match_ratio;
+        (p.gain >= 1.15 && m > best_match + 0.05) || (p.gain >= 1.03 && m >= best_match + 0.15)
+    });
+    if pw_better {
+        Choice::Piecewise
+    } else if fps_better {
+        Choice::Fps
+    } else {
+        Choice::Offset
+    }
+}
+
 /// Keep at least `min_gap` ms between lines where a piecewise boundary moved them
 /// closer (only touches the last line before each boundary).
 pub fn fix_boundary_overlaps(
@@ -627,6 +667,24 @@ mod tests {
     }
 
     #[test]
+    fn choice_rule() {
+        let g = |score: f64, m: f64| GlobalSync { offset_ms: 0, scale: 1.0, fps_label: String::new(), score, match_ratio: m };
+        let pw = |gain: f64, m: f64| PiecewiseFound {
+            result: PiecewiseResult { segments: Vec::new(), match_ratio: m, num_discontinuities: 1 },
+            gain,
+        };
+        let off = g(900.0, 0.27);
+        // Values from real files (see `choose`).
+        assert_eq!(choose(&off, Some(&g(905.0, 0.35)), Some(&pw(1.07, 0.51))), Choice::Piecewise); // S06E05 AMZN
+        assert_eq!(choose(&off, None, Some(&pw(1.02, 0.50))), Choice::Offset); // gain too small
+        assert_eq!(choose(&off, None, Some(&pw(1.10, 0.39))), Choice::Offset); // +12 points only
+        assert_eq!(choose(&off, None, Some(&pw(1.38, 0.66))), Choice::Piecewise); // HDTV act breaks
+        assert_eq!(choose(&off, None, Some(&pw(1.20, 0.30))), Choice::Offset); // gain without match
+        assert_eq!(choose(&off, Some(&g(1000.0, 0.56)), Some(&pw(0.95, 0.55))), Choice::Fps); // Limitless YIFY
+        assert_eq!(choose(&off, Some(&g(1000.0, 0.43)), Some(&pw(1.05, 0.55))), Choice::Fps); // +12 points over FPS → FPS
+    }
+
+    #[test]
     fn silent_opening_is_not_pushed_off_the_start() {
         // E22: a dense cold open (45 lines from 3 s, no pauses) whose quiet speech
         // the VAD misses, then the episode 5 s early with a −2.5 s act break.
@@ -708,10 +766,9 @@ mod real_file {
             }
         }
         // Same choice as the app's Find (window/mod.rs), then Apply.
-        let fps_better = fps.score > off.score * 1.05;
-        let best_match = if fps_better { fps.match_ratio } else { off.match_ratio };
-        let pw_better = pw.as_ref().map_or(false, |p| p.gain >= 1.15 && p.result.match_ratio > best_match + 0.05);
-        let chosen = if pw_better { "piecewise" } else if fps_better { "fps" } else { "offset" };
+        let choice = choose(&off, Some(&fps), pw.as_ref());
+        let (pw_better, fps_better) = (choice == Choice::Piecewise, choice == Choice::Fps);
+        let chosen = match choice { Choice::Piecewise => "piecewise", Choice::Fps => "fps", Choice::Offset => "offset" };
         println!("chosen: {chosen}");
         // GSUB_SYNC_OUT=/x.json: applied timings as [[start, end, text], ...].
         if let Ok(out) = std::env::var("GSUB_SYNC_OUT") {
