@@ -41,6 +41,13 @@ jobs:
           workspaces: windows -> target
           cache-on-failure: true
 
+      # ort-sys (ONNX Runtime for Silero VAD) copies DirectML.dll into target\<profile>\build
+      # and then into build\examples and build\deps, which do not exist with the newer cargo
+      # build-dir layout (build\<crate>\<hash>\out) — its build script panics without them
+      - name: Prepare ort-sys DLL folders
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force windows\target\release\build\examples, windows\target\release\build\deps | Out-Null
+
       - name: Build gsubtitler.exe
         working-directory: windows
         run: cargo build --release --locked
@@ -77,6 +84,11 @@ jobs:
           $stage = "$env:RUNNER_TEMP\stage"
           New-Item -ItemType Directory -Force "$stage\bin", "$stage\licenses" | Out-Null
           Copy-Item windows\target\release\gsubtitler.exe $stage
+          # ONNX Runtime (statically linked) imports DirectML.dll: ship the version it was
+          # built against next to the .exe (the copy in System32 can be older)
+          $dml = Get-ChildItem -Recurse windows\target\release\build -Filter DirectML.dll | Select-Object -First 1
+          if (-not $dml) { throw "DirectML.dll not found" }
+          Copy-Item $dml.FullName $stage
           Copy-Item LICENSE "$stage\licenses\gSubtitler-LICENSE.txt"
 
           Copy-Item (Get-ChildItem -Recurse "$dl\mpv" -Filter libmpv-2.dll | Select-Object -First 1).FullName "$stage\bin"
@@ -99,6 +111,7 @@ jobs:
           7-Zip (7z.exe, 7z.dll), GNU LGPL v2.1 + unRAR restriction
             https://7-zip.org/  -  $env:SEVENZIP_URL
           ONNX Runtime (MIT, statically linked) runs the Silero VAD model (MIT).
+          DirectML.dll (next to gsubtitler.exe), Microsoft DirectML redistributable, used by ONNX Runtime.
           "@ | Set-Content -Encoding utf8 "$stage\licenses\README.txt"
 
           Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize
@@ -146,5 +159,15 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Prepare ort-sys DLL folders
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force target\debug\build\examples, target\debug\build\deps | Out-Null
       - name: gsubtitler-core tests
-        run: cargo test -p gsubtitler-core --locked
+        shell: pwsh
+        run: |
+          # Test binaries find the DirectML.dll ort-sys downloaded through PATH
+          $env:PATH = "$PWD\target\debug\build;$env:PATH"
+          cargo test -p gsubtitler-core --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
