@@ -153,7 +153,7 @@ impl Drop for D3d11 {
 
 unsafe fn adapter_name(device: *mut ID3D11Device) -> Option<String> {
     let mut dxgi: *mut IDXGIDevice = null_mut();
-    let hr = (*device).QueryInterface(&IDXGIDevice::uuidof(), &mut dxgi as *mut _ as *mut *mut c_void);
+    let hr = (*device).QueryInterface(&IDXGIDevice::uuidof(), &mut dxgi as *mut _ as *mut *mut winapi::ctypes::c_void);
     if !SUCCEEDED(hr) || dxgi.is_null() {
         return None;
     }
