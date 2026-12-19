@@ -34,7 +34,7 @@ gl = "0.14"
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
-winapi = { version = "0.3", features = ["winuser", "wingdi", "winreg", "shellapi", "fileapi", "libloaderapi", "errhandlingapi", "winerror", "handleapi", "winnt", "winbase", "namedpipeapi", "minwindef", "windef"] }
+winapi = { version = "0.3", features = ["winuser", "wingdi", "winreg", "shellapi", "fileapi", "libloaderapi", "errhandlingapi", "winerror", "handleapi", "winnt", "winbase", "namedpipeapi", "minwindef", "windef", "d3d11", "d3dcommon", "dxgi", "dxgiformat", "dxgitype", "unknwnbase"] }
 
 [target.'cfg(unix)'.dependencies]
 # Development on Linux: offscreen GL context without a window (EGL surfaceless)

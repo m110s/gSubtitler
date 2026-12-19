@@ -1,11 +1,12 @@
 //! mpv player: the mpv core (commands, properties, events — any thread) and the video
-//! thread, which owns the offscreen GL context and mpv's render context.
+//! thread, which owns mpv's render context and the surface it draws into.
 //!
 //! Video path: mpv signals a new frame (update callback) → the video thread renders it
-//! into an FBO the size of the video area → `glReadPixels` (BGRA, what GPUI wants) →
-//! `VideoFrame` in `Shared::frame` → `notify(Wake::Frame)` → the UI takes the frame and
-//! paints it as an image (`surface.rs`). The frame is rendered at the size it is shown
-//! (not the video's size), so a 4K video costs a readback of only ~1100×620 pixels.
+//! at the size of the video area (Direct3D 11 texture, OpenGL FBO or a CPU buffer, see
+//! `Backend`) → read back as BGRA (what GPUI wants) → `VideoFrame` in `Shared::frame` →
+//! `notify(Wake::Frame)` → the UI takes the frame and paints it as an image
+//! (`surface.rs`). The frame is rendered at the size it is shown (not the video's
+//! size), so a 4K video costs a readback of only ~1100×620 pixels.
 //! When the size changes while paused, the current frame is rendered again.
 
 use super::ffi::{self, *};
@@ -491,47 +492,208 @@ impl Target {
     }
 }
 
+/// Where mpv renders. Tried in this order (`GSUB_VIDEO_BACKEND=d3d11|opengl|sw` forces one):
+///   - Direct3D 11 (Windows): GPU or WARP, works wherever GPUI works
+///   - OpenGL: Windows WGL / Linux EGL; needs OpenGL ≥ 2.1, which virtual machines and
+///     Remote Desktop often lack (only Microsoft's GDI OpenGL 1.1 → "not supported")
+///   - Software: always works, but scaling and colour conversion run on the CPU
+enum Backend {
+    #[cfg(windows)]
+    D3d11(Box<super::d3d11::D3d11>),
+    // The context must outlive the render context (freed first, in `video_thread`)
+    OpenGl { _ctx: Box<GlContext>, target: Target },
+    Software { buffer: Vec<u8> },
+}
+
+impl Backend {
+    fn name(&self) -> &'static str {
+        match self {
+            #[cfg(windows)]
+            Backend::D3d11(_) => "Direct3D 11",
+            Backend::OpenGl { .. } => "OpenGL",
+            Backend::Software { .. } => "software",
+        }
+    }
+
+    /// Renders the current frame at w × h into `bgra` (rows top to bottom)
+    unsafe fn render(&mut self, api: &ffi::Api, rctx: *mut mpv_render_context, w: u32, h: u32, bgra: &mut [u8]) -> Result<(), String> {
+        match self {
+            #[cfg(windows)]
+            Backend::D3d11(d3d) => {
+                let tex = d3d.target(w, h)?;
+                let mut fbo = mpv_d3d11_fbo { tex };
+                let mut rp = [
+                    mpv_render_param { type_: MPV_RENDER_PARAM_D3D11_FBO, data: &mut fbo as *mut _ as *mut c_void },
+                    mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
+                ];
+                let rc = (api.mpv_render_context_render)(rctx, rp.as_mut_ptr());
+                if rc < 0 {
+                    return Err(format!("render: {}", ffi::error_string(rc)));
+                }
+                d3d.read(bgra)
+            }
+            Backend::OpenGl { target, .. } => {
+                target.ensure(w, h);
+                let mut fbo = mpv_opengl_fbo { fbo: target.fbo as i32, w: w as i32, h: h as i32, internal_format: gl::RGBA8 as i32 };
+                // No flip: mpv draws in GL orientation (bottom row first in memory), and
+                // glReadPixels also starts at the bottom row → rows come out top to bottom
+                let mut flip: i32 = 0;
+                let mut rp = [
+                    mpv_render_param { type_: MPV_RENDER_PARAM_OPENGL_FBO, data: &mut fbo as *mut _ as *mut c_void },
+                    mpv_render_param { type_: MPV_RENDER_PARAM_FLIP_Y, data: &mut flip as *mut _ as *mut c_void },
+                    mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
+                ];
+                (api.mpv_render_context_render)(rctx, rp.as_mut_ptr());
+                gl::BindFramebuffer(gl::READ_FRAMEBUFFER, target.fbo);
+                gl::PixelStorei(gl::PACK_ALIGNMENT, 4);
+                gl::ReadPixels(0, 0, w as i32, h as i32, gl::BGRA, gl::UNSIGNED_BYTE, bgra.as_mut_ptr() as *mut c_void);
+                gl::BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
+                Ok(())
+            }
+            Backend::Software { buffer } => {
+                // mpv wants pointer and stride aligned to 64 bytes for its fast paths
+                let row = w as usize * 4;
+                let stride = row.div_ceil(64) * 64;
+                let need = stride * h as usize + 64;
+                if buffer.len() < need {
+                    buffer.resize(need, 0);
+                }
+                let offset = buffer.as_ptr().align_offset(64);
+                let ptr = buffer.as_mut_ptr().add(offset);
+                let mut size: [i32; 2] = [w as i32, h as i32];
+                let format = c"bgr0";
+                let mut stride_param: usize = stride;
+                let mut rp = [
+                    mpv_render_param { type_: MPV_RENDER_PARAM_SW_SIZE, data: size.as_mut_ptr() as *mut c_void },
+                    mpv_render_param { type_: MPV_RENDER_PARAM_SW_FORMAT, data: format.as_ptr() as *mut c_void },
+                    mpv_render_param { type_: MPV_RENDER_PARAM_SW_STRIDE, data: &mut stride_param as *mut _ as *mut c_void },
+                    mpv_render_param { type_: MPV_RENDER_PARAM_SW_POINTER, data: ptr as *mut c_void },
+                    mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
+                ];
+                let rc = (api.mpv_render_context_render)(rctx, rp.as_mut_ptr());
+                if rc < 0 {
+                    return Err(format!("render: {}", ffi::error_string(rc)));
+                }
+                for y in 0..h as usize {
+                    std::ptr::copy_nonoverlapping(ptr.add(y * stride), bgra.as_mut_ptr().add(y * row), row);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    unsafe fn free(&mut self) {
+        if let Backend::OpenGl { target, .. } = self {
+            target.free();
+        }
+    }
+}
+
+fn create_render_context(
+    api: &'static ffi::Api,
+    mpv: Handle,
+    kind: &str,
+) -> Result<(Backend, *mut mpv_render_context), String> {
+    let mut rctx: *mut mpv_render_context = null_mut();
+    match kind {
+        #[cfg(windows)]
+        "d3d11" => {
+            let d3d = Box::new(super::d3d11::D3d11::new()?);
+            app_log!("[mpv] Direct3D 11 device: {}", d3d.adapter);
+            let mut init = mpv_d3d11_init_params { device: d3d.device_ptr() };
+            let mut params = [
+                mpv_render_param { type_: MPV_RENDER_PARAM_API_TYPE, data: c"d3d11".as_ptr() as *mut c_void },
+                mpv_render_param { type_: MPV_RENDER_PARAM_D3D11_INIT_PARAMS, data: &mut init as *mut _ as *mut c_void },
+                mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
+            ];
+            let rc = unsafe { (api.mpv_render_context_create)(&mut rctx, mpv.0, params.as_mut_ptr()) };
+            if rc < 0 {
+                return Err(format!("mpv_render_context_create: {}", ffi::error_string(rc)));
+            }
+            Ok((Backend::D3d11(d3d), rctx))
+        }
+        "opengl" => {
+            let ctx = Box::new(GlContext::new()?);
+            gl::load_with(|name| ctx.proc_address(name));
+            unsafe {
+                let s = |e| {
+                    let p = gl::GetString(e);
+                    if p.is_null() { String::from("?") } else { CStr::from_ptr(p as *const _).to_string_lossy().into_owned() }
+                };
+                app_log!("[mpv] OpenGL {} · {} · {}", s(gl::VERSION), s(gl::RENDERER), s(gl::VENDOR));
+            }
+            let mut init = mpv_opengl_init_params {
+                get_proc_address: Some(GlContext::mpv_get_proc_address),
+                get_proc_address_ctx: &*ctx as *const GlContext as *mut c_void,
+            };
+            let mut params = [
+                mpv_render_param { type_: MPV_RENDER_PARAM_API_TYPE, data: c"opengl".as_ptr() as *mut c_void },
+                mpv_render_param { type_: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, data: &mut init as *mut _ as *mut c_void },
+                mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
+            ];
+            let rc = unsafe { (api.mpv_render_context_create)(&mut rctx, mpv.0, params.as_mut_ptr()) };
+            if rc < 0 {
+                return Err(format!("mpv_render_context_create: {}", ffi::error_string(rc)));
+            }
+            Ok((Backend::OpenGl { _ctx: ctx, target: Target { fbo: 0, rbo: 0, size: (0, 0) } }, rctx))
+        }
+        "sw" => {
+            let mut params = [
+                mpv_render_param { type_: MPV_RENDER_PARAM_API_TYPE, data: c"sw".as_ptr() as *mut c_void },
+                mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
+            ];
+            let rc = unsafe { (api.mpv_render_context_create)(&mut rctx, mpv.0, params.as_mut_ptr()) };
+            if rc < 0 {
+                return Err(format!("mpv_render_context_create: {}", ffi::error_string(rc)));
+            }
+            // No GPU surface to hand hardware frames to: only copy-back decoding can work
+            let hwdec = gsubtitler_core::settings::SETTINGS.lock().unwrap().hwdec.clone();
+            if hwdec != "no" && !hwdec.ends_with("-copy") {
+                let copy = CString::new(format!("{hwdec}-copy")).unwrap();
+                unsafe { (api.mpv_set_property_string)(mpv.0, c"hwdec".as_ptr(), copy.as_ptr()) };
+            }
+            Ok((Backend::Software { buffer: Vec::new() }, rctx))
+        }
+        other => Err(format!("unknown video backend {other:?}")),
+    }
+}
+
 fn video_thread(
     api: &'static ffi::Api,
     mpv: Handle,
     shared: Arc<Shared>,
     init_tx: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
-    let gl_ctx = match GlContext::new() {
-        Ok(c) => Box::new(c),
-        Err(e) => {
-            let _ = init_tx.send(Err(format!("OpenGL: {e}")));
-            return;
+    let order: Vec<String> = match std::env::var("GSUB_VIDEO_BACKEND") {
+        Ok(v) if !v.is_empty() => vec![v],
+        _ if cfg!(windows) => vec!["d3d11".into(), "opengl".into(), "sw".into()],
+        _ => vec!["opengl".into(), "sw".into()],
+    };
+    let mut errors = Vec::new();
+    let mut chosen = None;
+    for kind in &order {
+        match create_render_context(api, mpv, kind) {
+            Ok(ok) => {
+                chosen = Some(ok);
+                break;
+            }
+            Err(e) => {
+                app_log!("[mpv] {kind} video output not available: {e}");
+                errors.push(format!("{kind}: {e}"));
+            }
         }
-    };
-    gl::load_with(|name| gl_ctx.proc_address(name));
-
-    let mut init = mpv_opengl_init_params {
-        get_proc_address: Some(GlContext::mpv_get_proc_address),
-        get_proc_address_ctx: &*gl_ctx as *const GlContext as *mut c_void,
-    };
-    let api_type = CString::new("opengl").unwrap();
-    let mut params = [
-        mpv_render_param { type_: MPV_RENDER_PARAM_API_TYPE, data: api_type.as_ptr() as *mut c_void },
-        mpv_render_param { type_: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, data: &mut init as *mut _ as *mut c_void },
-        mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
-    ];
-    let mut rctx: *mut mpv_render_context = null_mut();
-    let rc = unsafe { (api.mpv_render_context_create)(&mut rctx, mpv.0, params.as_mut_ptr()) };
-    if rc < 0 {
-        let _ = init_tx.send(Err(format!("mpv_render_context_create: {}", ffi::error_string(rc))));
-        return;
     }
+    let Some((mut backend, rctx)) = chosen else {
+        let _ = init_tx.send(Err(errors.join("\n")));
+        return;
+    };
+    app_log!("[mpv] Video output: {}", backend.name());
     unsafe {
         (api.mpv_render_context_set_update_callback)(rctx, Some(update_cb), Arc::as_ptr(&shared) as *mut c_void);
-        let ver = gl::GetString(gl::VERSION);
-        if !ver.is_null() {
-            app_log!("[mpv] OpenGL {}", CStr::from_ptr(ver as *const _).to_string_lossy());
-        }
     }
     let _ = init_tx.send(Ok(()));
 
-    let mut target = Target { fbo: 0, rbo: 0, size: (0, 0) };
+    let mut logged_error = false;
     loop {
         let (size, force) = {
             let mut st = shared.state.lock().unwrap();
@@ -555,26 +717,17 @@ fn video_thread(
             continue;
         }
         let mut bgra = vec![0u8; w as usize * h as usize * 4];
-        unsafe {
-            target.ensure(w, h);
-            let mut fbo = mpv_opengl_fbo { fbo: target.fbo as i32, w: w as i32, h: h as i32, internal_format: gl::RGBA8 as i32 };
-            // No flip: mpv draws in GL orientation (bottom row first in memory), and
-            // glReadPixels also starts at the bottom row → rows come out top to bottom
-            let mut flip: i32 = 0;
-            let mut rp = [
-                mpv_render_param { type_: MPV_RENDER_PARAM_OPENGL_FBO, data: &mut fbo as *mut _ as *mut c_void },
-                mpv_render_param { type_: MPV_RENDER_PARAM_FLIP_Y, data: &mut flip as *mut _ as *mut c_void },
-                mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: null_mut() },
-            ];
-            (api.mpv_render_context_render)(rctx, rp.as_mut_ptr());
-            gl::BindFramebuffer(gl::READ_FRAMEBUFFER, target.fbo);
-            gl::PixelStorei(gl::PACK_ALIGNMENT, 4);
-            gl::ReadPixels(0, 0, w as i32, h as i32, gl::BGRA, gl::UNSIGNED_BYTE, bgra.as_mut_ptr() as *mut c_void);
-            gl::BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
-            (api.mpv_render_context_report_swap)(rctx);
-        }
+        let result = unsafe { backend.render(api, rctx, w, h, &mut bgra) };
+        unsafe { (api.mpv_render_context_report_swap)(rctx) };
         shared.state.lock().unwrap().rendered = size;
-        // Opaque: the GPU renderer blends, mpv leaves alpha undefined outside the video on some drivers
+        if let Err(e) = result {
+            if !logged_error {
+                app_log!("[mpv] {} frame: {e}", backend.name());
+                logged_error = true;
+            }
+            continue;
+        }
+        // Opaque: the GPU renderer blends, and mpv leaves alpha undefined
         for px in bgra.chunks_exact_mut(4) {
             px[3] = 255;
         }
@@ -583,8 +736,8 @@ fn video_thread(
     }
 
     unsafe {
-        target.free();
+        backend.free();
         (api.mpv_render_context_free)(rctx);
     }
-    drop(gl_ctx);
+    drop(backend);
 }

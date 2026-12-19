@@ -34,6 +34,12 @@ pub const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 pub const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 pub const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
 pub const MPV_RENDER_PARAM_X11_DISPLAY: c_int = 8;
+pub const MPV_RENDER_PARAM_SW_SIZE: c_int = 17;
+pub const MPV_RENDER_PARAM_SW_FORMAT: c_int = 18;
+pub const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
+pub const MPV_RENDER_PARAM_SW_POINTER: c_int = 20;
+pub const MPV_RENDER_PARAM_D3D11_INIT_PARAMS: c_int = 21;
+pub const MPV_RENDER_PARAM_D3D11_FBO: c_int = 22;
 
 pub const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 
@@ -66,6 +72,16 @@ pub type GetProcAddressFn = unsafe extern "C" fn(ctx: *mut c_void, name: *const 
 pub struct mpv_opengl_init_params {
     pub get_proc_address: Option<GetProcAddressFn>,
     pub get_proc_address_ctx: *mut c_void,
+}
+
+#[repr(C)]
+pub struct mpv_d3d11_init_params {
+    pub device: *mut c_void,
+}
+
+#[repr(C)]
+pub struct mpv_d3d11_fbo {
+    pub tex: *mut c_void,
 }
 
 #[repr(C)]
