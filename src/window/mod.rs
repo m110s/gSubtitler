@@ -691,37 +691,10 @@ impl GSubtitlerWindow {
         let loading_flag = imp.waveform_loading.clone();
         let generation_arc = imp.waveform_generation.clone();
         let audio_stream = imp.selected_audio_stream.get();
-        // Unique per analysis (and per app instance) — two extractions never share a file
-        let wav = std::env::temp_dir().join(format!(
-            "gsubtitler_waveform_{}_{}.wav",
-            std::process::id(),
-            generation
-        ));
 
         std::thread::spawn(move || {
             let is_current = || generation_arc.load(Ordering::Acquire) == generation;
-            let result = (|| -> anyhow::Result<_> {
-                let n_threads = crate::settings::effective_threads();
-                let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
-                app_log!("[timing] Starting analysis #{}: threads={}, rnnoise={}", generation, n_threads, use_rnnoise);
-
-                let t0 = std::time::Instant::now();
-                crate::waveform::extract_audio(&video_path, Some(audio_stream), &wav, &|| !is_current())?;
-                app_log!("[timing] ffmpeg extract:  {:.2}s", t0.elapsed().as_secs_f64());
-                if !is_current() {
-                    anyhow::bail!("cancelled");
-                }
-
-                let t1 = std::time::Instant::now();
-                let (peaks, vad) = crate::waveform::analyze(&wav, use_rnnoise, n_threads)?;
-                app_log!("[timing] analyze total:   {:.2}s", t1.elapsed().as_secs_f64());
-                app_log!("[timing] TOTAL:            {:.2}s", t0.elapsed().as_secs_f64());
-
-                Ok((peaks, vad))
-            })();
-            // The WAV is only needed during analysis (read once)
-            let _ = std::fs::remove_file(&wav);
-
+            let result = crate::waveform::run_analysis(&video_path, audio_stream, generation, &is_current);
             if !is_current() {
                 // A newer analysis or a reset (other video / close) took over:
                 // don't touch its loading flag or data.
@@ -752,40 +725,16 @@ impl GSubtitlerWindow {
         // Save subtitle path for later (e.g. after video loads)
         imp.subtitle_path.replace(Some(path.clone()));
 
-        // Read file bytes
-        let data = match std::fs::read(path) {
-            Ok(d) => d,
+        let loaded = match gsubtitler_core::subfile::load(path, forced_encoding) {
+            Ok(l) => l,
             Err(e) => {
-                app_log!("Failed to read subtitle file: {}", e);
+                app_log!("{}", e);
                 return;
             }
         };
-
-        // Detect or use forced encoding
-        let detection = if let Some(enc) = forced_encoding {
-            utils::EncodingDetectionResult::forced(enc)
-        } else {
-            utils::detect_subtitle_encoding_with_preferences(&data)
-        };
-        let encoding = detection.encoding.clone();
-        let tooltip = detection.tooltip_text();
-
-        let content = match utils::decode_bytes(&data, &encoding) {
-            Some(s) => s,
-            None => {
-                app_log!("Failed to decode subtitle file");
-                return;
-            }
-        };
-
-        // Detect line endings (old Mac "CR" files: normalize so .lines() splits them)
-        let (content, line_ending) = if content.contains("\r\n") {
-            (content, "CRLF")
-        } else if content.contains('\r') && !content.contains('\n') {
-            (content.replace('\r', "\n"), "CR")
-        } else {
-            (content, "LF")
-        };
+        let encoding = loaded.encoding.clone();
+        let tooltip = loaded.encoding_tooltip.clone();
+        let line_ending = loaded.line_ending.clone();
 
         // Store encoding and line ending for save
         imp.subtitle_encoding.replace(encoding.clone());
@@ -799,17 +748,7 @@ impl GSubtitlerWindow {
         }
         imp.inhibit_encoding_change.set(false);
 
-        // Parse subtitle based on file extension
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase());
-        let entries = match ext.as_deref() {
-            Some("sub") => utils::parse_sub(&content),
-            Some("vtt") => utils::parse_vtt(&content),
-            Some("ass") | Some("ssa") => utils::parse_ass(&content),
-            _ => utils::parse_srt(&content),
-        };
+        let entries = loaded.entries;
 
         // Populate subtitle box
         if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
@@ -1074,12 +1013,7 @@ impl GSubtitlerWindow {
             label.set_text(&format!("{} subtitle{}", count, if count == 1 { "" } else { "s" }));
         }
         if let Some(ref label) = *imp.subtitle_line_ending_label.borrow() {
-            let le_display = match line_ending {
-                "CRLF" => "CRLF (Win)",
-                "CR" => "CR (Mac)",
-                _ => "LF (Lin)",
-            };
-            label.set_text(le_display);
+            label.set_text(gsubtitler_core::subfile::line_ending_label(&line_ending));
         }
         if let Some(ref label) = *imp.subtitle_encoding_label.borrow() {
             label.set_text(&crate::catalog::encoding_short_label(&encoding));
@@ -1642,67 +1576,9 @@ impl GSubtitlerWindow {
         row.set_child(Some(&row_box));
     }
 
-    /// Algo 2: Split a single subtitle entry into 2 separate entries with half duration.
-    /// Reserves 3 chars for ellipsis ("...") on each half when no punctuation ends text1.
-    /// Returns (split_count, unfixable_count).
-    fn algo2_split_entry(
-        entries: &mut Vec<utils::SubtitleEntry>,
-        idx: usize,
-        full_text: &str,
-        start_ms: u64,
-        end_ms: u64,
-        hard_max: usize,
-        log_tag: &str,
-    ) -> (usize, usize) {
-        let duration = end_ms - start_ms;
-        let mid_ms = start_ms + duration / 2;
-        let gap_ms: u64 = 80;
 
-        // Find split at space nearest to text midpoint (no char limit — each half becomes its own subtitle).
-        // Sredina se meri u znakovima (ne bajtovima); vraća bajt-indeks za sečenje.
-        let best_text_split = utils::space_nearest_middle(full_text);
 
-        if let Some(split_pos) = best_text_split {
-            let mut text1 = full_text[..split_pos].to_string();
-            let mut text2 = full_text[split_pos + 1..].to_string();
 
-            // Add ellipsis if text1 doesn't end with punctuation
-            let last_char = text1.trim_end().chars().last().unwrap_or(' ');
-            if !matches!(last_char, '.' | '!' | '?' | ',' | ';' | ':' | '-' | '…') {
-                text1.push_str("...");
-                text2 = format!("...{}", text2);
-            }
-
-            // Rebalance each half into 2 lines if too long for a single line
-            text1 = Self::rebalance_to_two_lines(&text1, hard_max);
-            text2 = Self::rebalance_to_two_lines(&text2, hard_max);
-
-            entries[idx].text = text1.clone();
-            entries[idx].end_ms = mid_ms;
-
-            let new_entry = utils::SubtitleEntry {
-                index: 0,
-                start_ms: mid_ms + gap_ms,
-                end_ms,
-                text: text2.clone(),
-            };
-            entries.insert(idx + 1, new_entry);
-
-            app_log!("[{}] #{} Algo2 → split into 2 subs: \"{}\" ({}ch, {}ms) + \"{}\" ({}ch, {}ms)",
-                log_tag, idx + 1,
-                text1.replace('\n', " | "), utils::char_len(&text1), mid_ms - start_ms,
-                text2.replace('\n', " | "), utils::char_len(&text2), end_ms - mid_ms - gap_ms);
-            (1, 0)
-        } else {
-            app_log!("[{}] #{} UNFIXABLE (no space found in text)", log_tag, idx + 1);
-            (0, 1)
-        }
-    }
-
-    /// If text exceeds max_chars, try to split into 2 balanced lines within max_chars each.
-    fn rebalance_to_two_lines(text: &str, max_chars: usize) -> String {
-        utils::rebalance_to_two_lines(text, max_chars)
-    }
 
     /// Rebuild subtitle list UI after entry count changes (e.g. split into 2 subs).
     /// Removes all rows and re-adds them, then refreshes content via refresh_subtitle_row.
@@ -1849,28 +1725,12 @@ impl GSubtitlerWindow {
 
     /// Find a matching subtitle file for a video (same stem, subtitle extension)
     fn find_matching_subtitle(video_path: &PathBuf) -> Option<PathBuf> {
-        let stem = video_path.file_stem()?;
-        let parent = video_path.parent()?;
-        for ext in &["srt", "sub", "ass", "ssa", "vtt"] {
-            let candidate = parent.join(format!("{}.{}", stem.to_string_lossy(), ext));
-            if candidate.exists() {
-                return Some(candidate);
-            }
-        }
-        None
+        gsubtitler_core::subfile::find_matching_subtitle(video_path)
     }
 
     /// Find a matching video file for a subtitle (same stem, video extension)
     fn find_matching_video(subtitle_path: &PathBuf) -> Option<PathBuf> {
-        let stem = subtitle_path.file_stem()?;
-        let parent = subtitle_path.parent()?;
-        for ext in &["mkv", "mp4", "avi", "mov", "webm"] {
-            let candidate = parent.join(format!("{}.{}", stem.to_string_lossy(), ext));
-            if candidate.exists() {
-                return Some(candidate);
-            }
-        }
-        None
+        gsubtitler_core::subfile::find_matching_video(subtitle_path)
     }
 
     /// Rebuild the waveform's copy of subtitle times from `subtitle_entries`.
@@ -2175,22 +2035,8 @@ impl GSubtitlerWindow {
         }
     }
 
-    /// Delete the temp WAV file used for audio analysis, if it exists.
-    /// Remove this instance's leftover analysis WAVs (normally each analysis deletes
-    /// its own; leftovers only if the app is closed mid-analysis), plus the old
-    /// fixed-name file from earlier versions.
     pub(crate) fn cleanup_waveform_wav() {
-        let tmp = std::env::temp_dir();
-        let prefix = format!("gsubtitler_waveform_{}_", std::process::id());
-        if let Ok(entries) = std::fs::read_dir(&tmp) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with(&prefix) && name.ends_with(".wav") {
-                    let _ = std::fs::remove_file(entry.path());
-                }
-            }
-        }
-        let _ = std::fs::remove_file(tmp.join("gsubtitler_waveform.wav"));
+        crate::waveform::cleanup_analysis_wavs();
     }
 
     /// Delete the temp subtitle file if it exists.
@@ -2218,24 +2064,7 @@ impl GSubtitlerWindow {
             return;
         };
 
-        for entry in entries.iter() {
-            let start = entry.start_ms as f64;
-            // Find nearest VAD segment start to this subtitle's start
-            let min_dist = vad.iter()
-                .map(|seg| (seg.start_ms as f64 - start).abs())
-                .fold(f64::MAX, f64::min);
-
-            let score = if min_dist < 250.0 {
-                1 // good
-            } else if min_dist < 600.0 {
-                2 // partial
-            } else if min_dist < 1500.0 {
-                3 // miss
-            } else {
-                4 // unknown / no speech nearby
-            };
-            scores.push(score);
-        }
+        *scores = crate::waveform::alignment_scores(entries.iter().map(|e| e.start_ms), vad);
 
         drop(scores);
         drop(entries);
@@ -3107,21 +2936,7 @@ impl GSubtitlerWindow {
     pub(crate) fn fix_max_duration(&self) {
         let imp = self.imp();
         let max_ms = crate::settings::SETTINGS.lock().unwrap().max_subtitle_duration_ms as u64;
-        app_log!("[qc:fix-max-dur] Starting max duration fix (limit={}ms)...", max_ms);
-        let mut fix_count = 0usize;
-        {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            for (i, entry) in entries.iter_mut().enumerate() {
-                let dur = entry.end_ms.saturating_sub(entry.start_ms);
-                if dur > max_ms {
-                    let old_end = entry.end_ms;
-                    entry.end_ms = entry.start_ms + max_ms;
-                    app_log!("[qc:fix-max-dur] #{} {}ms → {}ms (trimmed {}ms)", i + 1, old_end, entry.end_ms, dur - max_ms);
-                    fix_count += 1;
-                }
-            }
-        }
-        app_log!("[qc:fix-max-dur] Fixed {} subs", fix_count);
+        let fix_count = gsubtitler_core::qc::fix_max_duration(&mut imp.subtitle_entries.borrow_mut(), max_ms);
         if fix_count > 0 {
             let entries_len = imp.subtitle_entries.borrow().len();
             for i in 0..entries_len { self.refresh_subtitle_row(i); }
@@ -3358,77 +3173,21 @@ impl GSubtitlerWindow {
     pub(crate) fn fix_char_counts(&self) {
         let imp = self.imp();
         let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
-        let hard_max: usize = max_chars + 3;
-        app_log!("[qc:fix-chars] Starting char count fix (limit={}, hard_max={})...", max_chars, hard_max);
-        let mut fixed = 0usize;
-        let mut split_into_two = 0usize;
-        let mut unfixable = 0usize;
-
-        // Collect entries that need Algo 2 (split into 2 subtitle entries)
-        let mut splits: Vec<(usize, String, u64, u64)> = Vec::new();
-
-        {
+        let (r, len_changed) = {
             let mut entries = imp.subtitle_entries.borrow_mut();
-            for (idx, entry) in entries.iter_mut().enumerate() {
-                if !entry.text.lines().any(|l| utils::visible_char_len(l) > max_chars) {
-                    continue;
-                }
-                // Join all lines into one, then split balanced
-                let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
-                let total_len = utils::char_len(&full_text);
-
-                if total_len <= max_chars {
-                    entry.text = full_text.clone();
-                    app_log!("[qc:fix-chars] #{} ({}ch) → single line", idx + 1, total_len);
-                    fixed += 1;
-                    continue;
-                }
-
-                // Algo 1: split into 2 lines within hard_max
-                // Dužine u znakovima (ne bajtovima); vraća bajt-indeks razmaka.
-                let best_split = utils::best_balanced_split(&full_text, hard_max);
-
-                if let Some(split_pos) = best_split {
-                    let line1 = &full_text[..split_pos];
-                    let line2 = &full_text[split_pos + 1..];
-                    entry.text = format!("{}\n{}", line1, line2);
-                    app_log!("[qc:fix-chars] #{} Algo1 split → L1={}ch L2={}ch", idx + 1, utils::char_len(line1), utils::char_len(line2));
-                    fixed += 1;
-                } else {
-                    // Algo 2: Split into 2 separate subtitle entries with half duration
-                    let duration = entry.end_ms.saturating_sub(entry.start_ms);
-                    if duration >= 2500 {
-                        splits.push((idx, full_text, entry.start_ms, entry.end_ms));
-                        app_log!("[qc:fix-chars] #{} ({}ch) queued for Algo2 split (duration={}ms)", idx + 1, total_len, duration);
-                    } else {
-                        app_log!("[qc:fix-chars] #{} UNFIXABLE ({}ch, duration={}ms < 2500ms min for split)", idx + 1, total_len, duration);
-                        unfixable += 1;
-                    }
-                }
-            }
-        }
-
-        // Algo 2: Apply subtitle splits from end to start (preserves earlier indices)
-        if !splits.is_empty() {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            for &(idx, ref full_text, start_ms, end_ms) in splits.iter().rev() {
-                let (s2, u2) = Self::algo2_split_entry(&mut entries, idx, full_text, start_ms, end_ms, hard_max, "qc:fix-chars");
-                split_into_two += s2;
-                unfixable += u2;
-            }
-
-            // Re-index all entries
-            for (i, entry) in entries.iter_mut().enumerate() {
-                entry.index = i as u32 + 1;
-            }
-        }
-
-        let changed = fixed > 0 || split_into_two > 0;
-        app_log!("[qc:fix-chars] Done: {} rebalanced, {} split into 2 subs, {} unfixable", fixed, split_into_two, unfixable);
+            let n = entries.len();
+            let r = gsubtitler_core::qc::fix_char_counts(&mut entries, max_chars);
+            (r, entries.len() != n)
+        };
         imp.char_fix_applied.set(true);
+        self.after_text_fix(r, len_changed);
+    }
 
-        if changed {
-            if split_into_two > 0 {
+    /// Common end of the Chars per Line / Line Count fixes.
+    fn after_text_fix(&self, r: gsubtitler_core::qc::TextFix, len_changed: bool) {
+        let imp = self.imp();
+        if r.changed() {
+            if len_changed {
                 self.rebuild_subtitle_list();
             } else {
                 let entries_len = imp.subtitle_entries.borrow().len();
@@ -3440,115 +3199,19 @@ impl GSubtitlerWindow {
             self.mark_subtitle_modified();
         }
         self.run_qc_checks();
-        if split_into_two > 0 && unfixable > 0 {
-            self.show_toast(&format!("Fixed {}, split {} into 2 subs, {} unfixable", fixed, split_into_two, unfixable));
-        } else if split_into_two > 0 {
-            self.show_toast(&format!("Fixed {}, split {} into 2 subs", fixed, split_into_two));
-        } else if unfixable > 0 {
-            self.show_toast(&format!("Fixed {} lines, {} too long to auto-fix", fixed, unfixable));
-        } else {
-            self.show_toast(&format!("Fixed {} line{}", fixed, if fixed == 1 { "" } else { "s" }));
-        }
+        self.show_toast(&r.message());
     }
 
     pub(crate) fn fix_line_counts(&self) {
         let imp = self.imp();
         let max_chars = crate::settings::SETTINGS.lock().unwrap().max_chars_per_line as usize;
-        let hard_max: usize = max_chars + 3;
-        app_log!("[qc:fix-lines] Starting line count fix (limit={}, hard_max={})...", max_chars, hard_max);
-        let mut fixed = 0usize;
-        let mut split_into_two = 0usize;
-        let mut unfixable = 0usize;
-
-        // Collect entries that need splitting into 2 subtitle entries (Algo 2)
-        // We process these separately since they change the entry count
-        let mut splits: Vec<(usize, String, u64, u64)> = Vec::new(); // (index, full_text, start_ms, end_ms)
-
-        {
+        let (r, len_changed) = {
             let mut entries = imp.subtitle_entries.borrow_mut();
-            for (idx, entry) in entries.iter_mut().enumerate() {
-                let line_count = entry.text.lines().count();
-                if line_count <= 2 {
-                    continue;
-                }
-                // Join all lines into one, then try to split into 2 balanced lines
-                let full_text: String = entry.text.lines().collect::<Vec<_>>().join(" ");
-                let total_len = utils::char_len(&full_text);
-
-                if total_len <= max_chars {
-                    // Fits in one line
-                    entry.text = full_text;
-                    app_log!("[qc:fix-lines] #{} ({} lines, {}ch) → single line", idx + 1, line_count, total_len);
-                    fixed += 1;
-                    continue;
-                }
-
-                // Algo 1: Try to split at a space near the midpoint for balanced 2 lines
-                // Dužine u znakovima (ne bajtovima); vraća bajt-indeks razmaka.
-                let best_split = utils::best_balanced_split(&full_text, hard_max);
-
-                if let Some(split_pos) = best_split {
-                    let line1 = &full_text[..split_pos];
-                    let line2 = &full_text[split_pos + 1..];
-                    entry.text = format!("{}\n{}", line1, line2);
-                    app_log!("[qc:fix-lines] #{} ({} lines) Algo1 → L1={}ch L2={}ch", idx + 1, line_count, utils::char_len(line1), utils::char_len(line2));
-                    fixed += 1;
-                } else {
-                    // Algo 2: Split into 2 separate subtitle entries with half duration
-                    let duration = entry.end_ms.saturating_sub(entry.start_ms);
-                    if duration >= 2500 {
-                        // Queue for splitting (apply later to avoid index issues)
-                        splits.push((idx, full_text, entry.start_ms, entry.end_ms));
-                        app_log!("[qc:fix-lines] #{} ({} lines, {}ch) queued for Algo2 split (duration={}ms)", idx + 1, line_count, total_len, duration);
-                    } else {
-                        app_log!("[qc:fix-lines] #{} UNFIXABLE ({} lines, {}ch, duration={}ms < 2500ms min for split)", idx + 1, line_count, total_len, duration);
-                        unfixable += 1;
-                    }
-                }
-            }
-        }
-
-        // Algo 2: Apply subtitle splits from end to start (preserves earlier indices)
-        if !splits.is_empty() {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            for &(idx, ref full_text, start_ms, end_ms) in splits.iter().rev() {
-                let (s2, u2) = Self::algo2_split_entry(&mut entries, idx, full_text, start_ms, end_ms, hard_max, "qc:fix-lines");
-                split_into_two += s2;
-                unfixable += u2;
-            }
-
-            // Re-index all entries
-            for (i, entry) in entries.iter_mut().enumerate() {
-                entry.index = i as u32 + 1;
-            }
-        }
-
-        let changed = fixed > 0 || split_into_two > 0;
-        app_log!("[qc:fix-lines] Done: {} rebalanced, {} split into 2 subs, {} unfixable", fixed, split_into_two, unfixable);
-
-        if changed {
-            if split_into_two > 0 {
-                // List size changed — rebuild entire list
-                self.rebuild_subtitle_list();
-            } else {
-                let entries_len = imp.subtitle_entries.borrow().len();
-                for i in 0..entries_len {
-                    self.refresh_subtitle_row(i);
-                }
-            }
-            self.write_temp_and_reload_mpv();
-            self.mark_subtitle_modified();
-        }
-        self.run_qc_checks();
-        if split_into_two > 0 && unfixable > 0 {
-            self.show_toast(&format!("Fixed {}, split {} into 2 subs, {} unfixable", fixed, split_into_two, unfixable));
-        } else if split_into_two > 0 {
-            self.show_toast(&format!("Fixed {}, split {} into 2 subs", fixed, split_into_two));
-        } else if unfixable > 0 {
-            self.show_toast(&format!("Fixed {} lines, {} too long to auto-fix", fixed, unfixable));
-        } else {
-            self.show_toast(&format!("Fixed {} line{}", fixed, if fixed == 1 { "" } else { "s" }));
-        }
+            let n = entries.len();
+            let r = gsubtitler_core::qc::fix_line_counts(&mut entries, max_chars);
+            (r, entries.len() != n)
+        };
+        self.after_text_fix(r, len_changed);
     }
 
     /// Sidebar footer: the search languages ("SR, HR, BS, EN"); full names in the tooltip.

@@ -507,3 +507,78 @@ mod layout_tests {
         }
     }
 }
+
+/// Temp WAV of one analysis: unique per analysis and app instance, so two
+/// extractions never share a file.
+pub fn analysis_wav_path(generation: u64) -> PathBuf {
+    std::env::temp_dir().join(format!("gsubtitler_waveform_{}_{}.wav", std::process::id(), generation))
+}
+
+/// Remove this instance's leftover analysis WAVs (normally each analysis deletes its
+/// own; leftovers only if the app is closed mid-analysis), plus the old fixed name.
+pub fn cleanup_analysis_wavs() {
+    let tmp = std::env::temp_dir();
+    let prefix = format!("gsubtitler_waveform_{}_", std::process::id());
+    if let Ok(entries) = std::fs::read_dir(&tmp) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(&prefix) && name.ends_with(".wav") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_file(tmp.join("gsubtitler_waveform.wav"));
+}
+
+/// Whole analysis (blocking, for a background thread): ffmpeg → WAV → peaks + VAD,
+/// threads and RNNoise from settings. `is_current` false = a newer analysis or a
+/// reset took over (ffmpeg is killed, the result is an error "cancelled").
+pub fn run_analysis(
+    video_path: &PathBuf,
+    audio_stream: usize,
+    generation: u64,
+    is_current: &dyn Fn() -> bool,
+) -> anyhow::Result<(WaveformData, Vec<VadSegment>)> {
+    let wav = analysis_wav_path(generation);
+    let result = (|| {
+        let n_threads = crate::settings::effective_threads();
+        let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
+        app_log!("[timing] Starting analysis #{}: threads={}, rnnoise={}", generation, n_threads, use_rnnoise);
+        let t0 = std::time::Instant::now();
+        extract_audio(video_path, Some(audio_stream), &wav, &|| !is_current())?;
+        app_log!("[timing] ffmpeg extract:  {:.2}s", t0.elapsed().as_secs_f64());
+        if !is_current() {
+            anyhow::bail!("cancelled");
+        }
+        let t1 = std::time::Instant::now();
+        let out = analyze(&wav, use_rnnoise, n_threads)?;
+        app_log!("[timing] analyze total:   {:.2}s", t1.elapsed().as_secs_f64());
+        app_log!("[timing] TOTAL:            {:.2}s", t0.elapsed().as_secs_f64());
+        Ok(out)
+    })();
+    // The WAV is only needed during analysis (read once)
+    let _ = std::fs::remove_file(&wav);
+    result
+}
+
+/// VAD alignment score per subtitle start: distance to the nearest speech start.
+/// 1 = good (< 250 ms), 2 = partial (< 600 ms), 3 = miss (< 1.5 s), 4 = no speech near.
+pub fn alignment_scores(starts: impl Iterator<Item = u64>, vad: &[VadSegment]) -> Vec<u8> {
+    starts
+        .map(|start| {
+            let d = vad
+                .iter()
+                .map(|seg| (seg.start_ms as f64 - start as f64).abs())
+                .fold(f64::MAX, f64::min);
+            if d < 250.0 {
+                1
+            } else if d < 600.0 {
+                2
+            } else if d < 1500.0 {
+                3
+            } else {
+                4
+            }
+        })
+        .collect()
+}
