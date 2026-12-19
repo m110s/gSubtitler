@@ -1,0 +1,150 @@
+name: Windows build
+
+# Windows version (windows/, GPUI Kit + libmpv): .exe + installer with the tools it
+# needs in bin\ (libmpv, FFmpeg, 7-Zip). The result is in Actions › run › Artifacts
+# (setup .exe and a portable folder).
+on:
+  workflow_call:
+  push:
+    branches: [master, windows-gui]
+    paths:
+      - "windows/**"
+      - "crates/**"
+      - "resources/icons/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Pinned builds with the checksums GitHub reports for the release assets
+  MPV_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z
+  MPV_SHA256: 9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+  FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+  FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+  # Full 7-Zip (7z.exe + 7z.dll): the standalone 7za.exe cannot open RAR
+  SEVENZIP_URL: https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe
+  SEVENZIP_SHA256: 9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows -> target
+          cache-on-failure: true
+
+      - name: Build gsubtitler.exe
+        working-directory: windows
+        run: cargo build --release --locked
+
+      - name: Download libmpv, FFmpeg, 7-Zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          function Get-Checked([string]$url, [string]$file, [string]$sha) {
+            Invoke-WebRequest -Uri $url -OutFile $file
+            $got = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $sha) { throw "Checksum mismatch for ${url}: $got" }
+          }
+          Get-Checked $env:MPV_URL "$dl\mpv.7z" $env:MPV_SHA256
+          Get-Checked $env:FFMPEG_URL "$dl\ffmpeg.zip" $env:FFMPEG_SHA256
+          Get-Checked $env:SEVENZIP_URL "$dl\7zip.exe" $env:SEVENZIP_SHA256
+          7z x -y "-o$dl\mpv" "$dl\mpv.7z" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z (mpv) failed ($LASTEXITCODE)" }
+          7z x -y "-o$dl\ffmpeg" "$dl\ffmpeg.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z (ffmpeg) failed ($LASTEXITCODE)" }
+          # The 7-Zip installer is itself an archive
+          7z x -y "-o$dl\7zip" "$dl\7zip.exe" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z (7-Zip) failed ($LASTEXITCODE)" }
+          Get-ChildItem -Recurse $dl -Include *.exe, *.dll | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Stage files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = "$env:RUNNER_TEMP\dl"
+          $stage = "$env:RUNNER_TEMP\stage"
+          New-Item -ItemType Directory -Force "$stage\bin", "$stage\licenses" | Out-Null
+          Copy-Item windows\target\release\gsubtitler.exe $stage
+          Copy-Item LICENSE "$stage\licenses\gSubtitler-LICENSE.txt"
+
+          Copy-Item (Get-ChildItem -Recurse "$dl\mpv" -Filter libmpv-2.dll | Select-Object -First 1).FullName "$stage\bin"
+          $ff = (Get-ChildItem -Recurse "$dl\ffmpeg" -Filter ffmpeg.exe | Select-Object -First 1).Directory
+          Copy-Item "$ff\ffmpeg.exe", "$ff\ffprobe.exe" "$stage\bin"
+          $ffroot = $ff.Parent.FullName
+          if (Test-Path "$ffroot\LICENSE") { Copy-Item "$ffroot\LICENSE" "$stage\licenses\FFmpeg-LICENSE.txt" }
+          Copy-Item "$dl\7zip\7z.exe", "$dl\7zip\7z.dll" "$stage\bin"
+          if (Test-Path "$dl\7zip\License.txt") { Copy-Item "$dl\7zip\License.txt" "$stage\licenses\7-Zip-License.txt" }
+
+          @"
+          gSubtitler bundles these programs in the bin folder, unchanged:
+
+          mpv (libmpv-2.dll), GPL v3 build by shinchiro/mpv-winbuild-cmake
+            https://mpv.io/  -  source: https://github.com/mpv-player/mpv
+            build: $env:MPV_URL
+          FFmpeg (ffmpeg.exe, ffprobe.exe), GPL v3 "essentials" build by Gyan Doshi
+            https://ffmpeg.org/  -  source: https://github.com/FFmpeg/FFmpeg
+            build: $env:FFMPEG_URL
+          7-Zip (7z.exe, 7z.dll), GNU LGPL v2.1 + unRAR restriction
+            https://7-zip.org/  -  $env:SEVENZIP_URL
+          ONNX Runtime (MIT, statically linked) runs the Silero VAD model (MIT).
+          "@ | Set-Content -Encoding utf8 "$stage\licenses\README.txt"
+
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Check bundled tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = "$env:RUNNER_TEMP\stage\bin"
+          & "$bin\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+          & "$bin\ffprobe.exe" -hide_banner -version | Select-Object -First 1
+          & "$bin\7z.exe" i | Select-Object -First 3
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          $version = (Select-String -Path windows\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          # Release (tag v*): version only; otherwise version-commit
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/v*') { $version } else { "$version-$($env:GITHUB_SHA.Substring(0, 7))" }
+          "BUILD_TAG=$tag" >> $env:GITHUB_ENV
+          & $iscc "/DAppVersion=$version" "/DBuildTag=$tag" "/DStageDir=$env:RUNNER_TEMP\stage" "/DOutputDir=$env:RUNNER_TEMP\dist" windows\installer\gsubtitler.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem "$env:RUNNER_TEMP\dist"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: gSubtitler-${{ env.BUILD_TAG }}-setup
+          path: ${{ runner.temp }}/dist/*.exe
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: gSubtitler-${{ env.BUILD_TAG }}-portable
+          path: ${{ runner.temp }}/stage
+
+  core-tests:
+    # gsubtitler-core is shared with the Linux version — do its tests pass on Windows too
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: gsubtitler-core tests
+        run: cargo test -p gsubtitler-core --locked

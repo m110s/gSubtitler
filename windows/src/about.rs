@@ -17,8 +17,8 @@ const ISSUES: &str = "https://github.com/m110s/gSubtitler/issues";
 const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 /// Bundled with the Windows version
 const BUNDLED: &[(&str, &str, &str)] = &[
-    ("mpv", "LGPL v2.1+", "https://mpv.io"),
-    ("FFmpeg", "LGPL / GPL", "https://ffmpeg.org"),
+    ("mpv (libmpv)", "GPL v3 build", "https://mpv.io"),
+    ("FFmpeg", "GPL v3 build", "https://ffmpeg.org"),
     ("7-Zip", "LGPL v2.1 + unRAR", "https://7-zip.org"),
     ("ONNX Runtime", "MIT", "https://onnxruntime.ai"),
 ];
