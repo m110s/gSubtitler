@@ -1555,7 +1555,8 @@ mod serialize_tests {
     }
 }
 
-#[cfg(test)]
+// Unix permissions / symlinks — the atomic write itself is the same on Windows
+#[cfg(all(test, unix))]
 mod write_atomic_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
