@@ -356,48 +356,11 @@ impl GSubtitlerWindow {
             .and_then(|p| {
                 std::path::Path::new(p)
                     .extension()
-                    .map(|e| e.to_string_lossy().to_uppercase())
+                    .map(|e| e.to_string_lossy().to_string())
             })
             .unwrap_or_default();
-        let mut format = info.codec.clone();
-        if let Some(d) = info.bit_depth.filter(|d| *d > 8) {
-            format.push_str(&format!(" {}-bit", d));
-        }
-        if !info.hdr.is_empty() {
-            format.push(' ');
-            format.push_str(&info.hdr);
-        }
-        // Name by resolution class, not raw height: a 1920×800 scope film is "1080p"
-        let (w, h) = (info.width, info.height);
-        let resolution = if w >= 3800 || h >= 2100 {
-            "2160p".to_string()
-        } else if w >= 1900 || h >= 1060 {
-            "1080p".to_string()
-        } else if w >= 1260 || h >= 700 {
-            "720p".to_string()
-        } else {
-            format!("{}p", h)
-        };
-        let text: Vec<&str> = [container.as_str(), format.trim(), resolution.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        let decoder_line = match info.hwdec {
-            Some(ref hw) => format!("Hardware ({})", hw),
-            None => "Software".to_string(),
-        };
-        let tooltip = format!(
-            "Decoding: {}\nDecoder: {}\nPixel format: {}\nResolution: {}×{}{}",
-            decoder_line,
-            info.decoder,
-            info.pixelformat,
-            info.width,
-            info.height,
-            info.fps.map(|f| format!("\nFrame rate: {:.3} fps", f)).unwrap_or_default()
-        );
-
-        let text = text.join(" · ");
+        let text = info.summary(&container);
+        let tooltip = info.tooltip();
         let mut changed = true;
         if let Some(ref label) = *imp.video_codec_label.borrow() {
             changed = label.text() != text || label.tooltip_text().as_deref() != Some(tooltip.as_str());
@@ -406,7 +369,7 @@ impl GSubtitlerWindow {
         }
         if let Some(ref label) = *imp.video_hwdec_label.borrow() {
             let hw = info.hwdec.is_some();
-            label.set_text(&info.hwdec.as_deref().unwrap_or("SW").to_uppercase());
+            label.set_text(&info.badge());
             label.set_tooltip_text(Some(&tooltip));
             if hw {
                 label.remove_css_class("warning");
@@ -418,7 +381,7 @@ impl GSubtitlerWindow {
             label.set_visible(true);
         }
         if changed {
-            app_log!("[video] {} | {}", text, decoder_line);
+            app_log!("[video] {} | {}", text, info.badge());
         }
     }
 

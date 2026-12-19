@@ -110,6 +110,59 @@ pub struct VideoInfo {
     pub pixelformat: String,
 }
 
+impl VideoInfo {
+    /// Status bar text: "MKV · HEVC 10-bit HDR · 2160p" (resolution by class: a
+    /// 1920×800 scope film is "1080p"). `container` = file extension.
+    pub fn summary(&self, container: &str) -> String {
+        let mut format = self.codec.clone();
+        if let Some(d) = self.bit_depth.filter(|d| *d > 8) {
+            format.push_str(&format!(" {}-bit", d));
+        }
+        if !self.hdr.is_empty() {
+            format.push(' ');
+            format.push_str(&self.hdr);
+        }
+        let (w, h) = (self.width, self.height);
+        let resolution = if w >= 3800 || h >= 2100 {
+            "2160p".to_string()
+        } else if w >= 1900 || h >= 1060 {
+            "1080p".to_string()
+        } else if w >= 1260 || h >= 700 {
+            "720p".to_string()
+        } else {
+            format!("{}p", h)
+        };
+        let container = container.to_uppercase();
+        [container.as_str(), format.trim(), resolution.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// Tooltip: decoding, decoder, pixel format, resolution, frame rate.
+    pub fn tooltip(&self) -> String {
+        let decoder_line = match self.hwdec {
+            Some(ref hw) => format!("Hardware ({})", hw),
+            None => "Software".to_string(),
+        };
+        format!(
+            "Decoding: {}\nDecoder: {}\nPixel format: {}\nResolution: {}×{}{}",
+            decoder_line,
+            self.decoder,
+            self.pixelformat,
+            self.width,
+            self.height,
+            self.fps.map(|f| format!("\nFrame rate: {:.3} fps", f)).unwrap_or_default()
+        )
+    }
+
+    /// Badge: "VAAPI" / "D3D11VA" / "SW"
+    pub fn badge(&self) -> String {
+        self.hwdec.as_deref().unwrap_or("SW").to_uppercase()
+    }
+}
+
 #[cfg(test)]
 mod pixfmt_tests {
     use super::pixel_format_depth as d;
