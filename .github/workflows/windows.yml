@@ -89,6 +89,15 @@ jobs:
           $dml = Get-ChildItem -Recurse windows\target\release\build -Filter DirectML.dll | Select-Object -First 1
           if (-not $dml) { throw "DirectML.dll not found" }
           Copy-Item $dml.FullName $stage
+          # Dynamic C runtime (see windows\.cargo\config.toml): app-local copies from the
+          # Visual Studio redistributable folder, so no VC++ Redistributable install is needed
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw "VC++ runtime (Microsoft.VC14*.CRT) not found" }
+          Copy-Item "$($crt.FullName)\vcruntime140*.dll", "$($crt.FullName)\msvcp140*.dll" $stage
+          # Which DLLs the .exe imports (log only)
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          if ($dumpbin) { & $dumpbin.FullName /nologo /dependents "$stage\gsubtitler.exe" }
           Copy-Item LICENSE "$stage\licenses\gSubtitler-LICENSE.txt"
 
           Copy-Item (Get-ChildItem -Recurse "$dl\mpv" -Filter libmpv-2.dll | Select-Object -First 1).FullName "$stage\bin"
@@ -112,6 +121,7 @@ jobs:
             https://7-zip.org/  -  $env:SEVENZIP_URL
           ONNX Runtime (MIT, statically linked) runs the Silero VAD model (MIT).
           DirectML.dll (next to gsubtitler.exe), Microsoft DirectML redistributable, used by ONNX Runtime.
+          vcruntime140*.dll, msvcp140*.dll (next to gsubtitler.exe), Microsoft Visual C++ runtime (redistributable).
           "@ | Set-Content -Encoding utf8 "$stage\licenses\README.txt"
 
           Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize

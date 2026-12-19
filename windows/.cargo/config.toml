@@ -1,4 +1,5 @@
-# Statički C runtime (kao Zed): .exe ne traži VCRUNTIME140.dll, koji na čistom
-# Windows-u (nov VM, Windows Sandbox) često ne postoji
-[target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+# Dynamic C runtime (unlike Torrenter / Zed, which use +crt-static): the ONNX Runtime
+# library ort-sys downloads for Silero VAD is built with /MD, and static + dynamic CRT
+# objects do not link together (unresolved __imp_fwrite, __imp_strtol, …).
+# The installer puts vcruntime140*.dll and msvcp140*.dll next to gsubtitler.exe
+# (app-local deployment), so a clean Windows needs no VC++ Redistributable.
