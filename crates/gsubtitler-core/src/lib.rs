@@ -15,6 +15,7 @@ pub mod catalog;
 mod catalog_iso639_3;
 pub mod http;
 pub mod log;
+pub mod media;
 pub mod opensubtitles;
 pub mod recent_files;
 pub mod settings;
