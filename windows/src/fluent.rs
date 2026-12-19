@@ -66,6 +66,18 @@ pub mod icon {
     pub const ZIP: char = '\u{F012}';
     pub const DISC: char = '\u{E958}';
     pub const LOCK: char = '\u{E72E}';
+    pub const LOG: char = '\u{E756}';
+    pub const DOCK_LEFT: char = '\u{E90C}';
+    pub const STATS: char = '\u{E9D2}';
+    pub const PREVIOUS: char = '\u{E892}';
+    pub const NEXT: char = '\u{E893}';
+    pub const REWIND: char = '\u{EB9E}';
+    pub const FAST_FORWARD: char = '\u{EB9D}';
+    pub const CHEVRON_LEFT: char = '\u{E76B}';
+    pub const VOLUME: char = '\u{E767}';
+    pub const EQUALIZER: char = '\u{E9E9}';
+    pub const REMOVE: char = '\u{E738}';
+    pub const CLOSED_CAPTION: char = '\u{E7F0}';
 }
 
 /// Colors the component theme has no slot for.
