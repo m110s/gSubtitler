@@ -713,3 +713,69 @@ pub static LANGUAGES: &[Language] = &[
     Language { tag: "yue", iso639_2: "chi", name: "Cantonese" },
     Language { tag: "fil", iso639_2: "fil", name: "Filipino" },
 ];
+
+// ── Preferences lists ───────────────────────────────────────────────────────
+
+/// The two ordered lists in Preferences › Languages
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogKind {
+    Language,
+    SubtitleEncoding,
+}
+
+impl CatalogKind {
+    /// The active list from Preferences
+    pub fn configured_ids(self) -> Vec<String> {
+        let s = crate::settings::SETTINGS.lock().unwrap();
+        match self {
+            CatalogKind::Language => s.languages.clone(),
+            CatalogKind::SubtitleEncoding => s.subtitle_encodings.clone(),
+        }
+    }
+
+    pub fn save_ids(self, ids: &[String]) {
+        if let Ok(mut s) = crate::settings::SETTINGS.lock() {
+            match self {
+                CatalogKind::Language => s.languages = ids.to_vec(),
+                CatalogKind::SubtitleEncoding => s.subtitle_encodings = ids.to_vec(),
+            }
+            s.save();
+        }
+    }
+
+    /// Every id in the catalog
+    pub fn all_ids(self) -> Vec<String> {
+        match self {
+            CatalogKind::Language => LANGUAGES.iter().map(|l| l.tag.to_string()).collect(),
+            CatalogKind::SubtitleEncoding => {
+                ENCODINGS.iter().map(|e| e.id.to_string()).collect()
+            }
+        }
+    }
+
+    /// The "Add" page also accepts a custom BCP 47 tag
+    pub fn is_language(self) -> bool {
+        self == CatalogKind::Language
+    }
+
+    /// Row title in Preferences ("Serbian (Latin)" / "Windows-1250 (Central European)")
+    pub fn row_title(self, id: &str) -> String {
+        match self {
+            CatalogKind::SubtitleEncoding => encoding_label(id),
+            CatalogKind::Language => language_name(id),
+        }
+    }
+
+    /// Text searched on the "Add" page (name, id, other codes / aliases)
+    pub fn search_haystack(self, id: &str) -> String {
+        let extra = match self {
+            CatalogKind::SubtitleEncoding => find_encoding(id)
+                .map(|e| e.aliases.join(" "))
+                .unwrap_or_default(),
+            CatalogKind::Language => find_language(id)
+                .map(|l| l.iso639_2.to_string())
+                .unwrap_or_default(),
+        };
+        format!("{} {} {}", self.row_title(id), id, extra).to_lowercase()
+    }
+}

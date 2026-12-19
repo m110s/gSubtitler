@@ -11,70 +11,8 @@ use gtk::{Align, Label, ListItem, SignalListItemFactory, StringList, StringObjec
 use std::cell::Cell;
 
 use crate::catalog;
-use crate::settings::SETTINGS;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CatalogKind {
-    Language,
-    SubtitleEncoding,
-}
-
-impl CatalogKind {
-    /// The active list from Preferences
-    pub fn configured_ids(self) -> Vec<String> {
-        let s = SETTINGS.lock().unwrap();
-        match self {
-            CatalogKind::Language => s.languages.clone(),
-            CatalogKind::SubtitleEncoding => s.subtitle_encodings.clone(),
-        }
-    }
-
-    pub fn save_ids(self, ids: &[String]) {
-        if let Ok(mut s) = SETTINGS.lock() {
-            match self {
-                CatalogKind::Language => s.languages = ids.to_vec(),
-                CatalogKind::SubtitleEncoding => s.subtitle_encodings = ids.to_vec(),
-            }
-            s.save();
-        }
-    }
-
-    /// Every id in the catalog
-    pub fn all_ids(self) -> Vec<String> {
-        match self {
-            CatalogKind::Language => catalog::LANGUAGES.iter().map(|l| l.tag.to_string()).collect(),
-            CatalogKind::SubtitleEncoding => {
-                catalog::ENCODINGS.iter().map(|e| e.id.to_string()).collect()
-            }
-        }
-    }
-
-    /// The "Add" page also accepts a custom BCP 47 tag
-    pub fn is_language(self) -> bool {
-        self == CatalogKind::Language
-    }
-
-    /// Row title in Preferences ("Serbian (Latin)" / "Windows-1250 (Central European)")
-    pub fn row_title(self, id: &str) -> String {
-        match self {
-            CatalogKind::SubtitleEncoding => catalog::encoding_label(id),
-            CatalogKind::Language => catalog::language_name(id),
-        }
-    }
-
-    /// Text searched on the "Add" page (name, id, other codes / aliases)
-    pub fn search_haystack(self, id: &str) -> String {
-        let extra = match self {
-            CatalogKind::SubtitleEncoding => catalog::find_encoding(id)
-                .map(|e| e.aliases.join(" "))
-                .unwrap_or_default(),
-            CatalogKind::Language => catalog::find_language(id)
-                .map(|l| l.iso639_2.to_string())
-                .unwrap_or_default(),
-        };
-        format!("{} {} {}", self.row_title(id), id, extra).to_lowercase()
-    }
-}
+pub use crate::catalog::CatalogKind;
 
 thread_local! {
     /// true while the model is replaced programmatically (reload)
