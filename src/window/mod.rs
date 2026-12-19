@@ -4210,7 +4210,7 @@ impl GSubtitlerWindow {
             row.set_title(&glib::markup_escape_text(&title));
 
             let mut parts = vec![
-                crate::opensubtitles::lang_markup(&sub.language),
+                crate::ui_helpers::opensub_lang_markup(&sub.language),
                 glib::markup_escape_text(&sub.format.to_uppercase()).to_string(),
                 format!("{} downloads", sub.download_count),
             ];
@@ -4601,7 +4601,7 @@ impl GSubtitlerWindow {
             } else {
                 String::new()
             };
-            let lang_colored = crate::titlovi::lang_markup(&sub.language);
+            let lang_colored = crate::ui_helpers::titlovi_lang_markup(&sub.language);
             let subtitle_info = format!(
                 "{}{} · {} downloads · ★ {:.1}",
                 ep_info, lang_colored, sub.download_count, sub.rating

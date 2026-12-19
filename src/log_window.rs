@@ -1,22 +1,10 @@
 use adw::prelude::*;
-use std::sync::Mutex;
-use std::sync::OnceLock;
 
-/// Global log buffer — append-only, thread-safe.
-static LOG_BUFFER: OnceLock<Mutex<String>> = OnceLock::new();
-
-fn log_buffer() -> &'static Mutex<String> {
-    LOG_BUFFER.get_or_init(|| Mutex::new(String::new()))
-}
+use gsubtitler_core::log::log_buffer;
 
 /// Append a line to the log. Writes to both stderr and the log buffer.
 pub fn log_append(msg: &str) {
-    eprintln!("{}", msg);
-
-    if let Ok(mut buf) = log_buffer().lock() {
-        buf.push_str(msg);
-        buf.push('\n');
-    }
+    gsubtitler_core::log::log_append(msg);
 }
 
 /// Convenience macro that works like eprintln! but routes through log_append.

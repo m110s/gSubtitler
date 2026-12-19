@@ -328,15 +328,14 @@ fn merge_segments(
 /// PID of the ffmpeg extraction that is currently running (killed on app exit:
 /// ffmpeg is a separate process and would otherwise keep writing a WAV of
 /// hundreds of MB into /tmp after the app is gone).
-static RUNNING_FFMPEG: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+static RUNNING_FFMPEG: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
 
 /// Kill a running ffmpeg extraction (app shutdown).
 pub fn kill_running_extraction() {
-    if let Ok(mut pid) = RUNNING_FFMPEG.lock() {
-        if let Some(pid) = pid.take() {
-            unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGKILL);
-            }
+    if let Ok(mut child) = RUNNING_FFMPEG.lock() {
+        if let Some(mut child) = child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -371,7 +370,7 @@ pub fn extract_audio(
 /// Channel layout ("5.1(side)", "stereo" …) of the audio stream, from ffprobe
 /// (the GNOME runtime ships it next to ffmpeg). None = first audio stream.
 fn audio_layout(video_path: &PathBuf, audio_stream: Option<usize>) -> Option<String> {
-    let output = std::process::Command::new("ffprobe")
+    let output = crate::tools::command("ffprobe")
         .args(["-v", "error", "-select_streams"])
         .arg(format!("a:{}", audio_stream.unwrap_or(0)))
         .args(["-show_entries", "stream=channel_layout", "-of", "csv=p=0"])
@@ -419,33 +418,44 @@ fn run_ffmpeg_extract(
         "pcm_s16le".to_string(),
         out.to_string_lossy().to_string(),
     ]);
-    let mut child = std::process::Command::new("ffmpeg")
+    let child = crate::tools::command("ffmpeg")
         .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
-    *RUNNING_FFMPEG.lock().unwrap() = Some(child.id());
+    let pid = child.id();
+    // The child lives in RUNNING_FFMPEG so kill_running_extraction() can reach it;
+    // None there = it was killed on app exit.
+    *RUNNING_FFMPEG.lock().unwrap() = Some(child);
     let result = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) => {}
-            Err(e) => break Err(anyhow::anyhow!("waiting for ffmpeg failed: {e}")),
-        }
-        if is_cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(out);
-            break Err(anyhow::anyhow!("cancelled"));
+        {
+            let mut running = RUNNING_FFMPEG.lock().unwrap();
+            let Some(child) = running.as_mut().filter(|c| c.id() == pid) else {
+                break Err(anyhow::anyhow!("cancelled"));
+            };
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    *running = None;
+                    break Ok(status);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    *running = None;
+                    break Err(anyhow::anyhow!("waiting for ffmpeg failed: {e}"));
+                }
+            }
+            if is_cancelled() {
+                if let Some(mut child) = running.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                let _ = std::fs::remove_file(out);
+                break Err(anyhow::anyhow!("cancelled"));
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
-    {
-        let mut running = RUNNING_FFMPEG.lock().unwrap();
-        if *running == Some(child.id()) {
-            *running = None;
-        }
-    }
     let status = result?;
     if !status.success() {
         let _ = std::fs::remove_file(out);

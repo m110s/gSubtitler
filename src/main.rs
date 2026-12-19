@@ -1,22 +1,17 @@
 #[macro_use]
 mod log_window;
 mod rename_panel;
-mod recent_files;
-mod waveform;
 mod application;
-mod autosync;
 mod mpv_engine;
 mod preferences;
-mod http;
-mod opensubtitles;
-mod titlovi;
-mod catalog;
-mod catalog_iso639_3;
 mod prefs_lists;
 mod catalog_combo;
-mod settings;
-mod utils;
 mod window;
+mod ui_helpers;
+
+// Logic without UI lives in crates/gsubtitler-core (shared with the Windows version);
+// re-exported so `crate::utils::…` etc. keep working
+pub use gsubtitler_core::{autosync, catalog, http, opensubtitles, recent_files, settings, titlovi, utils, waveform};
 
 use application::GSubtitlerApplication;
 use gtk::prelude::*;

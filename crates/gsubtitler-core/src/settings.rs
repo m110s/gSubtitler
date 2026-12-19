@@ -317,14 +317,6 @@ impl AppSettings {
         }
     }
 
-    pub fn apply_color_scheme(&self) {
-        let style_manager = adw::StyleManager::default();
-        match self.color_scheme {
-            ColorScheme::Light => style_manager.set_color_scheme(adw::ColorScheme::ForceLight),
-            ColorScheme::Auto => style_manager.set_color_scheme(adw::ColorScheme::Default),
-            ColorScheme::Dark => style_manager.set_color_scheme(adw::ColorScheme::ForceDark),
-        }
-    }
 }
 
 /// Global settings instance — loaded once at startup, updated on each pref change.

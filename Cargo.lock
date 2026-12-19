@@ -983,14 +983,28 @@ dependencies = [
  "gl",
  "glib 0.21.5",
  "glib-build-tools",
+ "gsubtitler-core",
  "gtk4",
- "hound",
  "libadwaita",
  "libc",
  "libmpv-sys",
- "nnnoiseless",
  "once_cell",
  "pkg-config",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gsubtitler-core"
+version = "1.0.8"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "encoding_rs",
+ "hound",
+ "nnnoiseless",
+ "once_cell",
  "regex",
  "serde",
  "serde_json",

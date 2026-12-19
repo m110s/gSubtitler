@@ -110,7 +110,7 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
         };
         if let Ok(mut s) = SETTINGS.lock() {
             s.color_scheme = scheme;
-            s.apply_color_scheme();
+            crate::ui_helpers::apply_color_scheme(&s);
             s.save();
         }
     });

@@ -77,7 +77,7 @@ mod imp {
             self.obj().load_css();
 
             // Apply saved color scheme
-            crate::settings::SETTINGS.lock().unwrap().apply_color_scheme();
+            crate::ui_helpers::apply_color_scheme(&crate::settings::SETTINGS.lock().unwrap());
 
             // Detect CPU thread count
             let detected = std::thread::available_parallelism()

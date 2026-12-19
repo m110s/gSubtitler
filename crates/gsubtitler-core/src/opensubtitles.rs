@@ -459,12 +459,9 @@ pub fn rank_results(results: &mut [SubtitleResult], p: &SearchParams, video_name
     });
 }
 
-/// Returns Pango markup with the language ISO code colored. Theme-aware.
-pub fn lang_markup(lang_iso: &str) -> String {
-    // Uppercase first — otherwise "&amp;" would become the invalid entity "&AMP;"
-    let escaped = glib::markup_escape_text(&lang_iso.to_uppercase()).to_string();
-    let dark = adw::StyleManager::default().is_dark();
-    let color = match lang_iso.to_lowercase().as_str() {
+/// Color of an OpenSubtitles language code (lighter in the dark theme), None = default text color
+pub fn lang_color(lang_iso: &str, dark: bool) -> Option<&'static str> {
+    match lang_iso.to_lowercase().as_str() {
         "sr" => Some(if dark { "#33d17a" } else { "#1a6e47" }), // green
         "hr" => Some(if dark { "#62a0ea" } else { "#1a5fb4" }), // blue
         "bs" => Some(if dark { "#ff9d3b" } else { "#a83800" }), // orange
@@ -472,10 +469,6 @@ pub fn lang_markup(lang_iso: &str) -> String {
         "sl" => Some(if dark { "#5bc8af" } else { "#0e7361" }), // teal
         "mk" | "me" => Some(if dark { "#ed333b" } else { "#a51d2d" }), // red
         _ => None,
-    };
-    match color {
-        Some(c) => format!("<span foreground=\"{}\" weight=\"bold\" size=\"larger\">{}</span>", c, escaped),
-        None => escaped,
     }
 }
 

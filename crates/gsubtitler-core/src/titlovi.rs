@@ -482,7 +482,7 @@ pub fn extract_zip(zip_bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
 /// The archive is written to a fresh private temp dir, extracted there, and
 /// only regular subtitle files found inside are read back; the dir is always removed.
 fn extract_with_7zip(bytes: &[u8], ext: &str) -> Result<Vec<(String, Vec<u8>)>> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -511,7 +511,7 @@ fn extract_with_7zip(bytes: &[u8], ext: &str) -> Result<Vec<(String, Vec<u8>)>> 
 
     let mut child = None;
     for bin in ["7zz", "7z"] {
-        match Command::new(bin)
+        match crate::tools::command(bin)
             .arg("x").arg("-y").arg("-bd")
             .arg(format!("-o{}", out_dir.display()))
             .arg("--").arg(&archive)
@@ -1138,13 +1138,20 @@ fn parse_expiration_date(date_str: &str) -> i64 {
 
 /// Returns Pango markup with the language word colored.
 /// Picks lighter/darker variants per current theme for readability.
-pub fn lang_markup(language: &str) -> String {
+pub fn lang_markup(language: &str, dark: bool) -> String {
     let escaped = language
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let dark = adw::StyleManager::default().is_dark();
-    let color = match normalize_lang(language).as_str() {
+    match lang_color(language, dark) {
+        Some(c) => format!("<span foreground=\"{}\" weight=\"bold\" size=\"larger\">{}</span>", c, escaped),
+        None => escaped,
+    }
+}
+
+/// Color of a Titlovi language word (lighter in the dark theme), None = default text color
+pub fn lang_color(language: &str, dark: bool) -> Option<&'static str> {
+    match normalize_lang(language).as_str() {
         // (dark_theme — lighter, light_theme — darker)
         "srpski" => Some(if dark { "#33d17a" } else { "#1a6e47" }),
         "cirilica" => Some(if dark { "#f6d32d" } else { "#8a5e00" }),
@@ -1152,10 +1159,6 @@ pub fn lang_markup(language: &str) -> String {
         "bosanski" => Some(if dark { "#ff9d3b" } else { "#a83800" }),
         "engleski" => Some(if dark { "#c061cb" } else { "#5e2d75" }),
         _ => None,
-    };
-    match color {
-        Some(c) => format!("<span foreground=\"{}\" weight=\"bold\" size=\"larger\">{}</span>", c, escaped),
-        None => escaped,
     }
 }
 
