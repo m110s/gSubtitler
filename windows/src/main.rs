@@ -281,7 +281,8 @@ impl AppView {
             selected: None,
             double_clicked: None,
             sync_points: Vec::new(),
-            list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            // Measure every row (Linux: GtkListBox): the scrollbar is right from the start
+            list_state: ListState::new(0, ListAlignment::Top, px(400.)).measure_all(),
             vad_scores: Vec::new(),
             qc: Default::default(),
             qc_filter: 0,
@@ -441,6 +442,12 @@ impl AppView {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "gSubtitler".into())
             .into();
+        // Linux with server-side decorations: no buttons drawn in the bar
+        let caption_w = if cfg!(target_os = "windows") || matches!(window.window_decorations(), Decorations::Client { .. }) {
+            CAPTION_BUTTONS_W
+        } else {
+            px(0.)
+        };
         TitleBar::new()
             .pl_0()
             .bg(f.layer)
@@ -542,7 +549,7 @@ impl AppView {
             // Subtitle panel header: Recent subtitles, QC badge (window buttons follow)
             .child(
                 div()
-                    .w(subs_w - s(138.).to_pixels(window.rem_size()))
+                    .w(subs_w - caption_w)
                     .flex_none()
                     .h_full()
                     .flex()
@@ -722,6 +729,10 @@ impl Render for AppView {
             .when_some(self.render_ctx_menu(&f, cx), |d, menu| d.child(menu))
     }
 }
+
+/// Minimize / maximize / close at the end of the title bar: gpui-component draws three
+/// buttons as wide as its TITLE_BAR_HEIGHT (34 px, not scaled with the text size)
+const CAPTION_BUTTONS_W: Pixels = px(3. * 34.);
 
 /// Icon button in the title bar. Reacts on mouse down: in the Windows title bar the
 /// release is taken by the window move loop, so on_click would not arrive.

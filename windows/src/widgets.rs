@@ -262,6 +262,60 @@ pub fn view_switcher(
         }))
 }
 
+/// Glavni tabovi sidebara (Sync / Subs / QC; Linux: AdwInlineViewSwitcher): siva
+/// podloga sa ivicom, izabrani tab = izdignuta kartica (ivica + senka) sa accent
+/// crticom i podebljanim tekstom — da se odmah vidi da su to tabovi.
+pub fn tab_switcher(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    items: &[(char, &str)],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    div()
+        .w_full()
+        .h(s(40.))
+        .flex()
+        .p(px(3.))
+        .gap(px(3.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(f.stroke)
+        .bg(f.subtle_pressed)
+        .children(items.iter().enumerate().map(|(ix, (ch, label))| {
+            let on_select = on_select.clone();
+            let is_sel = ix == selected;
+            div()
+                .id(SharedString::from(format!("{id}-{ix}")))
+                .relative()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(s(8.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .text_color(if is_sel { f.text1 } else { f.text2 })
+                .when(is_sel, |d| {
+                    d.bg(f.card)
+                        .border_1()
+                        .border_color(f.stroke)
+                        .shadow(vec![
+                            BoxShadow::new(px(0.), px(1.), hsla(0., 0., 0., if f.dark { 0.30 } else { 0.10 })).blur_radius(px(3.)),
+                        ])
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!is_sel, |d| d.hover(|st| st.bg(f.subtle_hover).text_color(f.text1)))
+                .child(glyph(*ch).text_color(f.accent))
+                .child(label.to_string())
+                .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
+                .on_click(move |_, window, cx| on_select(ix, window, cx))
+        }))
+}
+
 /// Jedan izbor od nekoliko vrednosti (Light / Auto / Dark) kao
 /// WinUI (Community Toolkit) Segmented, razvučen na punu širinu.
 pub fn toggle_group(

@@ -320,18 +320,22 @@ impl AppView {
             .border_1()
             .border_color(f.stroke)
             .bg(f.card)
-            .child(self.render_waveform(f, cx))
+            // Before the analysis the card is empty apart from the button (no playhead,
+            // subtitle blocks or offset label)
+            .when(!show_analyze, |d| d.child(self.render_waveform(f, cx)))
             .when(show_analyze, |d| {
                 d.child(
                     div().absolute().inset_0().flex().items_center().justify_center().child(
                         div()
                             .id("analyze-audio")
                             .px(s(16.))
-                            .py(s(8.))
+                            .py(s(7.))
                             .rounded(px(6.))
+                            .border_1()
+                            .border_color(f.text3)
                             .cursor_pointer()
                             .text_color(f.text2)
-                            .hover(|d| d.text_color(f.accent).bg(f.subtle_hover))
+                            .hover(|d| d.text_color(f.accent).border_color(f.accent))
                             .tip("Extract the audio and detect speech (Silero VAD) for the waveform and Auto sync")
                             .on_click(cx.listener(|this, _, _, cx| this.start_analysis(cx)))
                             .child(crate::widgets::icon_label(glyph(icon::EQUALIZER), "Analyze Audio")),

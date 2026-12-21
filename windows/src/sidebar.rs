@@ -4,7 +4,7 @@
 
 use crate::fluent::{Fluent, glyph, icon, s};
 use crate::subs::QcFix;
-use crate::widgets::{ActionKind, Tip as _, action_button, card, menu_item, view_switcher};
+use crate::widgets::{ActionKind, Tip as _, action_button, card, menu_item, tab_switcher};
 use crate::{Analysis, AppView, SIDEBAR_WIDTH, ZOOM_LEVELS};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -62,7 +62,7 @@ impl AppView {
                     .relative()
                     .p(s(12.))
                     .pb(s(8.))
-                    .child(view_switcher("sidebar-tabs", f, &TABS, self.sidebar_tab, move |ix, _, cx| {
+                    .child(tab_switcher("sidebar-tabs", f, &TABS, self.sidebar_tab, move |ix, _, cx| {
                         let _ = view.update(cx, |this, cx| {
                             this.sidebar_tab = ix;
                             cx.notify();
@@ -70,7 +70,7 @@ impl AppView {
                     }))
                     // Red dot on the QC tab while there are issues
                     .when(qc_dot, |d| {
-                        d.child(div().absolute().top(s(18.)).right(s(24.)).size(px(8.)).rounded_full().bg(f.critical))
+                        d.child(div().absolute().top(s(19.)).right(s(22.)).size(px(8.)).rounded_full().bg(f.critical))
                     }),
             )
             .child(div().flex_1().min_h_0().child(content))
@@ -424,8 +424,10 @@ impl AppView {
                     .flex_col()
                     .child(div().id(("qc-h", i)).pt(s(8.)).pb(s(8.)).font_weight(FontWeight::BOLD).tip(tip).child(title))
                     .child(
+                        // Always room for exactly two lines of status: the card never
+                        // changes height when the text gets longer or shorter
                         card(f)
-                            .min_h(s(56.))
+                            .h(s(60.))
                             .px(s(14.))
                             .py(s(8.))
                             .flex()
@@ -438,11 +440,18 @@ impl AppView {
                                     glyph(icon::CHECK_MARK).text_color(f.success)
                                 })
                             })
-                            .child(div().flex_1().min_w_0().child(if loaded { status } else { "No subtitle loaded".into() }))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .child(if loaded { status } else { "No subtitle loaded".into() }),
+                            )
                             .child(
                                 Button::new(("qc-fix", i))
                                     .label(fix)
-                                    .w(s(140.))
+                                    .flex_none()
                                     .disabled(n == 0)
                                     .on_click(cx.listener(move |this, _, window, cx| this.qc_fix(kind, window, cx))),
                             ),
