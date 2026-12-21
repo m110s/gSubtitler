@@ -241,13 +241,24 @@ impl AppView {
                             cx.notify();
                         }))
                     })
-                    .child(
+                    .child({
+                        // Always title + exactly two description lines, each on one line:
+                        // the row keeps its height before Find, while searching and with results
+                        let mut lines: Vec<String> = sub.lines().take(2).map(str::to_string).collect();
+                        lines.resize(2, String::new());
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().child(title))
-                            .children(sub.lines().map(|l| div().text_xs().text_color(f.text2).child(l.to_string()))),
-                    )
+                            .child(div().truncate().child(title))
+                            .children(lines.into_iter().map(|l| {
+                                div()
+                                    .h(s(16.))
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(f.text2)
+                                    .child(if l.trim().is_empty() { " ".to_string() } else { l })
+                            }))
+                    })
                     .when(!value.is_empty(), |d| d.child(div().text_color(f.accent).font_weight(FontWeight::BOLD).child(value)))
                     .child(Radio::new(("auto-sync-radio", i)).checked(on).disabled(!ready).on_click(cx.listener(move |this, _, _, cx| {
                         this.auto.choice = i;
