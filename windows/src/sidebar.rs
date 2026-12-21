@@ -60,8 +60,6 @@ impl AppView {
             .child(
                 div()
                     .relative()
-                    .p(s(12.))
-                    .pb(s(8.))
                     .child(tab_switcher("sidebar-tabs", f, &TABS, self.sidebar_tab, move |ix, _, cx| {
                         let _ = view.update(cx, |this, cx| {
                             this.sidebar_tab = ix;
@@ -70,7 +68,7 @@ impl AppView {
                     }))
                     // Red dot on the QC tab while there are issues
                     .when(qc_dot, |d| {
-                        d.child(div().absolute().top(s(19.)).right(s(22.)).size(px(8.)).rounded_full().bg(f.critical))
+                        d.child(div().absolute().top(s(10.)).right(s(26.)).size(px(8.)).rounded_full().bg(f.critical))
                     }),
             )
             .child(div().flex_1().min_h_0().child(content))

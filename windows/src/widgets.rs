@@ -262,9 +262,12 @@ pub fn view_switcher(
         }))
 }
 
-/// Glavni tabovi sidebara (Sync / Subs / QC; Linux: AdwInlineViewSwitcher): siva
-/// podloga sa ivicom, izabrani tab = izdignuta kartica (ivica + senka) sa accent
-/// crticom i podebljanim tekstom — da se odmah vidi da su to tabovi.
+/// Glavni tabovi sidebara (Sync / Subs / QC) kao kartice fascikle — isto kao tabovi u
+/// Windows 11 Notepad / Terminal / Edge: neaktivni tabovi su na malo tamnijoj traci,
+/// aktivni ima ivicu gore i sa strane, zaobljen vrh, i nema donju liniju → „otvoren“
+/// je prema sadržaju ispod. Linija ispod traka ide preko cele širine sidebara.
+/// Pozadina aktivnog taba je ista kao sadržaj (providna preko Mica), pa se linija ne
+/// pokriva nego crta samo ispod neaktivnih delova.
 pub fn tab_switcher(
     id: impl Into<SharedString>,
     f: &Fluent,
@@ -274,46 +277,51 @@ pub fn tab_switcher(
 ) -> Div {
     let id: SharedString = id.into();
     let on_select = Rc::new(on_select);
+    let shade = f.subtle_hover;
+    // Tamna tema: `stroke` je tamniji od pozadine i ne vidi se — tamo svetla linija
+    let line = if f.dark { hsla(0., 0., 1., 0.10) } else { f.stroke };
+    let edge = |w: f32| div().w(s(w)).flex_none().h_full().bg(shade).border_b_1().border_color(line);
     div()
         .w_full()
-        .h(s(40.))
+        .h(s(44.))
         .flex()
-        .p(px(3.))
-        .gap(px(3.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(f.stroke)
-        .bg(f.subtle_pressed)
+        .child(edge(12.))
         .children(items.iter().enumerate().map(|(ix, (ch, label))| {
             let on_select = on_select.clone();
             let is_sel = ix == selected;
             div()
                 .id(SharedString::from(format!("{id}-{ix}")))
-                .relative()
                 .flex_1()
                 .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(s(8.))
-                .rounded(px(4.))
                 .cursor_pointer()
-                .text_color(if is_sel { f.text1 } else { f.text2 })
-                .when(is_sel, |d| {
-                    d.bg(f.card)
-                        .border_1()
-                        .border_color(f.stroke)
-                        .shadow(vec![
-                            BoxShadow::new(px(0.), px(1.), hsla(0., 0., 0., if f.dark { 0.30 } else { 0.10 })).blur_radius(px(3.)),
-                        ])
-                        .font_weight(FontWeight::SEMIBOLD)
+                .map(|d| {
+                    if is_sel {
+                        d.pt(s(4.))
+                            .rounded_t(px(8.))
+                            .border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(line)
+                            .text_color(f.text1)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    } else {
+                        d.pt(s(4.))
+                            .bg(shade)
+                            .border_b_1()
+                            .border_color(line)
+                            .text_color(f.text2)
+                            .hover(|st| st.text_color(f.text1).bg(f.subtle_hover.opacity(2.)))
+                    }
                 })
-                .when(!is_sel, |d| d.hover(|st| st.bg(f.subtle_hover).text_color(f.text1)))
                 .child(glyph(*ch).text_color(f.accent))
                 .child(label.to_string())
-                .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
                 .on_click(move |_, window, cx| on_select(ix, window, cx))
         }))
+        .child(edge(12.))
 }
 
 /// Jedan izbor od nekoliko vrednosti (Light / Auto / Dark) kao
