@@ -5,7 +5,7 @@ exclude = ["windows"]
 
 [package]
 name = "gsubtitler"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 build = "build.rs"
 resolver = "2"

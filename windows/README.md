@@ -37,7 +37,7 @@ cargo build --release     # target\release\gsubtitler.exe, no console
 
 The installer: put `gsubtitler.exe`, `bin\` and `licenses\` in one folder and run
 [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-(`iscc /DAppVersion=1.1.0 /DStageDir=<folder> windows\installer\gsubtitler.iss`),
+(`iscc /DAppVersion=1.1.1 /DStageDir=<folder> windows\installer\gsubtitler.iss`),
 or see `.github/workflows/windows.yml`. The exe carries the icon and version info (`build.rs`).
 
 This folder is its own Cargo workspace with its own `Cargo.lock`, so the GPUI stack stays

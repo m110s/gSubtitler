@@ -68,6 +68,14 @@
   </supports>
 
   <releases>
+    <release version="1.1.1" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Windows: the waveform card shows a large spinner while the audio is analysed</li>
+          <li>Windows: auto sync rows keep the same height before and after Find</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-21">
       <description>
         <ul>

@@ -1,6 +1,6 @@
 ; Inno Setup 6 — gSubtitler for Windows.
 ; Built by CI (.github/workflows/windows.yml); by hand:
-;   iscc /DAppVersion=1.1.0 /DStageDir=<folder with gsubtitler.exe and bin\> /DOutputDir=<out> gsubtitler.iss
+;   iscc /DAppVersion=1.1.1 /DStageDir=<folder with gsubtitler.exe and bin\> /DOutputDir=<out> gsubtitler.iss
 ; StageDir: gsubtitler.exe, bin\ (libmpv-2.dll, ffmpeg.exe, ffprobe.exe, 7z.exe + 7z.dll —
 ; the app looks there first) and licenses\.
 
