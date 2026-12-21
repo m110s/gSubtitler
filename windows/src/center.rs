@@ -9,6 +9,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::Sizable as _;
 use gsubtitler_core::settings::SETTINGS;
 
 /// "05:39" under an hour, "1:02:03" above
@@ -311,6 +312,8 @@ impl AppView {
 
     fn render_waveform_card(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let show_analyze = self.has_video && self.analysis == Analysis::Idle && self.sync_mode != 0;
+        // While the audio is analysed: empty card with a large spinner (Linux: waveform_area_spinner, 32 px)
+        let analysing = self.has_video && self.analysis == Analysis::Loading && self.sync_mode != 0;
         div()
             .relative()
             .h(s(WAVEFORM_HEIGHT))
@@ -322,7 +325,24 @@ impl AppView {
             .bg(f.card)
             // Before the analysis the card is empty apart from the button (no playhead,
             // subtitle blocks or offset label)
-            .when(!show_analyze, |d| d.child(self.render_waveform(f, cx)))
+            .when(!show_analyze && !analysing, |d| d.child(self.render_waveform(f, cx)))
+            .when(analysing, |d| {
+                d.child(
+                    div()
+                        .id("waveform-analysing")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tip("Analyzing audio…")
+                        .child(
+                            gpui_kit::component::spinner::Spinner::new()
+                                .color(f.accent)
+                                .with_size(gpui_kit::component::Size::Size(px(32.))),
+                        ),
+                )
+            })
             .when(show_analyze, |d| {
                 d.child(
                     div().absolute().inset_0().flex().items_center().justify_center().child(
