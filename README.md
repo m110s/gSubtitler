@@ -4,7 +4,7 @@
 
 <h1 align="center">gSubtitler</h1>
 
-<p align="center">A subtitle editor for the GNOME desktop — Rust, GTK4 and libadwaita, with mpv for video.</p>
+<p align="center">A subtitle editor for the GNOME desktop and Windows — Rust, GTK4 and libadwaita (GPUI Kit on Windows), with mpv for video.</p>
 
 gSubtitler plays the video next to the subtitle list, finds the right timing from the speech in the
 audio, checks the subtitles against common quality rules and downloads subtitles from Titlovi.com
@@ -76,6 +76,21 @@ mpv, FFmpeg, ONNX Runtime and 7-Zip; the GNOME 50 runtime comes from [Flathub](h
 A newer version is installed the same way, over the old one. Remove: `flatpak uninstall --user io.github.m110s.gSubtitler`
 
 Build the bundle yourself: `./flatpak/build.sh` (add `--install` to install it).
+
+## Install (Windows)
+
+From the [latest release](https://github.com/m110s/gSubtitler/releases/latest) (Windows 10 / 11, 64-bit):
+
+- `gSubtitler-<version>-setup.exe` — installer; installs for the current user without
+  administrator rights (or for all users) and can add gSubtitler to "Open with" for subtitles
+  and videos.
+- `gSubtitler-<version>-portable.zip` — the same files as a folder; unpack it and run
+  `gsubtitler.exe`.
+
+Both include mpv, FFmpeg and 7-Zip; nothing else needs to be installed. The Windows version
+has the same features with a native Windows look (built with GPUI Kit), see
+[windows/README.md](windows/README.md). Not there yet: Rename Subtitle Files and seek bar
+thumbnails.
 
 ## Building from source
 
