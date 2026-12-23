@@ -38,7 +38,11 @@ const SECTIONS: &[(&str, &[(&str, Keys)])] = &[
     ),
     (
         "Tools",
-        &[("Logs", Keys::Strokes(&["ctrl-l"]))],
+        &[
+            ("Rename Subtitle Files", Keys::Strokes(&["ctrl-shift-r"])),
+            ("Logs", Keys::Strokes(&["ctrl-l"])),
+            ("Close Panel", Keys::Strokes(&["escape"])),
+        ],
     ),
     (
         "Subtitle List",

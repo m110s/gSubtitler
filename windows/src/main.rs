@@ -14,6 +14,8 @@ mod center;
 #[allow(dead_code)]
 mod fluent;
 mod log_panel;
+mod rename_panel;
+mod side_panel;
 mod mpv;
 mod preferences;
 mod recent;
@@ -78,6 +80,7 @@ actions!(
         DeleteSubtitle,
         SelectPrev,
         SelectNext,
+        ClosePanel,
     ]
 );
 
@@ -207,8 +210,12 @@ pub struct AppView {
     pub sidebar_open: bool,
     pub sidebar_tab: usize,
     pub search: search::SearchState,
-    pub log_open: bool,
     pub log: Entity<log_panel::LogPanel>,
+    pub rename: Entity<rename_panel::RenamePanel>,
+    /// Logs / Rename Subtitles panel on the right
+    pub side: side_panel::SideState,
+    /// Jump button of the subtitle list: animated scroll
+    pub list_jump: std::cell::Cell<Option<subtitle_panel::JumpAnim>>,
     pub recent_videos: Entity<RecentList>,
     pub recent_subtitles: Entity<RecentList>,
     pub ctx_menu: Option<CtxMenu>,
@@ -237,11 +244,13 @@ impl AppView {
         let recent_videos = cx.new(|cx| RecentList::new(RecentKind::Video, window, cx));
         let recent_subtitles = cx.new(|cx| RecentList::new(RecentKind::Subtitle, window, cx));
         let log = cx.new(|cx| log_panel::LogPanel::new(window, cx));
+        let rename = cx.new(rename_panel::RenamePanel::new);
         let search = search::SearchState::new(window, cx);
         let subscriptions = vec![
             cx.observe_window_appearance(window, |this: &mut Self, window, cx| this.apply_theme(window, cx)),
             cx.subscribe_in(&recent_videos, window, Self::on_recent),
             cx.subscribe_in(&recent_subtitles, window, Self::on_recent),
+            cx.subscribe_in(&rename, window, |this, _, e, window, cx| this.on_rename_event(e, window, cx)),
         ];
         let focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
@@ -297,8 +306,10 @@ impl AppView {
             sidebar_open: true,
             sidebar_tab: 0,
             search,
-            log_open: false,
             log,
+            rename,
+            side: Default::default(),
+            list_jump: Default::default(),
             recent_videos,
             recent_subtitles,
             ctx_menu: None,
@@ -479,7 +490,7 @@ impl AppView {
                                     "logs",
                                     icon::LOG,
                                     "Logs (Ctrl+L)",
-                                    self.log_open,
+                                    self.side.open == Some(side_panel::SidePanel::Logs),
                                     f,
                                     cx.listener(|this, _, window, cx| this.toggle_logs(window, cx)),
                                 ))
@@ -487,9 +498,9 @@ impl AppView {
                                     "rename",
                                     icon::RENAME,
                                     "Rename Subtitle Files (Ctrl+Shift+R)",
-                                    false,
+                                    self.side.open == Some(side_panel::SidePanel::Rename),
                                     f,
-                                    cx.listener(|this, _, window, cx| this.open_rename(window, cx)),
+                                    cx.listener(|this, _, window, cx| this.toggle_rename(window, cx)),
                                 )),
                         )
                         .child(
@@ -612,22 +623,10 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn toggle_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.log_open = !self.log_open;
-        if self.log_open {
-            self.log.update(cx, |log, cx| log.refresh(window, cx));
-        }
-        cx.notify();
-    }
-
     /// Preferences closed: QC limits, alignment colors and the languages label may differ
     pub fn on_preferences_closed(&mut self, cx: &mut Context<Self>) {
         self.run_qc();
         cx.notify();
-    }
-
-    fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toast("Rename Subtitle Files is not in the Windows version yet", window, cx);
     }
 
     fn render_ctx_menu(&self, f: &Fluent, cx: &App) -> Option<AnyElement> {
@@ -688,8 +687,9 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.open_save_as(window, cx)))
             .on_action(cx.listener(|this, _: &CloseVideo, window, cx| this.close_video(window, cx)))
-            .on_action(cx.listener(|this, _: &RenameSubtitles, window, cx| this.open_rename(window, cx)))
+            .on_action(cx.listener(|this, _: &RenameSubtitles, window, cx| this.toggle_rename(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleLogs, window, cx| this.toggle_logs(window, cx)))
+            .on_action(cx.listener(|this, _: &ClosePanel, window, cx| this.close_side(window, cx)))
             .on_action(cx.listener(|_, _: &Preferences, window, cx| preferences::open(cx.entity().downgrade(), window, cx)))
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
             .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
@@ -725,7 +725,7 @@ impl Render for AppView {
                     .child(self.render_center(&f, window, cx))
                     .child(self.render_subtitle_panel(&f, subs_w, window, cx)),
             )
-            .when(self.log_open, |d| d.child(self.render_log_overlay(&f, cx)))
+            .when_some(self.render_side_panel(&f, cx), |d, panel| d.child(panel))
             .when_some(self.render_ctx_menu(&f, cx), |d, menu| d.child(menu))
     }
 }
@@ -803,6 +803,7 @@ fn main() {
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("f9", ToggleSidebar, None),
+            KeyBinding::new("escape", ClosePanel, None),
             KeyBinding::new("space", PlayPause, Some(PLAYER_CONTEXT)),
             KeyBinding::new("left", SeekBack1, Some(PLAYER_CONTEXT)),
             KeyBinding::new("right", SeekFwd1, Some(PLAYER_CONTEXT)),

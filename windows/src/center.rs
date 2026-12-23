@@ -323,9 +323,9 @@ impl AppView {
             .border_1()
             .border_color(f.stroke)
             .bg(f.card)
-            // Before the analysis the card is empty apart from the button (no playhead,
-            // subtitle blocks or offset label)
-            .when(!show_analyze && !analysing, |d| d.child(self.render_waveform(f, cx)))
+            // Without a video, and before the analysis, the card is empty apart from the
+            // button (no playhead, zones, subtitle blocks or offset label)
+            .when(self.has_video && !show_analyze && !analysing, |d| d.child(self.render_waveform(f, cx)))
             .when(analysing, |d| {
                 d.child(
                     div()

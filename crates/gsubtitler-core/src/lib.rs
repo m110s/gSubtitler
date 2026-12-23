@@ -19,6 +19,7 @@ pub mod media;
 pub mod opensubtitles;
 pub mod qc;
 pub mod recent_files;
+pub mod rename;
 pub mod settings;
 pub mod subfile;
 pub mod titlovi;

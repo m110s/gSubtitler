@@ -75,6 +75,7 @@ through a channel to the GPUI main thread; the app redraws at ~30 Hz only while 
 - [x] Titlovi.com and OpenSubtitles search and download, ZIP / RAR picker
 - [x] Save (SRT in place), Save As (format, encoding, line ending), Recent, Logs,
       Preferences (General, Video, Subtitle, Audio, Languages), Keyboard Shortcuts, About
-- [ ] Rename Subtitle Files panel
+- [x] Rename Subtitle Files panel (shared matching with Linux), Logs and Rename as one
+      sliding panel on the right
 - [ ] Seek bar thumbnails
 - [ ] A / S keys for the track menus

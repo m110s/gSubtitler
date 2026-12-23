@@ -1,20 +1,17 @@
-//! Logs (Linux: build_log_panel in an overlay split view): the app_log! buffer
-//! from gsubtitler-core, slides over the left part of the window below the title
-//! bar. Polls the buffer every 500 ms and follows the end.
+//! Logs (Linux: build_log_panel, right side panel over the whole window): the
+//! app_log! buffer from gsubtitler-core. Polls the buffer every 500 ms and
+//! follows the end. The header (title, Clear, Close) is the side panel's.
 
-use crate::fluent::{Fluent, fluent, glyph, icon, s};
-use crate::{AppView, HEADER_HEIGHT};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use crate::fluent::{fluent, s};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use gsubtitler_core::log;
 use std::time::Duration;
 
-const WIDTH: f32 = 560.;
-
 pub struct LogPanel {
     lines: Vec<SharedString>,
     len: usize,
-    scroll: UniformListScrollHandle,
+    list: ListState,
 }
 
 impl LogPanel {
@@ -32,7 +29,8 @@ impl LogPanel {
             }
         })
         .detach();
-        let mut this = Self { lines: Vec::new(), len: 0, scroll: UniformListScrollHandle::new() };
+        // Bottom alignment: new lines keep the end in view (Linux: auto-scroll)
+        let mut this = Self { lines: Vec::new(), len: 0, list: ListState::new(0, ListAlignment::Bottom, px(400.)) };
         this.load();
         this
     }
@@ -41,22 +39,20 @@ impl LogPanel {
         let text = log::snapshot();
         self.len = text.len();
         self.lines = text.lines().map(|l| SharedString::from(l.to_string())).collect();
+        self.list.reset(self.lines.len());
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.load();
-        if !self.lines.is_empty() {
-            self.scroll.scroll_to_item(self.lines.len() - 1, ScrollStrategy::Top);
-        }
         cx.notify();
     }
 
     /// The panel opens: whole buffer, scrolled to the end
-    pub fn refresh(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.reload(cx);
     }
 
-    fn clear(&mut self, cx: &mut Context<Self>) {
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
         log::clear();
         self.reload(cx);
     }
@@ -65,54 +61,21 @@ impl LogPanel {
 impl Render for LogPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let lines = self.lines.clone();
+        let view = cx.entity().downgrade();
+        // Long lines wrap (Linux: TextView, WrapMode::WordChar)
+        let rows = list(self.list.clone(), move |ix, _, cx| {
+            let line = view.upgrade().and_then(|v| v.read(cx).lines.get(ix).cloned()).unwrap_or_default();
+            div().w_full().px(s(12.)).py(px(1.)).child(line).into_any_element()
+        })
+        .size_full();
         div()
             .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(s(44.))
-                    .px(s(12.))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(f.divider)
-                    .child(div().flex_1().font_weight(FontWeight::BOLD).child("Logs"))
-                    .child(
-                        Button::new("log-clear")
-                            .ghost()
-                            .tooltip("Clear")
-                            .child(glyph(icon::DELETE))
-                            .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
-                    ),
-            )
-            .child(
-                div().flex_1().min_h_0().p(s(8.)).font_family(crate::fluent::mono_font()).text_xs().child(
-                    uniform_list("log-lines", lines.len(), move |range, _, _| {
-                        range.map(|i| div().whitespace_nowrap().child(lines[i].clone())).collect()
-                    })
-                    .size_full()
-                    .track_scroll(&self.scroll),
-                ),
-            )
-    }
-}
-
-impl AppView {
-    pub fn render_log_overlay(&self, f: &Fluent, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("log-overlay")
-            .absolute()
-            .top(s(HEADER_HEIGHT))
-            .left_0()
-            .bottom_0()
-            .w(s(WIDTH))
-            .bg(f.chrome_solid)
-            .border_r_1()
-            .border_color(f.stroke)
-            .shadow_lg()
-            .occlude()
-            .child(self.log.clone())
+            .relative()
+            .py(s(8.))
+            .font_family(crate::fluent::mono_font())
+            .text_xs()
+            .text_color(f.text2)
+            .child(rows)
+            .vertical_scrollbar(&self.list)
     }
 }

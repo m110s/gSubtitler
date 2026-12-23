@@ -37,6 +37,16 @@ fn yellow() -> Hsla {
     rgb(0xf5c211).into()
 }
 
+/// Jump button: the list scrolls there in 300 ms, ease-out (Linux: adw::TimedAnimation)
+#[derive(Clone, Copy)]
+pub struct JumpAnim {
+    start: std::time::Instant,
+    from: f32,
+    to_end: bool,
+}
+
+const JUMP_DURATION: f32 = 0.3;
+
 impl AppView {
     /// "QC 16" (red) / "QC ✓" (green); click opens the filter (Linux header badge)
     pub fn render_qc_badge(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
@@ -193,7 +203,7 @@ impl AppView {
             })
     }
 
-    fn render_list(&self, f: &Fluent, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_list(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.entries.is_empty() {
             return div()
                 .flex_1()
@@ -238,6 +248,7 @@ impl AppView {
             .into_any_element()
         })
         .size_full();
+        self.step_list_jump(window);
         let scroll_top = self.list_state.logical_scroll_top().item_ix;
         let lower_half = scroll_top * 2 >= self.entries.len();
         let overflow = self.list_state.max_offset_for_scrollbar().y > px(0.);
@@ -278,11 +289,8 @@ impl AppView {
                             .cursor_pointer()
                             .tip(if lower_half { "Jump to the first line" } else { "Jump to the last line" })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if lower_half {
-                                    this.list_state.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
-                                } else {
-                                    this.list_state.scroll_to_end();
-                                }
+                                let from = -f32::from(this.list_state.scroll_px_offset_for_scrollbar().y);
+                                this.list_jump.set(Some(JumpAnim { start: std::time::Instant::now(), from, to_end: !lower_half }));
                                 cx.notify();
                             }))
                             .child(glyph(if lower_half { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }).text_color(f.accent)),
@@ -290,6 +298,27 @@ impl AppView {
                 )
             })
             .into_any_element()
+    }
+
+    /// One frame of the jump animation; the next frame is requested until it ends
+    fn step_list_jump(&self, window: &mut Window) {
+        let Some(j) = self.list_jump.get() else { return };
+        let t = (j.start.elapsed().as_secs_f32() / JUMP_DURATION).min(1.);
+        let eased = 1. - (1. - t).powi(3);
+        let target = if j.to_end { f32::from(self.list_state.max_offset_for_scrollbar().y) } else { 0. };
+        let current = -f32::from(self.list_state.scroll_px_offset_for_scrollbar().y);
+        let wanted = j.from + (target - j.from) * eased;
+        self.list_state.scroll_by(px(wanted - current));
+        if t < 1. {
+            window.request_animation_frame();
+        } else {
+            self.list_jump.set(None);
+            if j.to_end {
+                self.list_state.scroll_to_end();
+            } else {
+                self.list_state.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+            }
+        }
     }
 
     fn render_row(&self, ix: usize, f: &Fluent, view: WeakEntity<AppView>) -> Stateful<Div> {
