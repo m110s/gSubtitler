@@ -74,6 +74,7 @@
           <li>Windows: Rename Subtitle Files works (same matching as on Linux); Rename and Logs open as one panel that slides in from the right</li>
           <li>Windows: the jump button of the subtitle list scrolls with an animation</li>
           <li>Windows: the waveform card is empty until a video is open</li>
+          <li>Windows: the Recent buttons are now "Open" like on Linux, with an open-file button next to the search</li>
         </ul>
       </description>
     </release>

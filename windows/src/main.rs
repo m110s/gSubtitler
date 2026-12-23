@@ -367,8 +367,11 @@ impl AppView {
     }
 
     fn on_recent(&mut self, _: &Entity<RecentList>, event: &RecentEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let RecentEvent::Open(path) = event;
-        self.open_path(path.clone(), window, cx);
+        match event {
+            RecentEvent::Open(path) => self.open_path(path.clone(), window, cx),
+            RecentEvent::Pick(RecentKind::Video) => self.pick_video(window, cx),
+            RecentEvent::Pick(RecentKind::Subtitle) => self.pick_subtitle(window, cx),
+        }
     }
 
     // ── Notifications ──────────────────────────────────────────────────────
@@ -515,7 +518,7 @@ impl AppView {
                         ),
                 )
             })
-            // Video header: sidebar toggle, Recent videos | title | spinner, stats
+            // Video header: sidebar toggle, Open (recent videos) | title | spinner, stats
             .child(
                 div()
                     .relative()
@@ -545,7 +548,7 @@ impl AppView {
                         cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)),
                     ))
                     .when(!self.sidebar_open, |d| d.child(self.main_menu(f, window, cx)))
-                    .child(recent::recent_button("recent-videos", "Recent videos", Anchor::TopLeft, &self.recent_videos))
+                    .child(recent::recent_button("recent-videos", "Recent Videos", Anchor::TopLeft, &self.recent_videos))
                     .child(div().flex_1())
                     .child(self.render_analysis_indicator(f))
                     .child(title_bar_button(
@@ -557,7 +560,7 @@ impl AppView {
                         cx.listener(|this, _, _, cx| this.toggle_stats(cx)),
                     )),
             )
-            // Subtitle panel header: Recent subtitles, QC badge (window buttons follow)
+            // Subtitle panel header: Open (recent subtitles), QC badge (window buttons follow)
             .child(
                 div()
                     .w(subs_w - caption_w)
@@ -567,7 +570,7 @@ impl AppView {
                     .items_center()
                     .gap(s(6.))
                     .pl(s(6.))
-                    .child(recent::recent_button("recent-subtitles", "Recent subtitles", Anchor::TopLeft, &self.recent_subtitles))
+                    .child(recent::recent_button("recent-subtitles", "Recent Subtitles", Anchor::TopLeft, &self.recent_subtitles))
                     .child(div().flex_1())
                     .child(self.render_qc_badge(f, cx)),
             )

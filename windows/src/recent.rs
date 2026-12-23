@@ -1,4 +1,4 @@
-//! Recent ▾ popovers (Linux: recent_files.rs): videos in the center header,
+//! Open ▾ popovers (Linux: build_recent_popover): videos in the center header,
 //! subtitles in the subtitle panel header. Both read recent_files.json
 //! (gsubtitler_core::recent_files).
 //!
@@ -6,6 +6,7 @@
 //! - pretraga: sve reči upita, Enter otvara prvi rezultat
 //! - fajl koji više ne postoji ostaje prigušen sa "File not found"
 //! - "Clear" briše samo svoju vrstu
+//! - dugme pored pretrage otvara izbor fajla (Ctrl+O / Ctrl+Shift+O)
 
 use crate::fluent::{fluent, glyph, glyph_sized, icon, s};
 use gpui_kit::component::{
@@ -43,8 +44,8 @@ impl RecentKind {
 
     fn placeholder(self) -> &'static str {
         match self {
-            RecentKind::Video => "Search videos",
-            RecentKind::Subtitle => "Search subtitles",
+            RecentKind::Video => "Search videos…",
+            RecentKind::Subtitle => "Search subtitles…",
         }
     }
 
@@ -69,6 +70,13 @@ impl RecentKind {
         }
     }
 
+    fn open_tooltip(self) -> &'static str {
+        match self {
+            RecentKind::Video => "Open video file… (Ctrl+O)",
+            RecentKind::Subtitle => "Open subtitle file… (Ctrl+Shift+O)",
+        }
+    }
+
     fn glyph(self) -> char {
         match self {
             RecentKind::Video => icon::VIDEO,
@@ -87,6 +95,8 @@ impl RecentKind {
 
 pub enum RecentEvent {
     Open(PathBuf),
+    /// The open-file button: pick a file of this kind
+    Pick(RecentKind),
 }
 
 impl EventEmitter<RecentEvent> for RecentList {}
@@ -245,7 +255,29 @@ impl Render for RecentList {
             .flex()
             .flex_col()
             .font_family(crate::fluent::ui_font())
-            .child(div().mt(s(12.)).mb(s(8.)).mx(s(12.)).child(Input::new(&self.search).cleanable(true)))
+            // Search + open file (Linux: SearchEntry + gsubtitler-open-file button)
+            .child(
+                div()
+                    .mt(s(12.))
+                    .mb(s(8.))
+                    .mx(s(12.))
+                    .flex()
+                    .items_center()
+                    .gap(s(4.))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.search).cleanable(true)))
+                    .child(
+                        Button::new("recent-open-file")
+                            .ghost()
+                            .tooltip(kind.open_tooltip())
+                            .child(glyph(icon::OPEN_FILE).text_color(f.accent))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(p) = this.popover.as_ref().and_then(|p| p.upgrade()) {
+                                    p.update(cx, |p, cx| p.dismiss(window, cx));
+                                }
+                                cx.emit(RecentEvent::Pick(kind));
+                            })),
+                    ),
+            )
             .child(div().id("recent-list").flex_1().min_h_0().mx(s(8.)).overflow_y_scroll().child(list))
             .child(
                 div().mt(s(8.)).mb(s(12.)).flex().justify_center().child(
@@ -265,7 +297,7 @@ impl Render for RecentList {
     }
 }
 
-/// Flat "Recent ▾" button with the list popover
+/// Flat "Open ▾" button (Linux: GtkMenuButton "Open") with the list popover
 pub fn recent_button(
     id: &'static str,
     tooltip: &'static str,
@@ -284,7 +316,7 @@ pub fn recent_button(
                     .gap_1p5()
                     .text_base()
                     .font_weight(FontWeight::BOLD)
-                    .child("Recent")
+                    .child("Open")
                     .child(glyph_sized(icon::CHEVRON_DOWN, 10.)),
             ),
         )
