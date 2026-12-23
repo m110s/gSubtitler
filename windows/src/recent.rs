@@ -255,7 +255,8 @@ impl Render for RecentList {
             .flex()
             .flex_col()
             .font_family(crate::fluent::ui_font())
-            // Search + open file (Linux: SearchEntry + gsubtitler-open-file button)
+            // Search + open file (Linux: SearchEntry + open-file button; on Windows the
+            // folder-open glyph, as Open in Windows apps)
             .child(
                 div()
                     .mt(s(12.))
@@ -269,7 +270,7 @@ impl Render for RecentList {
                         Button::new("recent-open-file")
                             .ghost()
                             .tooltip(kind.open_tooltip())
-                            .child(glyph(icon::OPEN_FILE).text_color(f.accent))
+                            .child(glyph(icon::FOLDER_OPEN).text_color(f.accent))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(p) = this.popover.as_ref().and_then(|p| p.upgrade()) {
                                     p.update(cx, |p, cx| p.dismiss(window, cx));

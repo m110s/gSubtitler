@@ -462,9 +462,11 @@ impl AppView {
         } else {
             px(0.)
         };
+        // Bar = subtitle panel colour (it runs under the window buttons); the video
+        // header has the video's colour, so each header continues its panel
         TitleBar::new()
             .pl_0()
-            .bg(f.layer)
+            .bg(f.chrome)
             .h(s(HEADER_HEIGHT))
             // Left sidebar header: Logs, Rename | gSubtitler | main menu
             .when(self.sidebar_open, |d| {
@@ -525,6 +527,7 @@ impl AppView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .bg(f.layer)
                     .flex()
                     .items_center()
                     .px(s(6.))
@@ -566,6 +569,8 @@ impl AppView {
                     .w(subs_w - caption_w)
                     .flex_none()
                     .h_full()
+                    .border_l_1()
+                    .border_color(f.stroke)
                     .flex()
                     .items_center()
                     .gap(s(6.))
