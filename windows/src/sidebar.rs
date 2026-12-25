@@ -39,6 +39,17 @@ fn heading(id: &'static str, text: &'static str, tip: &'static str) -> impl Into
     div().id(id).pt(s(8.)).pb(s(8.)).font_weight(FontWeight::BOLD).tip(tip).child(text)
 }
 
+/// Page of a sidebar tab: scrolls when the window is too low. The scrolling element is
+/// not the flex column itself: there the cards would shrink and cut off their rows
+/// instead of making the page longer.
+fn scroll_page(id: &'static str, scroll: &ScrollHandle, page: Div) -> impl IntoElement {
+    div()
+        .relative()
+        .size_full()
+        .child(div().id(id).size_full().overflow_y_scroll().track_scroll(scroll).child(page.p(s(12.))))
+        .vertical_scrollbar(scroll)
+}
+
 impl AppView {
     pub fn render_sidebar(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -117,13 +128,7 @@ impl AppView {
     // ── Sync tab ───────────────────────────────────────────────────────────
 
     fn render_sync_tab(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("sync-tab")
-            .size_full()
-            .overflow_y_scroll()
-            .px(s(12.))
-            .pt(s(12.))
-            .pb(s(12.))
+        let page = div()
             .flex()
             .flex_col()
             .child(heading("h-encoding", "Subtitle encoding", TIP_ENCODING))
@@ -136,7 +141,8 @@ impl AppView {
             .child(self.render_auto_sync(f, cx))
             .child(div().h(s(12.)))
             .child(heading("h-zoom", "Waveform zoom", TIP_ZOOM))
-            .child(self.render_zoom(f, cx))
+            .child(self.render_zoom(f, cx));
+        scroll_page("sync-tab", &self.sidebar_scroll[0], page)
     }
 
     /// Encoding ▾ (Linux: AdwComboRow over the encodings from Preferences; a detected
@@ -417,13 +423,7 @@ impl AppView {
                 QcFix::InvalidTs,
             ),
         ];
-        div()
-            .id("qc-tab")
-            .size_full()
-            .overflow_y_scroll()
-            .px(s(12.))
-            .pt(s(12.))
-            .pb(s(12.))
+        let page = div()
             .flex()
             .flex_col()
             .gap(s(4.))
@@ -466,7 +466,7 @@ impl AppView {
                             ),
                     )
             }))
-            .child(div().pt(s(12.)).text_sm().text_color(f.text2).child("Limits are set in Preferences › QC."))
-            .vertical_scrollbar(&ScrollHandle::new())
+            .child(div().pt(s(12.)).text_sm().text_color(f.text2).child("Limits are set in Preferences › QC."));
+        scroll_page("qc-tab", &self.sidebar_scroll[1], page)
     }
 }

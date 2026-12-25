@@ -73,6 +73,7 @@
         <ul>
           <li>Windows: the tabs in Preferences and in the sidebar are folders on one surface with the title, which slowly darkens down to the line under them; the selected tab opens into the page</li>
           <li>Windows: Preferences has the gray background of the other dialogs, under white cards</li>
+          <li>Windows: in a low window the Sync and QC pages of the sidebar scroll; their cards were cut off</li>
         </ul>
       </description>
     </release>

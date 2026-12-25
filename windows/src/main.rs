@@ -209,6 +209,8 @@ pub struct AppView {
     // ── Sidebar ──
     pub sidebar_open: bool,
     pub sidebar_tab: usize,
+    /// Sync and QC pages of the sidebar
+    pub sidebar_scroll: [ScrollHandle; 2],
     pub search: search::SearchState,
     pub log: Entity<log_panel::LogPanel>,
     pub rename: Entity<rename_panel::RenamePanel>,
@@ -305,6 +307,7 @@ impl AppView {
             auto: Default::default(),
             sidebar_open: true,
             sidebar_tab: 0,
+            sidebar_scroll: Default::default(),
             search,
             log,
             rename,
