@@ -156,7 +156,6 @@ impl AppView {
         let loaded = self.sub_path.is_some();
         let view = cx.entity().downgrade();
         let trigger = Button::new("encoding")
-            .ghost()
             .disabled(!loaded)
             .child(
                 div()

@@ -145,7 +145,7 @@ impl RenamePanel {
         } else {
             Notification::error(format!("{}\n{}", text, outcome.errors.join("\n")))
         };
-        window.push_notification(note, cx);
+        crate::widgets::notify(note, !outcome.errors.is_empty(), window, cx);
         if !outcome.renamed.is_empty() {
             cx.emit(RenameEvent::Renamed(outcome.renamed));
         }

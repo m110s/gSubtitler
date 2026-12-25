@@ -36,7 +36,7 @@ impl SaveAs {
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let items = std::rc::Rc::new(items);
-        let trigger = Button::new(SharedString::from(format!("{id}-trigger"))).ghost().child(
+        let trigger = Button::new(SharedString::from(format!("{id}-trigger"))).child(
             div().flex().items_center().gap(s(8.)).child(value).child(glyph_sized(icon::CHEVRON_DOWN, 10.)),
         );
         let menu = shadow_dropdown(id, Anchor::TopRight, trigger, f, window, cx, move |mut menu, _, _| {

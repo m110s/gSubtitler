@@ -517,13 +517,13 @@ pub fn open_edit_dialog(view: WeakEntity<AppView>, idx: usize, entry: SubtitleEn
         let apply = move |window: &mut Window, cx: &mut App| {
             let parse = |s: &Entity<InputState>, cx: &App| utils::parse_srt_time(s.read(cx).value().trim());
             let (Some(st), Some(en), Some(du)) = (parse(&start2, cx), parse(&end2, cx), parse(&duration2, cx)) else {
-                window.push_notification(gpui_kit::component::notification::Notification::error("Times must look like 00:01:02,345"), cx);
+                crate::widgets::notify(gpui_kit::component::notification::Notification::error("Times must look like 00:01:02,345"), true, window, cx);
                 return false;
             };
             // Duration edited (end left as it was) → end follows the duration
             let en = if du != dur_ms && en == entry.end_ms { st + du } else { en };
             if en <= st {
-                window.push_notification(gpui_kit::component::notification::Notification::error("End must be after Start"), cx);
+                crate::widgets::notify(gpui_kit::component::notification::Notification::error("End must be after Start"), true, window, cx);
                 return false;
             }
             let new_text = text2.read(cx).value().to_string();

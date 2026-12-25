@@ -336,7 +336,7 @@ impl Render for ZipPicker {
                             .child(glyph(icon::FOLDER).text_color(f.accent))
                             .child(div().flex_1().min_w_0().truncate().text_color(f.text2).child(self.folder.to_string_lossy().to_string())),
                     )
-                    .child(Button::new("zip-change").ghost().label("Change…").on_click(cx.listener(|this, _, window, cx| this.change_folder(window, cx)))),
+                    .child(Button::new("zip-change").label("Change…").min_w(px(96.)).on_click(cx.listener(|this, _, window, cx| this.change_folder(window, cx)))),
             )
     }
 }
