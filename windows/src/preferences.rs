@@ -12,7 +12,7 @@
 //! custom BCP 47 tag for languages).
 
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{card, group, menu_item, row, row_title, toggle_group, view_switcher};
+use crate::widgets::{card, dialog_tabs, dialog_title, group, menu_item, row, row_title, toggle_group};
 use crate::AppView;
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
@@ -321,7 +321,7 @@ impl PreferencesView {
 impl Render for PreferencesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let height = (f32::from(window.viewport_size().height) - 150.).max(320.);
+        let height = (f32::from(window.viewport_size().height) - 106.).max(364.);
         if let Some(kind) = self.scroll_list_end.take() {
             let handle = self.list_scrolls[kind_ix(kind)].clone();
             cx.on_next_frame(window, move |_, window, _| {
@@ -330,7 +330,13 @@ impl Render for PreferencesView {
             });
         }
         let content = if self.add.is_some() {
-            self.render_add_page(&f, cx).into_any_element()
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(dialog_title("Preferences").mx(px(-16.)))
+                .child(div().flex_1().min_h_0().child(self.render_add_page(&f, cx)))
+                .into_any_element()
         } else {
             let this = cx.entity().downgrade();
             let page = match self.page {
@@ -344,7 +350,7 @@ impl Render for PreferencesView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().pb(s(12.)).child(view_switcher("prefs-pages", &f, &PAGES, self.page, move |ix, _, cx| {
+                .child(div().mx(px(-16.)).pb(s(16.)).child(dialog_tabs("prefs-pages", &f, "Preferences", &PAGES, self.page, move |ix, _, cx| {
                     this.update(cx, |this, cx| {
                         if this.page != ix {
                             this.page = ix;
@@ -1308,10 +1314,12 @@ pub fn open(app: WeakEntity<AppView>, window: &mut Window, cx: &mut App) {
         }
         view
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let app = app.clone();
         dialog
-            .title("Preferences")
+            .bg(fluent(cx).chrome_solid)
+            // The title is drawn by `dialog_tabs`, on the same surface as the tabs
+            .pt(px(0.))
             .w(px(740.))
             // Enter belongs to the fields: it does not close the dialog
             .on_ok(|_, _, _| false)

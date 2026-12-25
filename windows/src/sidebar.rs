@@ -4,7 +4,7 @@
 
 use crate::fluent::{Fluent, glyph, icon, s};
 use crate::subs::QcFix;
-use crate::widgets::{ActionKind, Tip as _, action_button, card, menu_item, tab_switcher};
+use crate::widgets::{ActionKind, Tip as _, action_button, card, menu_item, sidebar_tabs};
 use crate::{Analysis, AppView, SIDEBAR_WIDTH, ZOOM_LEVELS};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -60,7 +60,7 @@ impl AppView {
             .child(
                 div()
                     .relative()
-                    .child(tab_switcher("sidebar-tabs", f, &TABS, self.sidebar_tab, move |ix, _, cx| {
+                    .child(sidebar_tabs("sidebar-tabs", f, &TABS, self.sidebar_tab, move |ix, _, cx| {
                         let _ = view.update(cx, |this, cx| {
                             this.sidebar_tab = ix;
                             cx.notify();

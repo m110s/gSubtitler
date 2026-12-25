@@ -51,7 +51,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
-use widgets::menu_item;
+use widgets::{menu_item, sidebar_title_shade};
 
 actions!(
     gsubtitler,
@@ -467,6 +467,8 @@ impl AppView {
         TitleBar::new()
             .pl_0()
             .bg(f.chrome)
+            // Its transparent border would cut the darkening between the title and the tabs
+            .border_b_0()
             .h(s(HEADER_HEIGHT))
             // Left sidebar header: Logs, Rename | gSubtitler | main menu
             .when(self.sidebar_open, |d| {
@@ -482,6 +484,7 @@ impl AppView {
                         .border_r_1()
                         .border_color(f.stroke)
                         .relative()
+                        .child(sidebar_title_shade(f))
                         .child(div().text_base().font_weight(FontWeight::BOLD).child("gSubtitler"))
                         .child(
                             div()
