@@ -68,6 +68,15 @@
   </supports>
 
   <releases>
+    <release version="1.1.5" date="2026-12-25">
+      <description>
+        <ul>
+          <li>Windows: notifications have a thin accent border (red for errors) and rounded corners</li>
+          <li>Windows: real buttons with a border instead of small text ones, also for choices and − / +</li>
+          <li>Windows: fixed a crash when the app was started with a file that does not exist or is not supported</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.4" date="2026-12-25">
       <description>
         <ul>
