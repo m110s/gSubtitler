@@ -441,6 +441,7 @@ impl AppView {
             fluent::apply(dark, self.mica, 14., cx);
             cx.refresh_windows();
         }
+        window_state::set_dark_frame(window, dark, cx);
     }
 
     /// Right panel width (fixed: does not depend on the left sidebar being open)
@@ -849,6 +850,9 @@ fn main() {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
+            // Alt+Tab and the taskbar
+            window.set_window_title("gSubtitler");
+            window_state::set_dark_frame(window, dark, cx);
             let messages = messages.take();
             cx.new(|cx| AppView::new(dark, mica, messages, window, cx))
         })
