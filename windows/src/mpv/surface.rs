@@ -8,9 +8,14 @@
 use super::player::{Player, VideoFrame, Wake};
 use gpui_kit::*;
 use smallvec::SmallVec;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+/// Where the video shows through the interface (`None`: nowhere). The layers under the video
+/// area leave this place empty, see `background`.
+pub type Hole = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 #[derive(Default)]
 pub struct Video {
@@ -20,6 +25,14 @@ pub struct Video {
     image: Option<Arc<RenderImage>>,
     /// Frame counter (for the stats in debug builds)
     pub frames: u64,
+    /// No video is open: mpv's window is not shown
+    pub hidden: bool,
+    /// mpv has its video output open (`Player::vo_configured`)
+    pub vo_configured: bool,
+    pub hole: Hole,
+    /// The window mpv draws into by itself (no `image` then)
+    #[cfg(windows)]
+    window: Option<Rc<super::window::VideoWindow>>,
 }
 
 fn to_image(frame: VideoFrame) -> Option<Arc<RenderImage>> {
@@ -49,7 +62,15 @@ impl Video {
                 let _ = tx.unbounded_send(wake);
             }
         };
-        match Player::new(notify) {
+        self.hidden = true;
+        #[allow(unused_mut)]
+        let mut wid = None;
+        #[cfg(windows)]
+        if super::native_window() {
+            self.window = super::window::VideoWindow::new(window).map(Rc::new);
+            wid = self.window.as_ref().map(|w| w.id());
+        }
+        match Player::new(wid, notify) {
             Ok(p) => self.player = Some(Rc::new(p)),
             Err(e) => {
                 gsubtitler_core::app_log!("[mpv] {e}");
@@ -86,6 +107,14 @@ impl Video {
         .detach();
     }
 
+    /// mpv's own window shows the video: nothing may be painted over it
+    pub fn see_through(&self) -> bool {
+        #[cfg(windows)]
+        return self.window.is_some() && !self.hidden && self.vo_configured;
+        #[cfg(not(windows))]
+        false
+    }
+
     /// Drops the shown frame (no video: the area is drawn empty)
     pub fn clear(&mut self, window: &mut Window) {
         if let Some(old) = self.image.take() {
@@ -98,8 +127,21 @@ impl Video {
     pub fn element(&self) -> impl IntoElement {
         let player = self.player.clone();
         let image = self.image.clone();
+        let (hole, see_through) = (self.hole.clone(), self.see_through());
+        #[cfg(windows)]
+        let (native, hidden) = (self.window.clone(), self.hidden);
         canvas(
             move |bounds, window, _| {
+                hole.set(see_through.then_some(bounds));
+                #[cfg(windows)]
+                if let Some(native) = &native {
+                    let scale = window.scale_factor();
+                    let px = |v: Pixels| (f32::from(v) * scale).round() as i32;
+                    let (x, y) = (px(bounds.origin.x), px(bounds.origin.y));
+                    let (right, bottom) = (px(bounds.right()), px(bounds.bottom()));
+                    native.place((!hidden).then_some((x, y, right - x, bottom - y)));
+                    return;
+                }
                 if let Some(p) = &player {
                     let scale = window.scale_factor();
                     let w = (f32::from(bounds.size.width) * scale).round().max(0.) as u32;
@@ -126,4 +168,30 @@ impl Video {
         )
         .size_full()
     }
+}
+
+/// Background of a container the video is in: everything except the video. First child of a
+/// `relative()` container. The place is known by now: GPUI lays out everything before it paints.
+pub fn background(color: Hsla, hole: Hole) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let Some(h) = hole.get().map(|h| h.intersect(&b)).filter(|h| h.size.width > px(0.) && h.size.height > px(0.)) else {
+                window.paint_quad(fill(b, color));
+                return;
+            };
+            for (from, to) in [
+                (b.origin, point(b.right(), h.top())),
+                (point(b.left(), h.top()), point(h.left(), h.bottom())),
+                (h.top_right(), point(b.right(), h.bottom())),
+                (point(b.left(), h.bottom()), b.bottom_right()),
+            ] {
+                if to.x > from.x && to.y > from.y {
+                    window.paint_quad(fill(Bounds::from_corners(from, to), color));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }

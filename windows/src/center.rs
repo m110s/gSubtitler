@@ -4,7 +4,7 @@
 
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::widgets::{ActionKind, Tip as _, action_button, menu_item};
-use crate::{Analysis, AppView};
+use crate::{Analysis, AppView, mpv};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -28,7 +28,8 @@ impl AppView {
             .h_full()
             .flex()
             .flex_col()
-            .bg(f.layer)
+            .relative()
+            .child(mpv::background(f.layer, self.video.read(cx).video.hole.clone()))
             .child(self.render_video_area(f, cx))
             .child(self.render_seek_bar(f, cx))
             .child(self.render_transport(f, window, cx))
@@ -39,6 +40,7 @@ impl AppView {
 
     fn render_video_area(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let draggable = SETTINGS.lock().map(|s| s.video_area_draggable).unwrap_or(false);
+        let see_through = self.video.read(cx).video.see_through();
         let osd = self.volume_osd.is_some().then(|| format!("Volume: {}%", self.volume.round() as i64));
         div()
             .id("video-area")
@@ -48,7 +50,7 @@ impl AppView {
             .mt(s(12.))
             .rounded(px(12.))
             .overflow_hidden()
-            .bg(rgb(0x000000))
+            .when(!see_through, |d| d.bg(rgb(0x000000)))
             .relative()
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let dy = f32::from(e.delta.pixel_delta(px(20.)).y);

@@ -3,6 +3,7 @@
 //! periodic tick (position, analysis), seeking, tracks, volume, closing.
 
 use crate::{AppView, Analysis, mpv};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gsubtitler_core::{app_log, recent_files, subfile};
 use std::path::PathBuf;
@@ -29,7 +30,8 @@ impl VideoView {
 
 impl Render for VideoView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().bg(rgb(0x000000)).child(self.video.element())
+        let black = !self.video.see_through();
+        div().size_full().when(black, |d| d.bg(rgb(0x000000))).child(self.video.element())
     }
 }
 
@@ -72,6 +74,11 @@ impl AppView {
                 self.duration = dur;
                 self.paused = paused;
                 changed = true;
+            }
+            if paused || self.pending_seek.is_some() || self.last_seek.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                self.smoothness.reset();
+            } else {
+                self.smoothness.check(&p, pos);
             }
             // The orange marker follows the playhead (Linux waveform tick)
             if self.wf.drag.is_none() {
@@ -134,6 +141,11 @@ impl AppView {
             return;
         }
         self.has_video = true;
+        self.smoothness.reset();
+        self.video.update(cx, |v, cx| {
+            v.video.hidden = false;
+            cx.notify();
+        });
         self.video_path = Some(path.clone());
         self.search_on_video_loaded(&path, cx);
         // Subtitle with the same name: load it too
@@ -167,6 +179,15 @@ impl AppView {
             if let Some(sub) = self.temp_path.clone().or_else(|| self.sub_path.clone()) {
                 self.add_subtitle_to_mpv(&sub, window, cx);
             }
+        }
+        if ev.video_info_changed {
+            let configured = p.vo_configured();
+            self.video.update(cx, |v, cx| {
+                if v.video.vo_configured != configured {
+                    v.video.vo_configured = configured;
+                    cx.notify();
+                }
+            });
         }
         if ev.video_info_changed || ev.file_loaded {
             self.video_info = p.video_info();
@@ -233,7 +254,11 @@ impl AppView {
         if let Some(p) = &self.player {
             p.stop();
         }
-        self.video.update(cx, |v, _| v.video.clear(window));
+        self.video.update(cx, |v, cx| {
+            v.video.hidden = true;
+            v.video.clear(window);
+            cx.notify();
+        });
         self.has_video = false;
         self.video_file_loaded = false;
         self.video_path = None;

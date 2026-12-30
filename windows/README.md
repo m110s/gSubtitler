@@ -47,11 +47,16 @@ font).
 
 ### How the video works
 
-mpv renders with its OpenGL render API into an offscreen framebuffer on a thread of its
-own (Windows: a hidden WGL window; Linux: EGL surfaceless). Each frame is read back and
-handed to GPUI as an image, so the video is an ordinary element: rounded corners, overlays
-(volume, empty state) and the rest of the UI draw over and around it. mpv wake-ups go
-through a channel to the GPUI main thread; the app redraws at ~30 Hz only while playing.
+On Windows mpv draws by itself (Direct3D 11, frames stay on the GPU) into a child window
+that sits under the interface, at the place of the video area (`src/mpv/window.rs`). GPUI
+draws above it, which takes one changed line in its renderer (`vendor/README.md`), and
+leaves the video area empty (`mpv::background`). When playback is too slow for the computer,
+mpv's `fast` profile takes over (`src/mpv/smoothness.rs`).
+
+The older way, used on Linux and with `GSUB_VIDEO_BACKEND=d3d11|opengl|sw`: mpv's render API
+draws into an offscreen target on a thread of its own, each frame is read back and handed to
+GPUI as an image. mpv wake-ups go through a channel to the GPUI main thread; the app redraws
+at ~30 Hz only while playing.
 
 ## Testing
 

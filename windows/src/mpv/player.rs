@@ -67,16 +67,16 @@ pub struct Player {
     thread: Option<JoinHandle<()>>,
 }
 
-/// mpv options from the settings (the GTK version sets the same in `MpvWrapper::initialize`)
-fn options(s: &gsubtitler_core::settings::AppSettings) -> Vec<(&'static str, String)> {
-    vec![
-        ("vo", "libmpv".into()),
+/// mpv options from the settings (the GTK version sets the same in `MpvWrapper::initialize`).
+/// `wid`: window mpv draws into by itself; without it the frames come through the render API.
+fn options(s: &gsubtitler_core::settings::AppSettings, wid: Option<i64>) -> Vec<(&'static str, String)> {
+    let mut o = vec![
         ("keep-open", "yes".into()),
         ("pause", "yes".into()),
         ("hr-seek", "yes".into()),
         ("hwdec", s.hwdec.clone()),
-        // The frame goes through a readback, not a swap chain with vsync: "display-*"
-        // modes would time frames to swaps that are not real. Audio clock instead.
+        // Render API: the frame goes through a readback, not a swap chain with vsync, so
+        // "display-*" modes would time frames to swaps that are not real
         ("video-sync", "audio".into()),
         ("scale", s.scale.clone()),
         ("load-stats-overlay", "yes".into()),
@@ -95,12 +95,23 @@ fn options(s: &gsubtitler_core::settings::AppSettings) -> Vec<(&'static str, Str
         ("osd-level", "0".into()),
         ("input-default-bindings", "no".into()),
         ("input-vo-keyboard", "no".into()),
-    ]
+    ];
+    match wid {
+        // Direct3D 11 first in both; the next one is tried when an output cannot start
+        Some(wid) => o.extend([
+            ("wid", wid.to_string()),
+            ("vo", "gpu-next,gpu,direct3d".into()),
+            ("taskbar-progress", "no".into()),
+        ]),
+        None => o.push(("vo", "libmpv".into())),
+    }
+    o
 }
 
 impl Player {
-    /// Starts mpv and the video thread. `notify` is called from mpv / video threads.
-    pub fn new(notify: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
+    /// Starts mpv and, without a window for it (`wid`), the video thread. `notify` is called
+    /// from mpv / video threads.
+    pub fn new(wid: Option<i64>, notify: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
         let api = ffi::api()?;
         #[cfg(unix)]
         unsafe {
@@ -112,7 +123,7 @@ impl Player {
             return Err("mpv_create failed".into());
         }
         let settings = gsubtitler_core::settings::SETTINGS.lock().unwrap().clone();
-        for (k, v) in options(&settings) {
+        for (k, v) in options(&settings, wid) {
             let (k, v) = (CString::new(k).unwrap(), CString::new(v).unwrap_or_default());
             unsafe { (api.mpv_set_option_string)(mpv, k.as_ptr(), v.as_ptr()) };
         }
@@ -130,10 +141,15 @@ impl Player {
         });
         unsafe {
             (api.mpv_set_wakeup_callback)(mpv, Some(wakeup_cb), Arc::as_ptr(&shared) as *mut c_void);
-            for name in ["hwdec-current", "video-params", "video-format", "pause"] {
+            for name in ["hwdec-current", "video-params", "video-format", "pause", "vo-configured"] {
                 let n = CString::new(name).unwrap();
                 (api.mpv_observe_property)(mpv, 0, n.as_ptr(), MPV_FORMAT_NONE);
             }
+        }
+
+        if wid.is_some() {
+            app_log!("[mpv] Video output: own window");
+            return Ok(Self { api, mpv: Handle(mpv), shared, thread: None });
         }
 
         // The video thread reports whether GL and the render context came up
@@ -325,6 +341,23 @@ impl Player {
 
     pub fn sub_reload(&self) -> Result<(), String> {
         self.command(&["sub-reload"])
+    }
+
+    /// mpv has its video output open (its own window: something is drawn there)
+    pub fn vo_configured(&self) -> bool {
+        self.get_property_flag("vo-configured").unwrap_or(false)
+    }
+
+    /// Frames that came too late: not shown by the output, skipped by the decoder
+    pub fn dropped_frames(&self) -> i64 {
+        ["frame-drop-count", "decoder-frame-drop-count"].iter().filter_map(|p| self.get_property_i64(p)).sum()
+    }
+
+    /// mpv's own set of cheap scaling and HDR settings, until the app is closed
+    pub fn use_fast_profile(&self) {
+        if let Err(e) = self.command(&["apply-profile", "fast"]) {
+            app_log!("[mpv] {e}");
+        }
     }
 
     pub fn toggle_stats(&self) {

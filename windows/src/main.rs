@@ -174,6 +174,7 @@ pub struct AppView {
     /// Seek throttle: last seek and the position waiting for its turn
     pub last_seek: Option<std::time::Instant>,
     pub pending_seek: Option<f64>,
+    pub smoothness: mpv::Smoothness,
     /// Hovered position on the seek bar (fraction 0..1)
     pub seek_hover: Option<f32>,
     pub seek_drag: bool,
@@ -238,6 +239,16 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Self {
         let this_weak = cx.entity().downgrade();
+        if mpv::native_window() {
+            // The kit's root paints the theme background over the whole window (without Mica);
+            // `mpv::background` does that instead, around the video
+            window.defer(cx, |window, cx| {
+                gpui_kit::base::Root::update(window, cx, |root, _, cx| {
+                    root.style().background = Some(gpui_kit::transparent_black().into());
+                    cx.notify();
+                })
+            });
+        }
         let video = cx.new(|cx| video::VideoView::new(this_weak.clone(), window, cx));
         let (player, video_error) = {
             let v = video.read(cx);
@@ -279,6 +290,7 @@ impl AppView {
             stats_on: false,
             last_seek: None,
             pending_seek: None,
+            smoothness: Default::default(),
             seek_hover: None,
             seek_drag: false,
             sub_path: None,
@@ -727,7 +739,7 @@ impl Render for AppView {
                 }
             }))
             .relative()
-            .bg(f.layer)
+            .child(mpv::background(f.layer, self.video.read(cx).video.hole.clone()))
             .font_family(fluent::ui_font())
             .text_color(f.text1)
             .child(self.render_title_bar(&f, subs_w, window, cx))
@@ -846,7 +858,14 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(window_state::restore(cx)),
             window_min_size: Some(size(px(1280.), px(700.))),
-            window_background: if mica { WindowBackgroundAppearance::MicaBackdrop } else { WindowBackgroundAppearance::Opaque },
+            window_background: if mica {
+                WindowBackgroundAppearance::MicaBackdrop
+            } else if mpv::native_window() {
+                // Transparent only where the video shows through (mpv's own window)
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
