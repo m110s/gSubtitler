@@ -183,6 +183,7 @@
             },
             "build-commands": [
                 "mkdir -p ${CARGO_HOME} && printf '[source.crates-io]\\nreplace-with = \"vendored-sources\"\\n\\n[source.vendored-sources]\\ndirectory = \"cargo/vendor\"\\n' > ${CARGO_HOME}/config.toml",
+                "mkdir -p target/release/build/examples target/release/build/deps",
                 "cargo --offline build --release",
                 "install -Dm755 target/release/gsubtitler /app/bin/gsubtitler",
                 "install -Dm644 io.github.m110s.gSubtitler.desktop /app/share/applications/io.github.m110s.gSubtitler.desktop",
