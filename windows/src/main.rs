@@ -723,7 +723,8 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
             .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
             .relative()
-            .child(mpv::background(f.layer, self.video.read(cx).video.hole.clone()))
+            // Settings: the navigation is a shade darker than the page next to it
+            .child(mpv::background(if settings.is_some() { f.chrome } else { f.layer }, self.video.read(cx).video.hole.clone()))
             .font_family(fluent::ui_font())
             .text_color(f.text1)
             .child(page)
