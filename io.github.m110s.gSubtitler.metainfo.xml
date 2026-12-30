@@ -68,6 +68,16 @@
   </supports>
 
   <releases>
+    <release version="1.1.6" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Windows: much lighter playback, above all for 4K on weaker computers: mpv draws the video straight to the screen, and the frame no longer goes through the memory</li>
+          <li>Windows: when the computer still cannot keep up, a faster way of drawing takes over until the app is closed</li>
+          <li>Windows: the background and the frame of the window follow the style of the app, not of Windows</li>
+          <li>Windows: the window has its name in Alt+Tab and on the taskbar</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.5" date="2026-12-25">
       <description>
         <ul>
