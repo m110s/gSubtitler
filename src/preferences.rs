@@ -87,25 +87,15 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
         .description("Customize the look and feel")
         .build();
 
-    // Theme: AdwToggleGroup (Light / Auto / Dark) — standardna kontrola, 40px grupa
-    // sa 34px toggle-ovima (.theme-toggle-group u style.css), bez kartice oko nje.
-    let theme_group = adw::ToggleGroup::builder()
-        .homogeneous(true)
-        .hexpand(true)
-        .build();
-    theme_group.add_css_class("theme-toggle-group");
-    for (name, label) in [("light", "Light"), ("auto", "Auto"), ("dark", "Dark")] {
-        theme_group.add(adw::Toggle::builder().name(name).label(label).build());
-    }
-    theme_group.set_active_name(Some(match settings.color_scheme {
+    let theme = match settings.color_scheme {
         ColorScheme::Light => "light",
         ColorScheme::Auto => "auto",
         ColorScheme::Dark => "dark",
-    }));
-    theme_group.connect_active_name_notify(|g| {
-        let scheme = match g.active_name().as_deref() {
-            Some("light") => ColorScheme::Light,
-            Some("dark") => ColorScheme::Dark,
+    };
+    appearance_group.add(&crate::theme_picker::theme_picker(theme, |theme| {
+        let scheme = match theme {
+            "light" => ColorScheme::Light,
+            "dark" => ColorScheme::Dark,
             _ => ColorScheme::Auto,
         };
         if let Ok(mut s) = SETTINGS.lock() {
@@ -113,9 +103,7 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
             crate::ui_helpers::apply_color_scheme(&s);
             s.save();
         }
-    });
-
-    appearance_group.add(&theme_group);
+    }));
     page.add(&appearance_group);
 
     // ── Interface ───────────────────────────────────────────────────────────

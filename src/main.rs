@@ -5,6 +5,7 @@ mod application;
 mod mpv_engine;
 mod preferences;
 mod prefs_lists;
+mod theme_picker;
 mod catalog_combo;
 mod window;
 mod ui_helpers;
