@@ -68,6 +68,15 @@
   </supports>
 
   <releases>
+    <release version="1.1.7" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Windows: Settings is now a page of the window, in the look of Windows 11 Settings, with navigation, a search field and more groups</li>
+          <li>Windows: keyboard shortcuts and About are pages of Settings</li>
+          <li>Windows: a video that is playing waits while Settings is open</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.6" date="2026-12-30">
       <description>
         <ul>

@@ -3291,7 +3291,7 @@ dependencies = [
 
 [[package]]
 name = "gsubtitler-core"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -3310,7 +3310,7 @@ dependencies = [
 
 [[package]]
 name = "gsubtitler-windows"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "anyhow",
  "embed-resource",
