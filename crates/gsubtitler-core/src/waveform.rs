@@ -393,6 +393,24 @@ fn layout_has_centre(layout: &str) -> bool {
     known_centre && !NO_CENTRE.contains(&layout) && !layout.contains("channels")
 }
 
+/// No room for the WAV (about 350 MB per hour of video) in this folder
+#[derive(Debug)]
+struct DiskFull(PathBuf);
+
+impl std::fmt::Display for DiskFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "not enough free space in {}", self.0.display())
+    }
+}
+
+impl std::error::Error for DiskFull {}
+
+/// ffmpeg exits with the low byte of `-errno`: ENOSPC (28) → 228, and EDQUOT (122) → 134.
+/// The second one is the limit that systemd sets on /tmp for every user; `df` does not show it.
+fn disk_was_full(exit_code: i32) -> bool {
+    matches!(exit_code & 0xff, 228 | 134)
+}
+
 fn run_ffmpeg_extract(
     video_path: &PathBuf,
     audio_stream: Option<usize>,
@@ -459,6 +477,9 @@ fn run_ffmpeg_extract(
     let status = result?;
     if !status.success() {
         let _ = std::fs::remove_file(out);
+        if status.code().is_some_and(disk_was_full) {
+            return Err(DiskFull(out.parent().unwrap_or(out).to_path_buf()).into());
+        }
         anyhow::bail!("ffmpeg exited with status {}", status);
     }
     Ok(())
@@ -498,6 +519,26 @@ mod layout_tests {
     use super::*;
 
     #[test]
+    fn full_disk_exit_codes() {
+        for code in [256 - 28, 256 - 122, -28] {
+            assert!(super::disk_was_full(code), "{code}");
+        }
+        for code in [1, 255, 254] {
+            assert!(!super::disk_was_full(code), "{code}");
+        }
+    }
+
+    /// The whole analysis when the temporary folder is too small:
+    /// `TMPDIR=/small/tmpfs GSUB_VIDEO=/path/video.mkv cargo test full_temp_dir -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn full_temp_dir() {
+        let video = std::path::PathBuf::from(std::env::var("GSUB_VIDEO").unwrap());
+        let (data, _) = super::run_analysis(&video, 0, 1, &|| true).unwrap();
+        println!("{} ms", data.duration_ms);
+    }
+
+    #[test]
     fn centre_only_for_layouts_with_fc() {
         for l in ["5.1", "5.1(side)", "7.1", "7.1(wide)", "5.1.4", "3.0", "4.0", "6.1", "mono", "hexagonal"] {
             assert!(layout_has_centre(l), "{l}");
@@ -510,8 +551,14 @@ mod layout_tests {
 
 /// Temp WAV of one analysis: unique per analysis and app instance, so two
 /// extractions never share a file.
-pub fn analysis_wav_path(generation: u64) -> PathBuf {
-    std::env::temp_dir().join(format!("gsubtitler_waveform_{}_{}.wav", std::process::id(), generation))
+fn analysis_wav_path(dir: &std::path::Path, generation: u64) -> PathBuf {
+    dir.join(format!("gsubtitler_waveform_{}_{}.wav", std::process::id(), generation))
+}
+
+/// Where the WAV goes when the temporary folder is full: on Linux /tmp is in memory and has a
+/// limit per user, the cache folder is on the disk.
+fn spare_wav_dir() -> Option<PathBuf> {
+    if cfg!(windows) { None } else { dirs::cache_dir().map(|d| d.join("gsubtitler")) }
 }
 
 /// Remove this instance's leftover analysis WAVs (normally each analysis deletes its
@@ -519,7 +566,8 @@ pub fn analysis_wav_path(generation: u64) -> PathBuf {
 pub fn cleanup_analysis_wavs() {
     let tmp = std::env::temp_dir();
     let prefix = format!("gsubtitler_waveform_{}_", std::process::id());
-    if let Ok(entries) = std::fs::read_dir(&tmp) {
+    for dir in std::iter::once(tmp.clone()).chain(spare_wav_dir()) {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with(&prefix) && name.ends_with(".wav") {
@@ -539,13 +587,19 @@ pub fn run_analysis(
     generation: u64,
     is_current: &dyn Fn() -> bool,
 ) -> anyhow::Result<(WaveformData, Vec<VadSegment>)> {
-    let wav = analysis_wav_path(generation);
+    let mut wav = analysis_wav_path(&std::env::temp_dir(), generation);
     let result = (|| {
         let n_threads = crate::settings::effective_threads();
         let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
         app_log!("[timing] Starting analysis #{}: threads={}, rnnoise={}", generation, n_threads, use_rnnoise);
         let t0 = std::time::Instant::now();
-        extract_audio(video_path, Some(audio_stream), &wav, &|| !is_current())?;
+        if let Err(e) = extract_audio(video_path, Some(audio_stream), &wav, &|| !is_current()) {
+            let spare = spare_wav_dir().filter(|dir| e.is::<DiskFull>() && std::fs::create_dir_all(dir).is_ok());
+            let Some(dir) = spare else { return Err(e) };
+            app_log!("[waveform] {e}, using {}", dir.display());
+            wav = analysis_wav_path(&dir, generation);
+            extract_audio(video_path, Some(audio_stream), &wav, &|| !is_current())?;
+        }
         app_log!("[timing] ffmpeg extract:  {:.2}s", t0.elapsed().as_secs_f64());
         if !is_current() {
             anyhow::bail!("cancelled");
