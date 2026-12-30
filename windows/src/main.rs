@@ -17,13 +17,15 @@ mod log_panel;
 mod rename_panel;
 mod side_panel;
 mod mpv;
-mod preferences;
 mod recent;
 mod save_as;
 mod search;
 #[allow(dead_code)]
 mod shell;
 mod shortcuts;
+mod settings;
+#[allow(dead_code)]
+mod settings_ui;
 mod sidebar;
 mod single_instance;
 mod subs;
@@ -63,7 +65,7 @@ actions!(
         CloseVideo,
         RenameSubtitles,
         ToggleLogs,
-        Preferences,
+        Settings,
         ShowShortcuts,
         About,
         Quit,
@@ -222,6 +224,8 @@ pub struct AppView {
     pub recent_videos: Entity<RecentList>,
     pub recent_subtitles: Entity<RecentList>,
     pub ctx_menu: Option<CtxMenu>,
+    /// Settings over the whole window (settings.rs)
+    pub settings: Option<Entity<settings::SettingsView>>,
 
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
@@ -328,6 +332,7 @@ impl AppView {
             recent_videos,
             recent_subtitles,
             ctx_menu: None,
+            settings: None,
             focus,
             list_focus,
             dark,
@@ -348,6 +353,13 @@ impl AppView {
         }
         if let Ok(sub) = std::env::var("GSUB_SUBTITLE") {
             this.load_subtitle(PathBuf::from(sub), None, window, cx);
+        }
+        // GSUB_PREFS=<page>|add for development
+        if let Ok(page) = std::env::var("GSUB_PREFS") {
+            let app = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                let _ = app.update(cx, |app, cx| app.open_settings_page(&page, window, cx));
+            });
         }
         // Later launches (single instance): window to the front, open their file
         if let Some(mut messages) = messages {
@@ -372,6 +384,7 @@ impl AppView {
 
     /// A file from the command line / Explorer / drag and drop: video or subtitle
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(window, cx);
         if gsubtitler_core::utils::is_subtitle_file(&path) {
             self.load_subtitle(path, None, window, cx);
         } else if gsubtitler_core::utils::is_video_file(&path) {
@@ -638,7 +651,7 @@ impl AppView {
                 .item(menu_item("Rename Subtitle Files…").action(Box::new(RenameSubtitles)))
                 .item(menu_item("Logs").action(Box::new(ToggleLogs)))
                 .separator()
-                .item(menu_item("Preferences").action(Box::new(Preferences)))
+                .item(menu_item("Settings").action(Box::new(Settings)))
                 .separator()
                 .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)))
                 .item(menu_item("About gSubtitler").action(Box::new(About)))
@@ -647,12 +660,6 @@ impl AppView {
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_open = !self.sidebar_open;
-        cx.notify();
-    }
-
-    /// Preferences closed: QC limits, alignment colors and the languages label may differ
-    pub fn on_preferences_closed(&mut self, cx: &mut Context<Self>) {
-        self.run_qc();
         cx.notify();
     }
 
@@ -701,15 +708,31 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let subs_w = Self::subs_width(window);
-        self.qc_reveal.sync(self.qc_filter_open);
+        let settings = self.settings.clone();
+        let page = match settings.clone() {
+            Some(settings) => settings_ui::window_page(settings.into(), HEADER_HEIGHT, cx, Self::leave_settings, Self::close_settings),
+            None => self.render_main(&f, window, cx),
+        };
         div()
             .size_full()
-            .flex()
-            .flex_col()
             .track_focus(&self.focus)
-            .key_context(PLAYER_CONTEXT)
-            .on_action(cx.listener(|this, _: &OpenVideo, window, cx| this.pick_video(window, cx)))
+            // Not while Settings is over the main window
+            .when(settings.is_none(), |d| self.main_actions(d.key_context(PLAYER_CONTEXT), cx))
+            .on_action(cx.listener(|this, _: &Settings, window, cx| this.open_settings(None, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_settings(Some(settings::Page::Shortcuts), window, cx)))
+            .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
+            .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
+            .relative()
+            .child(mpv::background(f.layer, self.video.read(cx).video.hole.clone()))
+            .font_family(fluent::ui_font())
+            .text_color(f.text1)
+            .child(page)
+    }
+}
+
+impl AppView {
+    fn main_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
+        d.on_action(cx.listener(|this, _: &OpenVideo, window, cx| this.pick_video(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSubtitle, window, cx| this.pick_subtitle(window, cx)))
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.open_save_as(window, cx)))
@@ -717,10 +740,6 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &RenameSubtitles, window, cx| this.toggle_rename(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleLogs, window, cx| this.toggle_logs(window, cx)))
             .on_action(cx.listener(|this, _: &ClosePanel, window, cx| this.close_side(window, cx)))
-            .on_action(cx.listener(|_, _: &Preferences, window, cx| preferences::open(cx.entity().downgrade(), window, cx)))
-            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
-            .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
-            .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
             .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_playback(cx)))
             .on_action(cx.listener(|this, _: &SeekBack1, _, cx| this.seek_relative(-1., cx)))
             .on_action(cx.listener(|this, _: &SeekFwd1, _, cx| this.seek_relative(1., cx)))
@@ -738,22 +757,28 @@ impl Render for AppView {
                     this.open_path(p, window, cx);
                 }
             }))
-            .relative()
-            .child(mpv::background(f.layer, self.video.read(cx).video.hole.clone()))
-            .font_family(fluent::ui_font())
-            .text_color(f.text1)
-            .child(self.render_title_bar(&f, subs_w, window, cx))
+    }
+
+    /// Everything but Settings
+    fn render_main(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let subs_w = Self::subs_width(window);
+        self.qc_reveal.sync(self.qc_filter_open);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_title_bar(f, subs_w, window, cx))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(self.sidebar_open, |d| d.child(self.render_sidebar(&f, window, cx)))
-                    .child(self.render_center(&f, window, cx))
-                    .child(self.render_subtitle_panel(&f, subs_w, window, cx)),
+                    .when(self.sidebar_open, |d| d.child(self.render_sidebar(f, window, cx)))
+                    .child(self.render_center(f, window, cx))
+                    .child(self.render_subtitle_panel(f, subs_w, window, cx)),
             )
-            .when_some(self.render_side_panel(&f, cx), |d, panel| d.child(panel))
-            .when_some(self.render_ctx_menu(&f, cx), |d, menu| d.child(menu))
+            .when_some(self.render_side_panel(f, cx), |d, panel| d.child(panel))
+            .when_some(self.render_ctx_menu(f, cx), |d, menu| d.child(menu))
     }
 }
 
@@ -779,7 +804,7 @@ pub fn title_bar_button(
         .child(Button::new(id).ghost().tooltip(tooltip).child(glyph(ch).when(active, |g| g.text_color(f.accent))))
 }
 
-/// GSUB_THEME=dark|light (testing) > Preferences › Appearance > Windows
+/// GSUB_THEME=dark|light (testing) > Settings › Appearance > Windows
 fn wants_dark(system: WindowAppearance) -> bool {
     match std::env::var("GSUB_THEME").as_deref() {
         Ok("dark") => return true,
@@ -826,7 +851,7 @@ fn main() {
             KeyBinding::new("ctrl-w", CloseVideo, None),
             KeyBinding::new("ctrl-shift-r", RenameSubtitles, None),
             KeyBinding::new("ctrl-l", ToggleLogs, None),
-            KeyBinding::new("ctrl-,", Preferences, None),
+            KeyBinding::new("ctrl-,", Settings, None),
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("f9", ToggleSidebar, None),
@@ -844,6 +869,7 @@ fn main() {
             KeyBinding::new("up", SelectPrev, Some(LIST_CONTEXT)),
             KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),
         ]);
+        settings_ui::bind_keys(cx);
         let dark = wants_dark(cx.window_appearance());
         let mica = fluent::mica_supported();
         fluent::apply(dark, mica, 14., cx);

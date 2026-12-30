@@ -536,7 +536,7 @@ pub fn detect_subtitle_encoding_in(
     EncodingDetectionResult {
         encoding: legacy[idx].clone(),
         method: if clean + mixed == 0 {
-            "No accented letters — first encoding in Preferences".to_string()
+            format!("No accented letters — first encoding in {}", crate::settings::PLACE)
         } else {
             format!("Word script analysis ({} clean / {} mixed words)", clean, mixed)
         },

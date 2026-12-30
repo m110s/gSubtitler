@@ -1105,6 +1105,7 @@ fn http_error(e: ureq::Error) -> String {
     match e {
         ureq::Error::Status(code, _) => {
             let hint = match code {
+                401 | 403 if cfg!(windows) => " (check username and password in Settings)",
                 401 | 403 => " (check username and password in Preferences)",
                 429 => " (too many requests, try again in a few seconds)",
                 _ => "",

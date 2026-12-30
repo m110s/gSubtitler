@@ -178,7 +178,7 @@ pub fn build_search_url(p: &SearchParams, page: u32) -> String {
 /// `rank_results` afterwards.
 pub fn search(api_key: &str, params: &SearchParams) -> Result<Vec<SubtitleResult>> {
     if api_key.is_empty() {
-        return Err(anyhow!("OpenSubtitles API key not set. Add it in Preferences."));
+        return Err(anyhow!("OpenSubtitles API key not set. Add it in {}.", crate::settings::PLACE));
     }
     if params.query.is_empty() && params.moviehash.is_empty() {
         return Err(anyhow!("Nothing to search for"));
@@ -241,6 +241,7 @@ fn api_error(e: ureq::Error) -> String {
                 })
                 .unwrap_or_default();
             let hint = match code {
+                401 | 403 if cfg!(windows) => " (check the API key in Settings)",
                 401 | 403 => " (check the API key in Preferences)",
                 406 => " (daily download limit reached)",
                 429 => " (too many requests — wait a moment)",

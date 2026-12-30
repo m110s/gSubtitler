@@ -145,7 +145,7 @@ impl AppView {
         scroll_page("sync-tab", &self.sidebar_scroll[0], page)
     }
 
-    /// Encoding ▾ (Linux: AdwComboRow over the encodings from Preferences; a detected
+    /// Encoding ▾ (Linux: AdwComboRow over the encodings from Settings; a detected
     /// one that is not in the list is shown too)
     fn render_encoding_row(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut ids = SETTINGS.lock().map(|s| s.subtitle_encodings.clone()).unwrap_or_default();
@@ -465,7 +465,7 @@ impl AppView {
                             ),
                     )
             }))
-            .child(div().pt(s(12.)).text_sm().text_color(f.text2).child("Limits are set in Preferences › QC."));
+            .child(div().pt(s(12.)).text_sm().text_color(f.text2).child("Limits are set in Settings › Quality check."));
         scroll_page("qc-tab", &self.sidebar_scroll[1], page)
     }
 }

@@ -1,5 +1,5 @@
 //! Save As (Linux: show_save_as_dialog): format, character encoding and line
-//! ending (defaults from Preferences › Subtitle › Save As Defaults), then the
+//! ending (defaults from Settings › Saving), then the
 //! system save dialog. The saved file is loaded again so the encoding shown matches.
 
 use crate::fluent::{Fluent, fluent, glyph_sized, icon, s};

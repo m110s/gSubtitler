@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// What the page with these is called
+pub const PLACE: &str = if cfg!(windows) { "Settings" } else { "Preferences" };
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum ColorScheme {
     Light,

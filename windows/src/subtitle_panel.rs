@@ -24,7 +24,7 @@ const QC_FILTERS: [[(u8, &str, &str); 2]; 3] = [
         (qc::FILTER_OVERLAPS, "Overlaps", "Overlaps and gaps under 80 ms"),
     ],
     [
-        (qc::FILTER_CHARS, "Chars per Line", "Lines longer than the limit (Preferences › QC)"),
+        (qc::FILTER_CHARS, "Chars per Line", "Lines longer than the limit (Settings › Quality check)"),
         (qc::FILTER_LINES, "Line Count", "Subtitles with 3 or more lines"),
     ],
     [

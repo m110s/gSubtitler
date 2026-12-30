@@ -63,7 +63,7 @@ at ~30 Hz only while playing.
 - `gsubtitler.exe <video or subtitle>` opens it (a second start passes the file to the
   running window).
 - `GSUB_VIDEO`, `GSUB_SUBTITLE` — open these at start; `GSUB_THEME=dark|light` overrides
-  the theme; `GSUB_PREFS=<page>|add` opens Preferences on that page.
+  the theme; `GSUB_PREFS=0…10|add` opens Settings on that page.
 
 ## Status
 
@@ -78,8 +78,9 @@ at ~30 Hz only while playing.
 - [x] Auto sync (Offset / Offset + FPS / Piecewise, left-out lines dialog), manual sync points
 - [x] QC checks and fixes, QC badge and filter
 - [x] Titlovi.com and OpenSubtitles search and download, ZIP / RAR picker
-- [x] Save (SRT in place), Save As (format, encoding, line ending), Recent, Logs,
-      Preferences (General, Video, Subtitle, Audio, Languages), Keyboard Shortcuts, About
+- [x] Save (SRT in place), Save As (format, encoding, line ending), Recent, Logs
+- [x] Settings (Ctrl+,): a page of the window with navigation and search, the same options as
+      Preferences on Linux in more groups; keyboard shortcuts and About are pages in it
 - [x] Rename Subtitle Files panel (shared matching with Linux), Logs and Rename as one
       sliding panel on the right
 - [ ] Seek bar thumbnails

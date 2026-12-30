@@ -199,7 +199,7 @@ impl AppView {
         if api_key.is_empty() {
             self.toast("API key required. Register at opensubtitles.com → API consumers → Under dev", window, cx);
             self.set_search_status(
-                "API key not set. Get one at opensubtitles.com, then add it in Preferences → Subtitles.",
+                "API key not set. Get one at opensubtitles.com, then add it in Settings › Search and download.",
                 None,
             );
             return;
@@ -274,8 +274,8 @@ impl AppView {
             )
         };
         if username.is_empty() || password.is_empty() {
-            self.toast("Titlovi.com username and password required — add them in Preferences → Subtitles", window, cx);
-            self.set_search_status("Add Titlovi.com username and password in Preferences → Subtitles.", None);
+            self.toast("Titlovi.com username and password required — add them in Settings › Search and download", window, cx);
+            self.set_search_status("Add Titlovi.com username and password in Settings › Search and download.", None);
             return;
         }
         let query = self.current_query(cx);
@@ -287,7 +287,7 @@ impl AppView {
         if languages.is_empty() {
             self.set_search_status(
                 "Titlovi.com has none of your languages. Add Serbian, Croatian, Bosnian, Montenegrin, \
-                 Slovenian, Macedonian or English in Preferences › Languages.",
+                 Slovenian, Macedonian or English in Settings › Languages.",
                 None,
             );
             return;
@@ -458,7 +458,7 @@ impl AppView {
     }
 
     /// Write downloaded subtitles, then `on_done(Some(written))`. Existing files are
-    /// replaced, or — with Preferences › Subtitle › "Ask before replacing" — only
+    /// replaced, or — with Settings › Search and download › "Ask before replacing" — only
     /// after confirmation (Cancel → `on_done(None)`; with several existing files
     /// also "Skip Existing"). Write errors are logged and the path is left out.
     pub fn write_downloaded(

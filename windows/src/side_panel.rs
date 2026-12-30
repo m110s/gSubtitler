@@ -64,7 +64,7 @@ impl AppView {
         match kind {
             SidePanel::Logs => self.log.update(cx, |log, cx| log.refresh(cx)),
             SidePanel::Rename => {
-                // Folder: the video's → the subtitle's → Preferences default
+                // Folder: the video's → the subtitle's → the default of the settings
                 let folder = gsubtitler_core::rename::panel_folder(self.video_path.as_deref(), self.sub_path.as_deref());
                 self.rename.update(cx, |panel, cx| match folder {
                     Some(path) => panel.set_folder(path, cx),
