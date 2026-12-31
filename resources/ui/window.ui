@@ -105,229 +105,156 @@
                 <property name="margin-start">12</property>
                 <property name="margin-end">12</property>
 
-                <!-- Subtitle Encoding Section -->
+                <!-- Auto sync: one button; status and the other results (src/window/auto_sync.rs) -->
                 <child>
                   <object class="GtkLabel">
-                    <property name="label">Subtitle encoding</property>
+                    <property name="label">Auto sync</property>
                     <property name="xalign">0</property>
-                    <property
-                                                                    name="tooltip-text"
-                                                                >Character encoding used to read and write subtitle files. Change if text appears garbled.</property>
-                    <style>
-                      <class name="heading" />
-                    </style>
+                    <style><class name="heading" /></style>
                   </object>
                 </child>
-
+                <child>
+                  <object class="GtkButton" id="sync_to_audio_btn">
+                    <property name="label">Sync to Audio</property>
+                    <property name="height-request">44</property>
+                    <property name="sensitive">false</property>
+                    <property name="tooltip-text">Analyzes the sound, finds the shift of the subtitle and applies it (undo with Ctrl+Z)</property>
+                    <style><class name="suggested-action" /></style>
+                  </object>
+                </child>
                 <child>
                   <object class="GtkListBox">
                     <property name="selection-mode">none</property>
                     <style><class name="boxed-list" /></style>
                     <child>
-                      <object class="AdwComboRow" id="encoding_combo_row">
-                        <property name="title">Encoding</property>
+                      <object class="AdwActionRow" id="auto_sync_status_row">
+                        <property name="title">Not ready yet</property>
+                        <child type="suffix">
+                          <object class="AdwSpinner" id="auto_sync_spinner">
+                            <property name="visible">false</property>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkImage" id="auto_sync_status_icon">
+                            <property name="icon-name">gsubtitler-check-symbolic</property>
+                            <property name="visible">false</property>
+                            <style><class name="success" /></style>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwExpanderRow" id="auto_sync_other_row">
+                        <property name="title">Other results</property>
+                        <property name="visible">false</property>
+                        <child>
+                          <object class="AdwActionRow" id="auto_sync_offset_row">
+                            <property name="activatable-widget">auto_sync_offset_radio</property>
+                            <property name="title">Offset only</property>
+                            <property name="tooltip-text">The whole subtitle moves by the same time</property>
+                            <child type="prefix">
+                              <object class="GtkCheckButton" id="auto_sync_offset_radio">
+                                <property name="valign">center</property>
+                              </object>
+                            </child>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="auto_sync_offset_value">
+                                <style><class name="numeric" /></style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwActionRow" id="auto_sync_fps_row">
+                            <property name="activatable-widget">auto_sync_fps_radio</property>
+                            <property name="title">Offset + FPS</property>
+                            <property name="tooltip-text">The subtitle was made for another frame rate and drifts more and more</property>
+                            <child type="prefix">
+                              <object class="GtkCheckButton" id="auto_sync_fps_radio">
+                                <property name="valign">center</property>
+                                <property name="group">auto_sync_offset_radio</property>
+                              </object>
+                            </child>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="auto_sync_fps_value">
+                                <style><class name="numeric" /></style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwActionRow" id="auto_sync_piecewise_row">
+                            <property name="activatable-widget">auto_sync_piecewise_radio</property>
+                            <property name="title">Piecewise</property>
+                            <property name="tooltip-text">Every part has its own shift, for example around ad breaks or cut scenes</property>
+                            <child type="prefix">
+                              <object class="GtkCheckButton" id="auto_sync_piecewise_radio">
+                                <property name="valign">center</property>
+                                <property name="group">auto_sync_offset_radio</property>
+                              </object>
+                            </child>
+                            <child type="suffix">
+                              <object class="GtkLabel" id="auto_sync_piecewise_value">
+                                <style><class name="numeric" /></style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>
                 </child>
 
-                <!-- Sync Mode Section -->
+                <!-- Check: plays the seconds around a few lines (src/window/check.rs) -->
+                <child>
+                  <object class="GtkBox" id="check_section">
+                    <property name="orientation">vertical</property>
+                    <property name="spacing">12</property>
+                    <property name="margin-top">16</property>
+                    <property name="visible">false</property>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Check</property>
+                        <property name="xalign">0</property>
+                        <property name="tooltip-text">Plays a few seconds around lines in different parts of the video. Listen whether the text comes on time.</property>
+                        <style><class name="heading" /></style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkGrid" id="check_grid">
+                        <property name="column-spacing">6</property>
+                        <property name="row-spacing">6</property>
+                        <property name="column-homogeneous">true</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <!-- Manual sync: points set in the list -->
                 <child>
                   <object class="GtkLabel">
-                    <property name="label">Sync mode</property>
+                    <property name="label">Manual sync</property>
                     <property name="xalign">0</property>
                     <property name="margin-top">16</property>
-                    <property
-                                                                    name="tooltip-text"
-                                                                >Choose how subtitles are synchronized. Simple uses manual sync points. Waveform adds audio visualization. VAD uses voice activity detection for automatic alignment.</property>
                     <style><class name="heading" /></style>
                   </object>
                 </child>
                 <child>
-                  <object class="GtkListBox" id="sync_mode_list">
+                  <object class="GtkListBox">
                     <property name="selection-mode">none</property>
                     <style><class name="boxed-list" /></style>
                     <child>
-                      <object class="AdwActionRow" id="sync_mode_simple_row">
-                        <property name="title">Simple Sync</property>
-                        <property name="subtitle">Sync points only</property>
-                        <property
-                                                                            name="activatable-widget"
-                                                                        >sync_mode_simple_radio</property>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkCheckButton"
-                                                                                id="sync_mode_simple_radio"
-                                                                            >
-                            <property name="valign">center</property>
-                            <property name="active">true</property>
-                          </object>
-                        </child>
+                      <object class="AdwActionRow" id="manual_sync_row">
+                        <property name="title">No sync points</property>
+                        <property name="subtitle">Double-click a line, find the moment it is spoken, then press +. Set at least two.</property>
                       </object>
                     </child>
-                    <child>
-                      <object class="AdwActionRow" id="sync_mode_waveform_row">
-                        <property name="title">Sync + Waveform</property>
-                        <property
-                                                                            name="subtitle"
-                                                                        >Waveform with subtitles</property>
-                        <property
-                                                                            name="activatable-widget"
-                                                                        >sync_mode_waveform_radio</property>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkCheckButton"
-                                                                                id="sync_mode_waveform_radio"
-                                                                            >
-                            <property name="valign">center</property>
-                            <property
-                                                                                    name="group"
-                                                                                >sync_mode_simple_radio</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow" id="sync_mode_vad_row">
-                        <property name="title">Waveform + VAD Silero</property>
-                        <property
-                                                                            name="subtitle"
-                                                                        >Waveform with VAD segments</property>
-                        <property
-                                                                            name="activatable-widget"
-                                                                        >sync_mode_vad_radio</property>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkCheckButton"
-                                                                                id="sync_mode_vad_radio"
-                                                                            >
-                            <property name="valign">center</property>
-                            <property
-                                                                                    name="group"
-                                                                                >sync_mode_simple_radio</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                  </object>
-                </child>
-
-                <!-- Auto Sync Section -->
-                <child>
-                  <object class="GtkLabel">
-                    <property name="label">Auto sync</property>
-                    <property name="xalign">0</property>
-                    <property name="margin-top">16</property>
-                    <property
-                                                                    name="tooltip-text"
-                                                                >Automatically detect and fix subtitle timing offset using VAD analysis. Offset corrects a constant time shift. Offset + FPS also fixes framerate mismatch (e.g. 23.976 → 25). Piecewise handles multiple time shifts within a file.</property>
-                    <style><class name="heading" /></style>
-                  </object>
-                </child>
-                <child>
-                  <object class="GtkListBox" id="auto_sync_list">
-                    <property name="selection-mode">none</property>
-                    <property name="sensitive">false</property>
-                    <style><class name="boxed-list" /></style>
-
-                    <!-- Option 1: Offset only -->
-                    <child>
-                      <object class="AdwActionRow" id="auto_sync_offset_row">
-                        <property
-                                                                            name="activatable-widget"
-                                                                        >auto_sync_offset_radio</property>
-                        <property name="title">Offset only</property>
-                        <property name="subtitle">Requires audio analysis
- </property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="auto_sync_offset_value">
-                            <property name="label" />
-                            <property name="valign">center</property>
-                            <property name="margin-end">12</property>
-                          </object>
-                        </child>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkCheckButton"
-                                                                                id="auto_sync_offset_radio"
-                                                                            >
-                            <property name="valign">center</property>
-                            <property name="active">true</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <!-- Option 2: Offset + FPS correction -->
-                    <child>
-                      <object class="AdwActionRow" id="auto_sync_fps_row">
-                        <property
-                                                                            name="activatable-widget"
-                                                                        >auto_sync_fps_radio</property>
-                        <property name="title">Offset + FPS</property>
-                        <property name="subtitle">FPS detection (23.976↔25)
- </property>
-                        <child type="suffix">
-                          <object class="GtkLabel" id="auto_sync_fps_value">
-                            <property name="label" />
-                            <property name="valign">center</property>
-                            <property name="margin-end">12</property>
-                          </object>
-                        </child>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkCheckButton"
-                                                                                id="auto_sync_fps_radio"
-                                                                            >
-                            <property name="valign">center</property>
-                            <property
-                                                                                    name="group"
-                                                                                >auto_sync_offset_radio</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
-                    <!-- Option 3: Piecewise (multi-segment) -->
-                    <child>
-                      <object class="AdwActionRow" id="auto_sync_piecewise_row">
-                        <property
-                                                                            name="activatable-widget"
-                                                                        >auto_sync_piecewise_radio</property>
-                        <property name="title">Piecewise</property>
-                        <property name="subtitle">Auto-detect discontinuities
- </property>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkLabel"
-                                                                                id="auto_sync_piecewise_value"
-                                                                            >
-                            <property name="label" />
-                            <property name="valign">center</property>
-                            <property name="margin-end">12</property>
-                          </object>
-                        </child>
-                        <child type="suffix">
-                          <object
-                                                                                class="GtkCheckButton"
-                                                                                id="auto_sync_piecewise_radio"
-                                                                            >
-                            <property name="valign">center</property>
-                            <property
-                                                                                    name="group"
-                                                                                >auto_sync_offset_radio</property>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-
                     <child>
                       <object class="GtkListBoxRow">
                         <property name="activatable">false</property>
                         <property name="selectable">false</property>
                         <child>
                           <object class="GtkBox">
-                            <property name="orientation">horizontal</property>
                             <property name="spacing">8</property>
                             <property name="homogeneous">true</property>
                             <property name="margin-start">12</property>
@@ -335,19 +262,14 @@
                             <property name="margin-top">8</property>
                             <property name="margin-bottom">8</property>
                             <child>
-                              <object class="GtkButton" id="auto_sync_find_btn">
-                                <property name="label">Find</property>
-                                <style><class
-                                                                                                name="analyze-audio-btn"
-                                                                                            /></style>
+                              <object class="GtkButton" id="remove_all_sync_btn">
+                                <property name="label">Clear Points</property>
+                                <property name="sensitive">false</property>
                               </object>
                             </child>
                             <child>
-                              <object
-                                                                                        class="GtkButton"
-                                                                                        id="auto_sync_apply_btn"
-                                                                                    >
-                                <property name="label">Apply</property>
+                              <object class="GtkButton" id="apply_sync_btn">
+                                <property name="label">Apply Points</property>
                                 <property name="sensitive">false</property>
                                 <style><class name="suggested-action" /></style>
                               </object>
@@ -356,46 +278,6 @@
                         </child>
                       </object>
                     </child>
-                  </object>
-                </child>
-
-                <!-- Waveform Zoom Section -->
-                <child>
-                  <object class="GtkLabel">
-                    <property name="label">Waveform zoom</property>
-                    <property name="xalign">0</property>
-                    <property name="margin-top">16</property>
-                    <property
-                                                                    name="tooltip-text"
-                                                                >Controls the visible time range in the waveform view. Zoom in to see fine detail, zoom out for a broader overview.</property>
-                    <style><class name="heading" /></style>
-                  </object>
-                </child>
-                <child>
-                  <object class="GtkScale" id="waveform_zoom_scale">
-                    <property name="orientation">horizontal</property>
-                    <property name="draw-value">false</property>
-                    <property name="round-digits">0</property>
-                    <property name="margin-bottom">8</property>
-                    <property name="adjustment">
-                      <object class="GtkAdjustment">
-                        <property name="lower">0</property>
-                        <property name="upper">7</property>
-                        <property name="value">1</property>
-                        <property name="step-increment">1</property>
-                        <property name="page-increment">1</property>
-                      </object>
-                    </property>
-                    <marks>
-                      <mark value="0" position="bottom">5s</mark>
-                      <mark value="1" position="bottom">10s</mark>
-                      <mark value="2" position="bottom">20s</mark>
-                      <mark value="3" position="bottom">1m</mark>
-                      <mark value="4" position="bottom">5m</mark>
-                      <mark value="5" position="bottom">15m</mark>
-                      <mark value="6" position="bottom">30m</mark>
-                      <mark value="7" position="bottom">1h</mark>
-                    </marks>
                   </object>
                 </child>
 
@@ -596,6 +478,17 @@
                             <property name="margin-start">12</property>
                             <property name="margin-end">12</property>
 
+                            <child>
+                              <object class="GtkButton">
+                                <property name="label">Fix All</property>
+                                <property name="height-request">44</property>
+                                <property name="margin-bottom">12</property>
+                                <property name="action-name">win.fix-all</property>
+                                <property name="tooltip-text">Runs every fix below, one after another (undo with Ctrl+Z)</property>
+                                <style><class name="suggested-action" /></style>
+                              </object>
+                            </child>
+
                             <!-- Overlap Check Section -->
                             <child>
                               <object class="GtkLabel">
@@ -605,7 +498,7 @@
                                 <property name="xalign">0</property>
                                 <property
                                                                     name="tooltip-text"
-                                                                >Detects overlapping subtitles and subtitles with less than 80ms gap to the next. Fix trims end times to ensure at least 80ms gap, with a 4s max duration cap for large overlaps.</property>
+                                                                >Detects overlapping subtitles and subtitles with less than 80ms gap to the next. Fix moves the end of the first or the start of the second one, so that at least 80ms stay between them.</property>
                                 <style><class name="heading" /></style>
                               </object>
                             </child>
@@ -644,7 +537,7 @@
                                                                             >
                                         <property
                                                                                     name="label"
-                                                                                >Fix overlaps</property>
+                                                                                >Fix</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -653,7 +546,7 @@
                                                                                 >center</property>
                                         <property
                                                                                     name="width-request"
-                                                                                >140</property>
+                                                                                >72</property>
                                         <style><class
                                                                                         name="analyze-audio-btn"
                                                                                     /></style>
@@ -713,7 +606,7 @@
                                                                             >
                                         <property
                                                                                     name="label"
-                                                                                >Fix chars</property>
+                                                                                >Fix</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -722,7 +615,7 @@
                                                                                 >center</property>
                                         <property
                                                                                     name="width-request"
-                                                                                >140</property>
+                                                                                >72</property>
                                         <style><class
                                                                                         name="analyze-audio-btn"
                                                                                     /></style>
@@ -780,7 +673,7 @@
                                                                             >
                                         <property
                                                                                     name="label"
-                                                                                >Fix lines</property>
+                                                                                >Fix</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -789,7 +682,7 @@
                                                                                 >center</property>
                                         <property
                                                                                     name="width-request"
-                                                                                >140</property>
+                                                                                >72</property>
                                         <style><class
                                                                                         name="analyze-audio-btn"
                                                                                     /></style>
@@ -847,7 +740,7 @@
                                                                             >
                                         <property
                                                                                     name="label"
-                                                                                >Fix min dur</property>
+                                                                                >Fix</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -856,7 +749,7 @@
                                                                                 >center</property>
                                         <property
                                                                                     name="width-request"
-                                                                                >140</property>
+                                                                                >72</property>
                                         <style><class
                                                                                         name="analyze-audio-btn"
                                                                                     /></style>
@@ -914,7 +807,7 @@
                                                                             >
                                         <property
                                                                                     name="label"
-                                                                                >Fix max dur</property>
+                                                                                >Fix</property>
                                         <property
                                                                                     name="sensitive"
                                                                                 >false</property>
@@ -923,7 +816,7 @@
                                                                                 >center</property>
                                         <property
                                                                                     name="width-request"
-                                                                                >140</property>
+                                                                                >72</property>
                                         <style><class
                                                                                         name="analyze-audio-btn"
                                                                                     /></style>
@@ -959,10 +852,10 @@
                                     </child>
                                     <child type="suffix">
                                       <object class="GtkButton" id="fix_invalid_ts_button">
-                                        <property name="label">Fix invalid ts</property>
+                                        <property name="label">Fix</property>
                                         <property name="sensitive">false</property>
                                         <property name="valign">center</property>
-                                        <property name="width-request">140</property>
+                                        <property name="width-request">72</property>
                                         <style><class name="analyze-audio-btn" /></style>
                                       </object>
                                     </child>
@@ -1123,7 +1016,7 @@
                     </child>
                     <child type="end">
                       <object class="GtkImage" id="waveform_done_icon">
-                        <property name="icon-name">emblem-ok-symbolic</property>
+                        <property name="icon-name">gsubtitler-check-symbolic</property>
                         <property name="tooltip-text">Waveform ready</property>
                         <property name="visible">false</property>
                         <style>
@@ -1437,13 +1330,13 @@
                         <!-- Waveform area -->
                         <child>
                           <object class="GtkFrame" id="waveform_area">
-                            <property name="height-request">140</property>
+                            <property name="height-request">180</property>
                             <property name="hexpand">true</property>
                             <property name="vexpand">false</property>
                             <property name="margin-start">12</property>
                             <property name="margin-end">12</property>
                             <property name="margin-top">4</property>
-                            <property name="margin-bottom">4</property>
+                            <property name="margin-bottom">8</property>
                             <style>
                               <class name="card" />
                             </style>
@@ -1473,6 +1366,40 @@
                                     <style><class
                                                                                 name="waveform-spinner-large"
                                                                             /></style>
+                                  </object>
+                                </child>
+                                <!-- Overlay: zoom (the mouse wheel does the same) -->
+                                <child type="overlay">
+                                  <object class="GtkBox" id="waveform_zoom_box">
+                                    <property name="halign">end</property>
+                                    <property name="valign">start</property>
+                                    <property name="margin-top">4</property>
+                                    <property name="margin-end">4</property>
+                                    <property name="visible">false</property>
+                                    <style><class name="waveform-zoom" /></style>
+                                    <child>
+                                      <object class="GtkButton" id="waveform_zoom_out">
+                                        <property name="icon-name">zoom-out-symbolic</property>
+                                        <property name="tooltip-text">Show more time (mouse wheel)</property>
+                                        <property name="focus-on-click">false</property>
+                                        <style><class name="flat" /></style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel" id="waveform_zoom_label">
+                                        <property name="label">10s</property>
+                                        <property name="width-chars">4</property>
+                                        <style><class name="caption" /><class name="dim-label" /></style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkButton" id="waveform_zoom_in">
+                                        <property name="icon-name">zoom-in-symbolic</property>
+                                        <property name="tooltip-text">Show less time (mouse wheel)</property>
+                                        <property name="focus-on-click">false</property>
+                                        <style><class name="flat" /></style>
+                                      </object>
+                                    </child>
                                   </object>
                                 </child>
                                 <!-- Overlay: analyze button (shown before analysis) -->
@@ -1505,41 +1432,6 @@
 
                   </object>
                 </property>
-
-                <!-- Sync actions bar (above footer) -->
-                <child type="bottom">
-                  <object class="GtkBox" id="sync_actions_bar">
-                    <property name="orientation">horizontal</property>
-                    <property name="spacing">16</property>
-                    <property name="halign">center</property>
-                    <property name="homogeneous">true</property>
-                    <property name="margin-top">8</property>
-                    <property name="margin-bottom">4</property>
-                    <child>
-                      <object class="GtkButton" id="remove_all_sync_btn">
-                        <property name="label">Clear sync</property>
-                        <property
-                                                            name="tooltip-text"
-                                                        >Remove all sync points</property>
-                        <property name="sensitive">false</property>
-                        <property name="width-request">260</property>
-                        <property name="height-request">40</property>
-                        <property name="hexpand">true</property>
-                        <style><class name="destructive-action" /></style>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="GtkButton" id="apply_sync_btn">
-                        <property name="label">Apply sync</property>
-                        <property name="sensitive">false</property>
-                        <property name="width-request">260</property>
-                        <property name="height-request">40</property>
-                        <property name="hexpand">true</property>
-                        <style><class name="suggested-action" /></style>
-                      </object>
-                    </child>
-                  </object>
-                </child>
 
                 <!-- Footer: Video status bar -->
                 <child type="bottom">
@@ -1617,6 +1509,20 @@
                                                 >Recent Subtitles</property>
                       </object>
                     </child>
+                      <child type="start">
+                        <object class="GtkButton" id="undo_button">
+                          <property name="icon-name">edit-undo-symbolic</property>
+                          <property name="tooltip-text">Undo (Ctrl+Z)</property>
+                          <property name="action-name">win.undo</property>
+                        </object>
+                      </child>
+                      <child type="start">
+                        <object class="GtkButton" id="redo_button">
+                          <property name="icon-name">edit-redo-symbolic</property>
+                          <property name="tooltip-text">Redo (Ctrl+Shift+Z)</property>
+                          <property name="action-name">win.redo</property>
+                        </object>
+                      </child>
                     <child type="end">
                       <object class="GtkLabel" id="qc_badge_label">
                         <property name="label" />
@@ -1625,7 +1531,7 @@
                         <property name="margin-end">4</property>
                         <property
                                                     name="tooltip-text"
-                                                >QC issues — click to filter by type</property>
+                                                >Quality check: click to show only the lines with errors</property>
                       </object>
                     </child>
                   </object>
@@ -1646,10 +1552,23 @@
                         <property name="margin-start">12</property>
                         <property name="margin-end">12</property>
                         <child>
-                          <object class="GtkLabel">
-                            <property name="label">QC Filter</property>
-                            <property name="xalign">0</property>
-                            <style><class name="heading" /></style>
+                          <object class="GtkBox">
+                            <property name="spacing">8</property>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">Lines with errors</property>
+                                <property name="xalign">0</property>
+                                <property name="hexpand">true</property>
+                                <style><class name="heading" /></style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton">
+                                <property name="label">Fix All</property>
+                                <property name="action-name">win.fix-all</property>
+                                <property name="tooltip-text">Runs every quality fix (undo with Ctrl+Z)</property>
+                              </object>
+                            </child>
                           </object>
                         </child>
                         <child>
@@ -1871,15 +1790,13 @@
                       </object>
                     </child>
                     <child>
-                      <object class="GtkLabel" id="subtitle_encoding_label">
-                        <property name="label" />
-                        <property name="valign">center</property>
-                        <style>
-                          <class name="dim-label" />
-                          <class name="caption" />
-                          <class name="monospace" />
-                        </style>
-                      </object>
+                      <object class="GtkMenuButton" id="encoding_button">
+                      <property name="always-show-arrow">true</property>
+                      <property name="valign">center</property>
+                      <property name="visible">false</property>
+                      <property name="direction">up</property>
+                      <style><class name="flat" /><class name="encoding-button" /></style>
+                    </object>
                     </child>
                   </object>
                 </child>
@@ -1914,6 +1831,18 @@
       <item>
         <attribute name="label">Save _As…</attribute>
         <attribute name="action">win.save-as</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
+        <attribute name="label">_Undo</attribute>
+        <attribute name="action">win.undo</attribute>
+        <attribute name="accel">&lt;Control&gt;z</attribute>
+      </item>
+      <item>
+        <attribute name="label">Re_do</attribute>
+        <attribute name="action">win.redo</attribute>
+        <attribute name="accel">&lt;Shift&gt;&lt;Control&gt;z</attribute>
       </item>
     </section>
     <section>

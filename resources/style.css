@@ -344,3 +344,34 @@ tooltip {
 .sortable-list row.drop-after {
     box-shadow: inset 0 -2px 0 0 @accent_color;
 }
+
+/* ========== Check spots (src/window/check.rs) ========== */
+.check-spot {
+    padding: 4px 10px;
+    font-feature-settings: "tnum";
+}
+
+/* ========== Waveform zoom buttons ========== */
+.waveform-zoom button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+}
+
+/* ========== Encoding button in the footer (src/window/encoding_menu.rs) ========== */
+.encoding-button > button {
+    min-height: 0;
+    padding: 1px 6px;
+    font-size: 0.82em;
+    font-weight: normal;
+    font-family: monospace;
+}
+
+.encoding-list {
+    background: transparent;
+}
+
+.encoding-list > row {
+    padding: 8px 12px;
+    border-radius: 6px;
+}

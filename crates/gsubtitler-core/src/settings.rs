@@ -28,6 +28,8 @@ pub struct AppSettings {
 
     // VAD
     pub use_rnnoise: bool,
+    /// Analyze the audio as soon as a video and its subtitle are open.
+    pub auto_analyze: bool,
     /// 0 = auto (use detected CPU thread count), >0 = manual override
     pub vad_threads: u32,
 
@@ -141,6 +143,7 @@ impl Default for AppSettings {
             window_width: 1430,
             window_height: 900,
             use_rnnoise: false,
+            auto_analyze: false,
             vad_threads: 0,
             opensubtitles_api_key: String::new(),
             download_ask_overwrite: false,

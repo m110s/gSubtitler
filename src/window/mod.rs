@@ -1,4 +1,9 @@
+mod auto_sync;
+mod check;
+mod encoding_menu;
 mod imp;
+mod qc_actions;
+mod undo;
 
 use adw::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
@@ -131,6 +136,9 @@ impl GSubtitlerWindow {
         });
         self.add_action(&close_video_action);
 
+        self.setup_undo_actions();
+        self.setup_fix_all_action();
+
         // Store close-video action reference
         imp.close_video_action.replace(Some(close_video_action));
     }
@@ -259,6 +267,7 @@ impl GSubtitlerWindow {
         // (skip when auto-loading video from subtitle context — subtitle is already loaded)
         if !imp.auto_loading.get() {
             imp.subtitle_entries.replace(Vec::new());
+            self.reset_history();
             imp.subtitle_path.replace(None);
             imp.subtitle_modified.set(false);
             imp.sync_points.borrow_mut().clear();
@@ -280,15 +289,7 @@ impl GSubtitlerWindow {
             if let Some(ref bar) = *imp.subtitle_file_bar.borrow() {
                 bar.set_visible(false);
             }
-            if let Some(ref label) = *imp.subtitle_count_label.borrow() {
-                label.set_text("");
-            }
-            if let Some(ref label) = *imp.subtitle_line_ending_label.borrow() {
-                label.set_text("");
-            }
-            if let Some(ref label) = *imp.subtitle_encoding_label.borrow() {
-                label.set_text("");
-            }
+            self.clear_subtitle_footer();
             if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
                 btn.set_sensitive(false);
             }
@@ -406,6 +407,8 @@ impl GSubtitlerWindow {
         if let Some(ref a) = *imp.close_video_action.borrow() {
             a.set_enabled(true);
         }
+        self.update_auto_sync_ui();
+        self.update_check_spots();
         app_log!("[video] loadfile (paused): {}", path_str);
     }
 
@@ -421,7 +424,10 @@ impl GSubtitlerWindow {
         // `loadfile replace` dropped all external tracks of the previous file
         imp.ext_sub_track_id.set(None);
         let path = imp.subtitle_path.borrow().clone();
-        if let Some(path) = path {
+        if imp.subtitle_modified.get() {
+            // Changed while the video was loading: show the current lines
+            self.write_temp_and_reload_mpv();
+        } else if let Some(path) = path {
             self.add_subtitle_to_mpv(&path);
         }
     }
@@ -519,6 +525,7 @@ impl GSubtitlerWindow {
 
         // Clear subtitle data and UI
         imp.subtitle_entries.replace(Vec::new());
+        self.reset_history();
         imp.subtitle_path.replace(None);
         imp.subtitle_modified.set(false);
         imp.sync_points.borrow_mut().clear();
@@ -558,6 +565,8 @@ impl GSubtitlerWindow {
         self.reset_waveform();
 
         // Update subtitle stats
+        self.clear_subtitle_footer();
+        self.reset_auto_sync();
         self.update_sidebar_stats();
 
         // Force two GLArea re-renders to clear both double-buffer surfaces to black.
@@ -574,45 +583,18 @@ impl GSubtitlerWindow {
         }
     }
 
-    /// Reset auto-sync UI and stored results to initial state.
-    pub(crate) fn reset_auto_sync(&self) {
+    /// No subtitle is open any more: nothing about the last one stays in the footer
+    /// or in the Manual sync card.
+    fn clear_subtitle_footer(&self) {
         let imp = self.imp();
-        imp.auto_sync_generation.set(imp.auto_sync_generation.get() + 1);
-        imp.auto_sync_offset_ms.set(None);
-        imp.auto_sync_fps_result.replace(None);
-        imp.auto_sync_piecewise_result.replace(None);
-        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
-            btn.set_sensitive(false);
+        if let Some(ref label) = *imp.subtitle_count_label.borrow() {
+            label.set_text("No subtitles");
         }
-        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
-            row.set_subtitle("Click Find to detect offset\n ");
-            row.set_tooltip_text(None);
+        if let Some(ref label) = *imp.subtitle_line_ending_label.borrow() {
+            label.set_text("");
         }
-        if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
-            lbl.set_label("");
-        }
-        if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
-            row.set_subtitle("FPS detection (23.976↔25)\n ");
-            row.set_tooltip_text(None);
-        }
-        if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
-            lbl.set_label("");
-        }
-        if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
-            row.set_subtitle("Different shift per part (e.g. ad breaks)\n ");
-            row.set_tooltip_text(None);
-        }
-        if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
-            lbl.set_label("");
-        }
-        // Reset radio to Offset
-        if let Some(ref radio) = *imp.auto_sync_offset_radio.borrow() {
-            radio.set_active(true);
-        }
-        // Disable auto-sync list until next VAD analysis
-        if let Some(ref list) = *imp.auto_sync_list.borrow() {
-            list.set_sensitive(false);
-        }
+        self.update_encoding_button("");
+        self.update_sync_ui();
     }
 
     pub(crate) fn reset_waveform(&self) {
@@ -625,11 +607,8 @@ impl GSubtitlerWindow {
         imp.waveform_loading.store(false, Ordering::Relaxed);
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
-        // Reset sync mode to Simple
-        imp.sync_mode.set(0);
-        if let Some(ref radio) = *imp.sync_mode_simple_radio.borrow() {
-            radio.set_active(true);
-        }
+        // Whoever waits for this analysis waits in vain
+        self.stop_auto_sync();
         if let Some(ref da) = *imp.waveform_drawing_area.borrow() {
             da.queue_draw();
         }
@@ -651,6 +630,7 @@ impl GSubtitlerWindow {
 
         let data_arc = imp.waveform_data.clone();
         let vad_arc = imp.vad_segments.clone();
+        let error_arc = imp.waveform_error.clone();
         let loading_flag = imp.waveform_loading.clone();
         let generation_arc = imp.waveform_generation.clone();
         let audio_stream = imp.selected_audio_stream.get();
@@ -664,6 +644,7 @@ impl GSubtitlerWindow {
                 app_log!("[waveform] analysis #{} discarded (video changed)", generation);
                 return;
             }
+            *error_arc.lock().unwrap() = result.as_ref().err().map(|e| e.to_string());
             match result {
                 Ok((data, vad)) => {
                     *data_arc.lock().unwrap() = Some(data);
@@ -703,14 +684,6 @@ impl GSubtitlerWindow {
         imp.subtitle_encoding.replace(encoding.clone());
         imp.subtitle_line_ending.replace(line_ending.to_string());
 
-        // Update encoding combo row (without triggering reload signal)
-        imp.inhibit_encoding_change.set(true);
-        if let Some(ref row) = *imp.encoding_combo_row.borrow() {
-            crate::catalog_combo::select_id(row, &encoding);
-            row.set_tooltip_text(Some(&tooltip));
-        }
-        imp.inhibit_encoding_change.set(false);
-
         let entries = loaded.entries;
 
         // Populate subtitle box
@@ -742,6 +715,7 @@ impl GSubtitlerWindow {
             let list_box = gtk::ListBox::new();
             list_box.set_selection_mode(gtk::SelectionMode::Single);
             list_box.add_css_class("boxed-list");
+            self.setup_error_filter(&list_box);
 
             // Keyboard shortcuts: F2 = edit, Delete = delete
             let key_controller = gtk::EventControllerKey::new();
@@ -978,10 +952,7 @@ impl GSubtitlerWindow {
         if let Some(ref label) = *imp.subtitle_line_ending_label.borrow() {
             label.set_text(gsubtitler_core::subfile::line_ending_label(&line_ending));
         }
-        if let Some(ref label) = *imp.subtitle_encoding_label.borrow() {
-            label.set_text(&crate::catalog::encoding_short_label(&encoding));
-            label.set_tooltip_text(Some(&tooltip));
-        }
+        self.update_encoding_button(&tooltip);
         drop(entries);
         self.update_sidebar_stats();
 
@@ -997,6 +968,7 @@ impl GSubtitlerWindow {
         }
 
         // Reset modified state — just loaded, nothing changed yet
+        self.reset_history();
         imp.subtitle_modified.set(false);
         if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
             btn.set_sensitive(false);
@@ -1030,10 +1002,6 @@ impl GSubtitlerWindow {
 
         // If VAD analysis is still valid, keep it active for new subtitle
         if imp.vad_analysis_done.get() {
-            // Re-enable auto-sync list (reset_auto_sync disabled it)
-            if let Some(ref list) = *imp.auto_sync_list.borrow() {
-                list.set_sensitive(true);
-            }
             self.compute_vad_scores();
         }
 
@@ -1188,9 +1156,10 @@ impl GSubtitlerWindow {
                 }
 
                 // Refresh the row in the list
+                window.rescore_lines();
                 window.refresh_subtitle_row(idx);
                 window.write_temp_and_reload_mpv();
-                window.mark_subtitle_modified();
+                window.mark_subtitle_modified("Edit Line");
                 window.run_qc_checks();
             }
             if let Some(d) = dialog_weak.upgrade() {
@@ -1296,7 +1265,8 @@ impl GSubtitlerWindow {
         imp.waveform_sub_drag_ms.set(0.0);
         self.sync_waveform_selection();
 
-        self.mark_subtitle_modified();
+        self.write_temp_and_reload_mpv();
+        self.mark_subtitle_modified("Delete Line");
     }
 
     fn seek_selected_subtitle_to_video(&self) {
@@ -1432,7 +1402,6 @@ impl GSubtitlerWindow {
             .build();
         let vad_score = imp.vad_scores.borrow().get(idx).copied().unwrap_or(0);
         let show_colors = imp.vad_analysis_done.get()
-            && imp.sync_mode.get() != 0
             && crate::settings::SETTINGS.lock().map(|s| s.show_subtitle_colors).unwrap_or(true);
         let vad_class = if show_colors {
             match vad_score {
@@ -1572,20 +1541,6 @@ impl GSubtitlerWindow {
             self.update_sync_ui();
             self.show_toast("Sync points cleared — subtitle lines were split or merged");
         }
-        // Auto-sync results (piecewise segments are line ranges) belong to the old
-        // line numbering → drop them (and any Find still running); Find again.
-        if old_len != entries_len {
-            let had_result = imp.auto_sync_offset_ms.get().is_some();
-            self.reset_auto_sync();
-            if imp.vad_segments.lock().unwrap().is_some() {
-                if let Some(ref list) = *imp.auto_sync_list.borrow() {
-                    list.set_sensitive(true);
-                }
-            }
-            if had_result {
-                app_log!("[auto-sync] results cleared — subtitle lines were split or merged");
-            }
-        }
         for _ in 0..entries_len {
             let placeholder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             list_box.append(&placeholder);
@@ -1719,17 +1674,6 @@ impl GSubtitlerWindow {
         imp.waveform_selected_idx.set(idx);
     }
 
-    fn mark_subtitle_modified(&self) {
-        let imp = self.imp();
-        self.refresh_waveform_subtitles();
-        imp.subtitle_modified.set(true);
-        if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
-            btn.set_sensitive(true);
-        }
-        if let Some(ref a) = *imp.save_action.borrow() { a.set_enabled(true); }
-        if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(true); }
-    }
-
     pub fn toggle_playback(&self) {
         let imp = self.imp();
         if !imp.has_video.get() { return; }
@@ -1824,6 +1768,14 @@ impl GSubtitlerWindow {
         }
         if let Some(ref btn) = *imp.apply_sync_btn.borrow() {
             btn.set_sensitive(count >= 2);
+        }
+
+        if let Some(ref row) = *imp.manual_sync_row.borrow() {
+            row.set_title(&match count {
+                0 => "No sync points".to_string(),
+                1 => "1 sync point".to_string(),
+                n => format!("{n} sync points"),
+            });
         }
 
         // Update footer sync count label
@@ -1935,13 +1887,9 @@ impl GSubtitlerWindow {
 
         self.update_sync_ui();
         self.compute_vad_scores();
-        self.mark_subtitle_modified();
+        self.mark_subtitle_modified("Manual Sync");
 
-        self.show_toast(&format!(
-            "Sync applied: {} points → {} subtitles",
-            points.len(),
-            entries_len
-        ));
+        self.show_undo_toast(&format!("Synced with {} points", points.len()));
     }
 
     /// Write current subtitle entries to a temp file and reload in mpv.
@@ -2014,481 +1962,21 @@ impl GSubtitlerWindow {
     /// Compute VAD alignment score for each subtitle.
     /// Score: 0=none, 1=good(<250ms), 2=partial(250-600ms), 3=miss(600-1500ms), 4=unknown(>1500ms)
     pub fn compute_vad_scores(&self) {
-        let imp = self.imp();
-        let mut scores = imp.vad_scores.borrow_mut();
-        let entries = imp.subtitle_entries.borrow();
-        scores.clear();
-
-        let vad_guard = imp.vad_segments.lock().unwrap();
-        let Some(ref vad) = *vad_guard else {
-            drop(scores);
-            drop(entries);
-            self.refresh_all_vad_indicators();
-            return;
-        };
-
-        *scores = crate::waveform::alignment_scores(entries.iter().map(|e| e.start_ms), vad);
-
-        drop(scores);
-        drop(entries);
-        drop(vad_guard);
+        self.rescore_lines();
         self.refresh_all_vad_indicators();
         self.run_qc_checks();
     }
 
-    /// Find the best offset, FPS correction and piecewise sync (crate::autosync) in a
-    /// background thread (~0.7 s on a 45-min episode), then show the results.
-    pub fn auto_find_offset(&self) {
+    /// The scores alone, for callers that redraw only some rows.
+    fn rescore_lines(&self) {
         let imp = self.imp();
-
-        let subs: Vec<(u64, u64)> = imp
-            .subtitle_entries
-            .borrow()
-            .iter()
-            .map(|e| (e.start_ms, e.end_ms))
-            .collect();
-        if subs.is_empty() {
-            self.show_toast("No subtitles loaded");
-            return;
-        }
-        let Some(vad) = imp.vad_segments.lock().unwrap().clone() else {
-            self.show_toast("Run audio analysis first");
-            return;
+        let scores = match *imp.vad_segments.lock().unwrap() {
+            Some(ref vad) => {
+                crate::waveform::alignment_scores(imp.subtitle_entries.borrow().iter().map(|e| e.start_ms), vad)
+            }
+            None => Vec::new(),
         };
-
-        // Results are dropped if the subtitle/analysis changed meanwhile (reset_auto_sync).
-        let generation = imp.auto_sync_generation.get();
-        if let Some(ref btn) = *imp.auto_sync_find_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
-            row.set_subtitle("Searching…\n ");
-        }
-
-        let weak = self.downgrade();
-        glib::MainContext::default().spawn_local(async move {
-            let result = gio::spawn_blocking(move || {
-                let t = std::time::Instant::now();
-                let sp = crate::autosync::SpeechMap::new(&vad)?;
-                let offset = crate::autosync::find_offset(&subs, &sp)?;
-                let fps = crate::autosync::find_fps(&subs, &sp);
-                let piecewise = crate::autosync::find_piecewise(&subs, &sp, &offset, fps.as_ref());
-                app_log!("[auto-sync] search took {:.2}s", t.elapsed().as_secs_f64());
-                Some((offset, fps, piecewise))
-            })
-            .await
-            .ok()
-            .flatten();
-            let Some(win) = weak.upgrade() else { return };
-            let imp = win.imp();
-            if let Some(ref btn) = *imp.auto_sync_find_btn.borrow() {
-                btn.set_sensitive(true);
-            }
-            if imp.auto_sync_generation.get() != generation {
-                return;
-            }
-            match result {
-                Some((offset, fps, piecewise)) => win.show_auto_sync_results(offset, fps, piecewise),
-                None => {
-                    win.reset_auto_sync();
-                    if let Some(ref list) = *imp.auto_sync_list.borrow() {
-                        list.set_sensitive(true);
-                    }
-                    win.show_toast("Could not find offset — not enough speech or subtitles");
-                }
-            }
-        });
-    }
-
-    fn show_auto_sync_results(
-        &self,
-        offset: crate::autosync::GlobalSync,
-        fps: Option<crate::autosync::GlobalSync>,
-        piecewise: Option<crate::autosync::PiecewiseFound>,
-    ) {
-        let imp = self.imp();
-        let fmt_secs = |ms: i64| format!("{}{:.1}s", if ms >= 0 { "+" } else { "" }, ms as f64 / 1000.0);
-        let pct = |r: f64| (r * 100.0).round() as u32;
-        const MATCH_TIP: &str = "% match: share of subtitles after a pause (≥ 2 s) that start within \
-            0.5 s of detected speech. Only a guide for comparing the options: music, effects and \
-            quiet lines hide speech from the analysis, so a well-fitting subtitle can still show a \
-            low percentage. The recommended option is chosen from the overall fit, not only from it.";
-        for row in [&imp.auto_sync_offset_row, &imp.auto_sync_fps_row, &imp.auto_sync_piecewise_row] {
-            if let Some(ref row) = *row.borrow() {
-                row.set_tooltip_text(Some(MATCH_TIP));
-            }
-        }
-
-        // 1. Offset
-        imp.auto_sync_offset_ms.set(Some(offset.offset_ms));
-        if let Some(ref row) = *imp.auto_sync_offset_row.borrow() {
-            row.set_subtitle(&format!("Single time shift\n{}% match", pct(offset.match_ratio)));
-        }
-        if let Some(ref lbl) = *imp.auto_sync_offset_value.borrow() {
-            lbl.set_label(&fmt_secs(offset.offset_ms));
-        }
-        app_log!(
-            "[auto-sync] offset: {}ms, score {:.0}, match {:.1}%",
-            offset.offset_ms, offset.score, offset.match_ratio * 100.0
-        );
-
-        let choice = crate::autosync::choose(&offset, fps.as_ref(), piecewise.as_ref());
-
-        // 2. FPS + offset
-        if let Some(ref f) = fps {
-            imp.auto_sync_fps_result.replace(Some(utils::FpsSyncResult {
-                offset_ms: f.offset_ms,
-                scale: f.scale,
-                fps_label: f.fps_label.clone(),
-                match_ratio: f.match_ratio,
-            }));
-            if let Some(ref row) = *imp.auto_sync_fps_row.borrow() {
-                row.set_subtitle(&format!("{}\n{}% match", f.fps_label, pct(f.match_ratio)));
-            }
-            if let Some(ref lbl) = *imp.auto_sync_fps_value.borrow() {
-                lbl.set_label(&fmt_secs(f.offset_ms));
-            }
-            app_log!(
-                "[auto-sync] fps {}: offset={}ms, scale={:.5}, score {:.0}, match {:.1}%",
-                f.fps_label, f.offset_ms, f.scale, f.score, f.match_ratio * 100.0
-            );
-        } else {
-            imp.auto_sync_fps_result.replace(None);
-        }
-        // 3. Piecewise
-        match piecewise {
-            Some(pw) => {
-                let r = &pw.result;
-                let first = r.segments.first().map_or(0, |s| s.offset_ms);
-                let last = r.segments.last().map_or(0, |s| s.offset_ms);
-                let scale_note = r
-                    .segments
-                    .first()
-                    .filter(|s| !s.fps_label.is_empty())
-                    .map_or(String::new(), |s| format!(", {}", s.fps_label));
-                let left_out: usize = r.dropped.iter().map(|d| d.1 - d.0).sum();
-                let left_out_note = if left_out > 0 {
-                    format!(" · {left_out} line{} don’t fit", if left_out == 1 { "" } else { "s" })
-                } else {
-                    String::new()
-                };
-                if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
-                    row.set_subtitle(&format!(
-                        "{} → {}{}\n{}% match{}",
-                        fmt_secs(first),
-                        fmt_secs(last),
-                        scale_note,
-                        pct(r.match_ratio),
-                        left_out_note
-                    ));
-                    if left_out > 0 {
-                        row.set_tooltip_text(Some(&format!(
-                            "{left_out} line{} from {} scene{} have no place in this video \
-                             (scenes cut from a longer version, or out of order). Apply lists \
-                             them and asks whether to remove them.\n\n{MATCH_TIP}",
-                            if left_out == 1 { "" } else { "s" },
-                            r.dropped.len(),
-                            if r.dropped.len() == 1 { "" } else { "s" },
-                        )));
-                    }
-                }
-                if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
-                    lbl.set_label(&format!("{} parts", r.segments.len()));
-                }
-                app_log!(
-                    "[auto-sync] piecewise: {} segments, gain {:.0}%, match {:.1}%, {} lines don't fit {:?}",
-                    r.segments.len(), (pw.gain - 1.0) * 100.0, r.match_ratio * 100.0, left_out, r.dropped
-                );
-                for (i, seg) in r.segments.iter().enumerate() {
-                    app_log!(
-                        "[auto-sync]   seg {}: subs [{}..{}), offset={}ms, match={:.1}%",
-                        i, seg.sub_start_idx, seg.sub_end_idx, seg.offset_ms, seg.match_ratio * 100.0
-                    );
-                }
-                imp.auto_sync_piecewise_result.replace(Some(pw.result));
-            }
-            None => {
-                imp.auto_sync_piecewise_result.replace(None);
-                if let Some(ref row) = *imp.auto_sync_piecewise_row.borrow() {
-                    row.set_subtitle("No time jumps found\n ");
-                }
-                if let Some(ref lbl) = *imp.auto_sync_piecewise_value.borrow() {
-                    lbl.set_label("");
-                }
-            }
-        }
-
-        // Auto-select the best option
-        let radio = match choice {
-            crate::autosync::Choice::Piecewise => imp.auto_sync_piecewise_radio.borrow().clone(),
-            crate::autosync::Choice::Fps => imp.auto_sync_fps_radio.borrow().clone(),
-            crate::autosync::Choice::Offset => imp.auto_sync_offset_radio.borrow().clone(),
-        };
-        if let Some(radio) = radio {
-            radio.set_active(true);
-        }
-        self.update_auto_sync_apply_sensitivity();
-    }
-
-    /// Apply is enabled when the selected auto-sync option has a result.
-    pub(crate) fn update_auto_sync_apply_sensitivity(&self) {
-        let imp = self.imp();
-        let active = |r: &std::cell::RefCell<Option<gtk::CheckButton>>| r.borrow().as_ref().is_some_and(|r| r.is_active());
-        let ok = if active(&imp.auto_sync_piecewise_radio) {
-            imp.auto_sync_piecewise_result.borrow().is_some()
-        } else if active(&imp.auto_sync_fps_radio) {
-            imp.auto_sync_fps_result.borrow().is_some()
-        } else {
-            imp.auto_sync_offset_ms.get().is_some()
-        };
-        if let Some(ref btn) = *imp.auto_sync_apply_btn.borrow() {
-            btn.set_sensitive(ok);
-        }
-    }
-
-    /// Apply the selected auto-sync option (offset only or offset+FPS).
-    pub fn apply_auto_offset(&self) {
-        let imp = self.imp();
-
-        // Determine which option is selected
-        let use_piecewise = imp.auto_sync_piecewise_radio.borrow()
-            .as_ref()
-            .map_or(false, |r| r.is_active());
-        let use_fps = !use_piecewise && imp.auto_sync_fps_radio.borrow()
-            .as_ref()
-            .map_or(false, |r| r.is_active());
-
-        let toast_msg;
-
-        if use_piecewise {
-            let pw = imp.auto_sync_piecewise_result.borrow().clone();
-            let Some(pw) = pw else {
-                self.show_toast("No piecewise result — click Find first");
-                return;
-            };
-            if pw.dropped.is_empty() {
-                self.apply_piecewise_now(&pw, false);
-            } else {
-                self.confirm_left_out_lines(pw);
-            }
-            return;
-        } else if use_fps {
-            let fps = imp.auto_sync_fps_result.borrow().clone();
-            let Some(fps) = fps else {
-                self.show_toast("No FPS result — click Find first");
-                return;
-            };
-
-            {
-                let mut entries = imp.subtitle_entries.borrow_mut();
-                utils::apply_linear_sync(&mut entries, fps.offset_ms, fps.scale);
-            }
-
-            let sign = if fps.offset_ms >= 0 { "+" } else { "" };
-            let secs = fps.offset_ms as f64 / 1000.0;
-            toast_msg = format!(
-                "FPS sync applied: {} {}{:.1}s → {} subtitles",
-                fps.fps_label, sign, secs,
-                imp.subtitle_entries.borrow().len()
-            );
-        } else {
-            let Some(offset_ms) = imp.auto_sync_offset_ms.get() else {
-                self.show_toast("No offset found — click Find first");
-                return;
-            };
-
-            if offset_ms == 0 {
-                toast_msg = "Offset is 0 — subtitles already aligned".to_string();
-            } else {
-                {
-                    let mut entries = imp.subtitle_entries.borrow_mut();
-                    utils::apply_global_offset(&mut entries, offset_ms);
-                }
-
-                let sign = if offset_ms >= 0 { "+" } else { "" };
-                let secs = offset_ms as f64 / 1000.0;
-                toast_msg = format!(
-                    "Offset sync applied: {}{:.1}s → {} subtitles",
-                    sign, secs,
-                    imp.subtitle_entries.borrow().len()
-                );
-            }
-        }
-
-        self.finish_auto_sync_apply(&toast_msg, false);
-    }
-
-    /// Piecewise Apply; left-out lines are removed when `remove_dropped`.
-    fn apply_piecewise_now(&self, pw: &utils::PiecewiseResult, remove_dropped: bool) {
-        let imp = self.imp();
-        if remove_dropped {
-            let entries = imp.subtitle_entries.borrow();
-            for &(a, b) in &pw.dropped {
-                for e in entries.iter().take(b).skip(a) {
-                    app_log!(
-                        "[auto-sync] removed #{} {}: {}",
-                        e.index,
-                        utils::format_srt_time(e.start_ms),
-                        e.text.replace('\n', " | ")
-                    );
-                }
-            }
-        }
-        let removed = {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            crate::autosync::apply_piecewise(&mut entries, pw, remove_dropped, utils::MIN_GAP_MS)
-        };
-        let n = imp.subtitle_entries.borrow().len();
-        let msg = if removed > 0 {
-            format!(
-                "Piecewise sync applied: {} parts, {} line{} removed → {} subtitles",
-                pw.segments.len(), removed, if removed == 1 { "" } else { "s" }, n
-            )
-        } else {
-            format!("Piecewise sync applied: {} segments → {} subtitles", pw.segments.len(), n)
-        };
-        self.finish_auto_sync_apply(&msg, removed > 0);
-    }
-
-    /// Asks before a piecewise Apply that leaves lines out (scenes the video does
-    /// not have): lists them per scene, then removes or keeps them.
-    fn confirm_left_out_lines(&self, pw: utils::PiecewiseResult) {
-        let clock = |ms: u64| {
-            let s = ms / 1000;
-            if s >= 3600 {
-                format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-            } else {
-                format!("{:02}:{:02}", s / 60, s % 60)
-            }
-        };
-        let one_line = |t: &str| {
-            let t = utils::strip_html_tags(t).replace('\n', " / ");
-            glib::markup_escape_text(t.trim()).to_string()
-        };
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
-        let lines: usize = pw.dropped.iter().map(|d| d.1 - d.0).sum();
-        let scenes = pw.dropped.len();
-
-        let list = gtk::ListBox::new();
-        list.add_css_class("boxed-list");
-        list.set_selection_mode(gtk::SelectionMode::None);
-        {
-            let entries = self.imp().subtitle_entries.borrow();
-            for &(a, b) in &pw.dropped {
-                let b = b.min(entries.len());
-                if a >= b {
-                    continue;
-                }
-                // Where the scene was cut: end of the line before it, after sync.
-                let cut_at = a.checked_sub(1).and_then(|p| {
-                    let seg = pw.segments.iter().find(|s| p >= s.sub_start_idx && p < s.sub_end_idx)?;
-                    Some(((entries[p].end_ms as f64 * seg.scale) as i64 + seg.offset_ms).max(0) as u64)
-                });
-                let row = adw::ExpanderRow::new();
-                row.set_title(&format!(
-                    "{} – {} · {} line{}",
-                    clock(entries[a].start_ms),
-                    clock(entries[b - 1].end_ms),
-                    b - a,
-                    plural(b - a)
-                ));
-                let first = one_line(&entries[a].text);
-                row.set_subtitle(&match cut_at {
-                    Some(t) => format!("Cut at {} in the video · “{}”", clock(t), first),
-                    None => format!("“{}”", first),
-                });
-                row.set_subtitle_lines(1);
-                for e in &entries[a..b] {
-                    let r = adw::ActionRow::new();
-                    r.set_title(&one_line(&e.text));
-                    let time = gtk::Label::new(Some(&clock(e.start_ms)));
-                    time.add_css_class("dim-label");
-                    time.add_css_class("numeric");
-                    r.add_prefix(&time);
-                    row.add_row(&r);
-                }
-                list.append(&row);
-            }
-        }
-        let scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(360)
-            .child(&list)
-            .build();
-
-        let body = format!(
-            "{lines} line{} from {scenes} scene{} have no place in this video: the lines \
-             around them leave no room. Usually the subtitle is made for a longer version \
-             (an extended cut or another release) and these scenes were cut, or its scenes \
-             are out of order.\n\nTimes below are from the subtitle. Kept lines overlap \
-             the following lines (Quality Check marks them).",
-            plural(lines),
-            plural(scenes)
-        );
-        let dialog = adw::AlertDialog::new(Some("Some Lines Don’t Fit This Video"), Some(&body));
-        dialog.set_prefer_wide_layout(true);
-        dialog.set_extra_child(Some(&scroll));
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("keep", "Keep Lines");
-        dialog.add_response("remove", "Remove Lines");
-        dialog.set_response_appearance("remove", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("remove"));
-        dialog.set_close_response("cancel");
-        let weak = self.downgrade();
-        dialog.connect_response(None, move |_, response| {
-            let Some(win) = weak.upgrade() else { return };
-            match response {
-                "keep" => win.apply_piecewise_now(&pw, false),
-                "remove" => win.apply_piecewise_now(&pw, true),
-                _ => {}
-            }
-        });
-        dialog.present(Some(self));
-    }
-
-    /// Common end of every auto-sync Apply: UI, mpv and state refresh.
-    fn finish_auto_sync_apply(&self, toast_msg: &str, count_changed: bool) {
-        let imp = self.imp();
-        // Update waveform markers
-        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
-            .borrow()
-            .iter()
-            .map(|e| (e.start_ms, e.end_ms))
-            .collect();
-        imp.waveform_sub_drag_ms.set(0.0);
-
-        // Clear sync points
-        imp.sync_points.borrow_mut().clear();
-        imp.double_clicked_row.set(None);
-
-        // Refresh subtitle list (rebuilt when lines were removed)
-        if count_changed {
-            self.rebuild_subtitle_list();
-        } else {
-            let entries_len = imp.subtitle_entries.borrow().len();
-            for i in 0..entries_len {
-                self.refresh_subtitle_row(i);
-            }
-        }
-
-        // Write to temp file and reload in mpv (original untouched until Save)
-        self.write_temp_and_reload_mpv();
-
-        // Reset auto-sync UI (but keep list enabled since VAD analysis is still valid)
-        self.reset_auto_sync();
-        if let Some(ref list) = *imp.auto_sync_list.borrow() {
-            list.set_sensitive(true);
-        }
-
-        self.update_sync_ui();
-        self.compute_vad_scores();
-        self.mark_subtitle_modified();
-
-        self.show_toast(toast_msg);
+        imp.vad_scores.replace(scores);
     }
 
     fn refresh_all_vad_indicators(&self) {
@@ -2557,6 +2045,7 @@ impl GSubtitlerWindow {
                     line_ending
                 ));
                 // Reset modified state and clean up temp file
+                imp.history.borrow_mut().mark_saved();
                 imp.subtitle_modified.set(false);
                 if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
                     btn.set_sensitive(false);
@@ -2904,7 +2393,7 @@ impl GSubtitlerWindow {
             let entries_len = imp.subtitle_entries.borrow().len();
             for i in 0..entries_len { self.refresh_subtitle_row(i); }
             self.write_temp_and_reload_mpv();
-            self.mark_subtitle_modified();
+            self.mark_subtitle_modified("Fix Max Duration");
         }
         self.run_qc_checks();
         self.show_toast(&format!("Trimmed {} subtitle{}", fix_count, if fix_count == 1 { "" } else { "s" }));
@@ -2935,7 +2424,7 @@ impl GSubtitlerWindow {
                 for i in 0..entries_len { self.refresh_subtitle_row(i); }
             }
             self.write_temp_and_reload_mpv();
-            self.mark_subtitle_modified();
+            self.mark_subtitle_modified("Fix Min Duration");
         }
         self.run_qc_checks();
         if res.unfixable > 0 {
@@ -3023,6 +2512,8 @@ impl GSubtitlerWindow {
             }
         }
 
+        self.refresh_error_filter();
+
         // Count totals for badge (always show total, not filtered)
         let total = {
             let mut any = vec![false; len];
@@ -3049,6 +2540,8 @@ impl GSubtitlerWindow {
                 label.set_visible(c > 0);
             }
         }
+
+        self.update_fix_all(total);
 
         // Update QC badge label (subtitle panel header)
         if let Some(ref badge) = *imp.qc_badge_label.borrow() {
@@ -3096,7 +2589,7 @@ impl GSubtitlerWindow {
 
         self.rebuild_subtitle_list();
         self.write_temp_and_reload_mpv();
-        self.mark_subtitle_modified();
+        self.mark_subtitle_modified("Fix Invalid Timestamps");
         self.run_qc_checks();
         self.show_toast(&format!("Deleted {} invalid timestamp sub{}", count, if count == 1 { "" } else { "s" }));
         app_log!("[qc:fix-invalid-ts] Done — deleted {} subs", count);
@@ -3128,7 +2621,7 @@ impl GSubtitlerWindow {
             self.refresh_subtitle_row(i);
         }
         self.write_temp_and_reload_mpv();
-        self.mark_subtitle_modified();
+        self.mark_subtitle_modified("Fix Overlaps");
         self.run_qc_checks();
         self.show_toast("Overlaps and gaps fixed");
     }
@@ -3143,11 +2636,11 @@ impl GSubtitlerWindow {
             (r, entries.len() != n)
         };
         imp.char_fix_applied.set(true);
-        self.after_text_fix(r, len_changed);
+        self.after_text_fix("Fix Chars per Line", r, len_changed);
     }
 
     /// Common end of the Chars per Line / Line Count fixes.
-    fn after_text_fix(&self, r: gsubtitler_core::qc::TextFix, len_changed: bool) {
+    fn after_text_fix(&self, label: &str, r: gsubtitler_core::qc::TextFix, len_changed: bool) {
         let imp = self.imp();
         if r.changed() {
             if len_changed {
@@ -3159,7 +2652,7 @@ impl GSubtitlerWindow {
                 }
             }
             self.write_temp_and_reload_mpv();
-            self.mark_subtitle_modified();
+            self.mark_subtitle_modified(label);
         }
         self.run_qc_checks();
         self.show_toast(&r.message());
@@ -3174,7 +2667,7 @@ impl GSubtitlerWindow {
             let r = gsubtitler_core::qc::fix_line_counts(&mut entries, max_chars);
             (r, entries.len() != n)
         };
-        self.after_text_fix(r, len_changed);
+        self.after_text_fix("Fix Line Count", r, len_changed);
     }
 
     /// Sidebar footer: the search languages ("SR, HR, BS, EN"); full names in the tooltip.
@@ -3193,12 +2686,6 @@ impl GSubtitlerWindow {
 
     /// Preferences closed: lists from Preferences › Languages may have changed.
     pub fn on_preferences_closed(&self) {
-        let imp = self.imp();
-        if let Some(ref row) = *imp.encoding_combo_row.borrow() {
-            // Keeps the selected value; the current subtitle's encoding stays even
-            // if it was removed from the list
-            crate::catalog_combo::reload(row, crate::catalog_combo::CatalogKind::SubtitleEncoding);
-        }
         self.update_languages_label();
     }
 

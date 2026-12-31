@@ -1179,6 +1179,19 @@ fn build_audio_page(settings: &AppSettings) -> adw::PreferencesPage {
         }
     });
 
+    let auto_row = adw::SwitchRow::builder()
+        .title("Analyze audio automatically")
+        .subtitle("As soon as a video and its subtitle are open, so Sync to Audio is ready sooner")
+        .active(settings.auto_analyze)
+        .build();
+    auto_row.connect_active_notify(move |row| {
+        if let Ok(mut s) = SETTINGS.lock() {
+            s.auto_analyze = row.is_active();
+            s.save();
+        }
+    });
+
+    vad_group.add(&auto_row);
     vad_group.add(&rnnoise_row);
     page.add(&vad_group);
 

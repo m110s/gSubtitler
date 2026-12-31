@@ -210,7 +210,10 @@ impl GSubtitlerApplication {
             ("Rename Subtitle Files", "<Shift><Control>r"),
             ("Logs", "<Control>l"),
         ]));
+        // Undo / Redo as well (an accel would take Ctrl+Z from the text fields)
         dialog.add(section("Subtitle List", &[
+            ("Undo", "<Control>z"),
+            ("Redo", "<Shift><Control>z <Control>y"),
             ("Edit Subtitle", "F2"),
             ("Delete Subtitle", "Delete"),
         ]));

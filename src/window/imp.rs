@@ -39,7 +39,7 @@ pub struct GSubtitlerWindow {
     pub rename_button: RefCell<Option<gtk::Button>>,
     pub menu_button: RefCell<Option<gtk::MenuButton>>,
     pub toggle_sidebar_button: RefCell<Option<gtk::Button>>,
-    pub encoding_combo_row: RefCell<Option<adw::ComboRow>>,
+    pub encoding_button: RefCell<Option<gtk::MenuButton>>,
     pub inhibit_encoding_change: Cell<bool>,
 
     // Content header widgets
@@ -93,7 +93,6 @@ pub struct GSubtitlerWindow {
     pub subtitle_empty_state: RefCell<Option<gtk::Box>>,
     pub subtitle_count_label: RefCell<Option<gtk::Label>>,
     pub subtitle_line_ending_label: RefCell<Option<gtk::Label>>,
-    pub subtitle_encoding_label: RefCell<Option<gtk::Label>>,
 
     // Subtitle file bar
     pub subtitle_file_bar: RefCell<Option<gtk::Box>>,
@@ -132,18 +131,16 @@ pub struct GSubtitlerWindow {
     pub sidebar_status_label: RefCell<Option<gtk::Label>>,
     pub sidebar_duration_label: RefCell<Option<gtk::Label>>,
     pub save_subtitle_btn: RefCell<Option<gtk::Button>>,
+    pub history: RefCell<gsubtitler_core::history::History>,
+    pub undo_button: RefCell<Option<gtk::Button>>,
+    pub undo_toast: RefCell<Option<adw::Toast>>,
+    pub redo_button: RefCell<Option<gtk::Button>>,
     pub subtitle_modified: Cell<bool>,
 
     // Menu actions
     pub save_action: RefCell<Option<gio::SimpleAction>>,
     pub save_as_action: RefCell<Option<gio::SimpleAction>>,
     pub close_video_action: RefCell<Option<gio::SimpleAction>>,
-
-    // Sync mode: 0=simple, 1=waveform, 2=vad
-    pub sync_mode: Rc<Cell<u8>>,
-    pub sync_mode_simple_radio: RefCell<Option<gtk::CheckButton>>,
-    pub sync_mode_waveform_radio: RefCell<Option<gtk::CheckButton>>,
-    pub sync_mode_vad_radio: RefCell<Option<gtk::CheckButton>>,
 
     // Waveform
     pub waveform_drawing_area: RefCell<Option<gtk::DrawingArea>>,
@@ -152,6 +149,8 @@ pub struct GSubtitlerWindow {
     pub waveform_playhead_ms: Rc<Cell<f64>>,
     pub waveform_zoom_ms: Rc<Cell<f64>>, // visible window in ms (20_000–120_000)
     pub waveform_loading: Arc<std::sync::atomic::AtomicBool>,
+    /// Why the last analysis failed (shown once).
+    pub waveform_error: Arc<Mutex<Option<String>>>,
     /// Audio analysis generation: bumped by every start and every reset (new video,
     /// close). A running analysis compares it to its own and, if stale, kills its
     /// ffmpeg, skips VAD and discards its result.
@@ -173,24 +172,29 @@ pub struct GSubtitlerWindow {
     // Whether VAD analysis has completed (shows colored indicators in subtitle list)
     pub vad_analysis_done: Rc<Cell<bool>>,
     // Auto sync (VAD correlation + FPS detection)
-    pub auto_sync_list: RefCell<Option<gtk::ListBox>>,
-    pub auto_sync_offset_row: RefCell<Option<adw::ActionRow>>,
-    pub auto_sync_offset_radio: RefCell<Option<gtk::CheckButton>>,
-    pub auto_sync_offset_value: RefCell<Option<gtk::Label>>,
-    pub auto_sync_fps_row: RefCell<Option<adw::ActionRow>>,
-    pub auto_sync_fps_radio: RefCell<Option<gtk::CheckButton>>,
-    pub auto_sync_fps_value: RefCell<Option<gtk::Label>>,
-    pub auto_sync_piecewise_row: RefCell<Option<adw::ActionRow>>,
-    pub auto_sync_piecewise_radio: RefCell<Option<gtk::CheckButton>>,
-    pub auto_sync_piecewise_value: RefCell<Option<gtk::Label>>,
-    pub auto_sync_find_btn: RefCell<Option<gtk::Button>>,
-    pub auto_sync_apply_btn: RefCell<Option<gtk::Button>>,
-    // Detected results (stored for Apply)
-    pub auto_sync_offset_ms: Cell<Option<i64>>,
-    pub auto_sync_fps_result: RefCell<Option<crate::utils::FpsSyncResult>>,
-    pub auto_sync_piecewise_result: RefCell<Option<crate::utils::PiecewiseResult>>,
-    /// Bumped by reset_auto_sync(); a running Find drops its result when it changed.
+    pub sync_to_audio_btn: RefCell<Option<gtk::Button>>,
+    pub auto_sync_status_row: RefCell<Option<adw::ActionRow>>,
+    pub auto_sync_status_icon: RefCell<Option<gtk::Image>>,
+    pub auto_sync_spinner: RefCell<Option<adw::Spinner>>,
+    pub auto_sync_other_row: RefCell<Option<adw::ExpanderRow>>,
+    /// Rows of "Other results": (result, row, radio, value).
+    pub auto_sync_rows: RefCell<Vec<(crate::autosync::Choice, adw::ActionRow, gtk::CheckButton, gtk::Label)>>,
+    /// true while the radio buttons are set by the code.
+    pub auto_sync_updating: Cell<bool>,
+    pub auto_sync_stage: Cell<super::auto_sync::AutoSyncStage>,
+    pub auto_sync_results: RefCell<Option<super::auto_sync::AutoSyncResults>>,
+    /// Video and audio track the automatic analysis was started for.
+    pub auto_analyzed: RefCell<Option<(String, usize)>>,
+    /// Bumped by reset_auto_sync(); a running search drops its result when it changed.
     pub auto_sync_generation: Cell<u64>,
+
+    // Check spots (check.rs)
+    pub check_section: RefCell<Option<gtk::Box>>,
+    pub check_grid: RefCell<Option<gtk::Grid>>,
+    pub check_spots: RefCell<Vec<super::check::Spot>>,
+    pub check_playing: Cell<Option<super::check::Playing>>,
+    pub check_run: Cell<u32>,
+    pub manual_sync_row: RefCell<Option<adw::ActionRow>>,
 
     // Subtitle search tab — source selector + shared UI
     pub sub_source_group: RefCell<Option<adw::ToggleGroup>>,
@@ -215,6 +219,7 @@ pub struct GSubtitlerWindow {
     // QC badge in subtitle header
     pub qc_badge_label: RefCell<Option<gtk::Label>>,
     pub qc_filter_revealer: RefCell<Option<gtk::Revealer>>,
+    pub qc_only_errors: Cell<bool>,
     pub qc_tab_dot: RefCell<Option<gtk::Box>>,
     /// Mali brojači grešaka u QC filter toggle-ima: (filter mode, label).
     pub qc_filter_count_labels: RefCell<Vec<(u8, gtk::Label)>>,
@@ -269,7 +274,7 @@ impl Default for GSubtitlerWindow {
             rename_button: RefCell::new(None),
             menu_button: RefCell::new(None),
             toggle_sidebar_button: RefCell::new(None),
-            encoding_combo_row: RefCell::new(None),
+            encoding_button: RefCell::new(None),
             inhibit_encoding_change: Cell::new(false),
             content_title: RefCell::new(None),
             info_button: RefCell::new(None),
@@ -305,7 +310,6 @@ impl Default for GSubtitlerWindow {
             subtitle_empty_state: RefCell::new(None),
             subtitle_count_label: RefCell::new(None),
             subtitle_line_ending_label: RefCell::new(None),
-            subtitle_encoding_label: RefCell::new(None),
             subtitle_file_bar: RefCell::new(None),
             subtitle_file_name_label: RefCell::new(None),
             subtitle_entries: RefCell::new(Vec::new()),
@@ -330,19 +334,20 @@ impl Default for GSubtitlerWindow {
             sidebar_status_label: RefCell::new(None),
             sidebar_duration_label: RefCell::new(None),
             save_subtitle_btn: RefCell::new(None),
+            history: RefCell::default(),
+            undo_button: RefCell::new(None),
+            undo_toast: RefCell::new(None),
+            redo_button: RefCell::new(None),
             subtitle_modified: Cell::new(false),
             save_action: RefCell::new(None),
             save_as_action: RefCell::new(None),
             close_video_action: RefCell::new(None),
-            sync_mode: Rc::new(Cell::new(0u8)),
-            sync_mode_simple_radio: RefCell::new(None),
-            sync_mode_waveform_radio: RefCell::new(None),
-            sync_mode_vad_radio: RefCell::new(None),
             waveform_drawing_area: RefCell::new(None),
             waveform_data: Arc::new(Mutex::new(None)),
             waveform_scroll_ms: Rc::new(Cell::new(0.0)),
             waveform_playhead_ms: Rc::new(Cell::new(0.0)),
             waveform_zoom_ms: Rc::new(Cell::new(10_000.0)),
+            waveform_error: Arc::default(),
             waveform_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             waveform_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             waveform_spinner: RefCell::new(None),
@@ -358,22 +363,23 @@ impl Default for GSubtitlerWindow {
             vad_scores: Rc::new(RefCell::new(Vec::new())),
             ext_sub_track_id: Cell::new(None),
             vad_analysis_done: Rc::new(Cell::new(false)),
-            auto_sync_list: RefCell::new(None),
-            auto_sync_offset_row: RefCell::new(None),
-            auto_sync_offset_radio: RefCell::new(None),
-            auto_sync_offset_value: RefCell::new(None),
-            auto_sync_fps_row: RefCell::new(None),
-            auto_sync_fps_radio: RefCell::new(None),
-            auto_sync_fps_value: RefCell::new(None),
-            auto_sync_piecewise_row: RefCell::new(None),
+            sync_to_audio_btn: RefCell::new(None),
+            auto_sync_status_row: RefCell::new(None),
+            auto_sync_status_icon: RefCell::new(None),
+            auto_sync_spinner: RefCell::new(None),
+            auto_sync_other_row: RefCell::new(None),
+            auto_sync_rows: RefCell::default(),
+            auto_sync_updating: Cell::new(false),
+            auto_sync_stage: Cell::default(),
+            auto_sync_results: RefCell::new(None),
+            auto_analyzed: RefCell::new(None),
             auto_sync_generation: Cell::new(0),
-            auto_sync_piecewise_radio: RefCell::new(None),
-            auto_sync_piecewise_value: RefCell::new(None),
-            auto_sync_find_btn: RefCell::new(None),
-            auto_sync_apply_btn: RefCell::new(None),
-            auto_sync_offset_ms: Cell::new(None),
-            auto_sync_fps_result: RefCell::new(None),
-            auto_sync_piecewise_result: RefCell::new(None),
+            check_section: RefCell::new(None),
+            check_grid: RefCell::new(None),
+            check_spots: RefCell::default(),
+            check_playing: Cell::new(None),
+            check_run: Cell::new(0),
+            manual_sync_row: RefCell::new(None),
             sub_source_group: RefCell::new(None),
             sub_source: Cell::new(1), // default: Titlovi.com
             osub_search_label: RefCell::new(None),
@@ -389,6 +395,7 @@ impl Default for GSubtitlerWindow {
             titlovi_results: RefCell::new(Vec::new()),
             qc_badge_label: RefCell::new(None),
             qc_filter_revealer: RefCell::new(None),
+            qc_only_errors: Cell::new(false),
             qc_tab_dot: RefCell::new(None),
             qc_filter_count_labels: RefCell::new(Vec::new()),
             qc_filter_mode: Cell::new(0),
@@ -1065,8 +1072,9 @@ impl ObjectImpl for GSubtitlerWindow {
             self.subtitle_line_ending_label.replace(Some(label));
         }
 
-        if let Some(label) = builder.object::<gtk::Label>("subtitle_encoding_label") {
-            self.subtitle_encoding_label.replace(Some(label));
+        if let Some(btn) = builder.object::<gtk::MenuButton>("encoding_button") {
+            obj.setup_encoding_menu(&btn);
+            self.encoding_button.replace(Some(btn));
         }
 
         // --- Sidebar widgets ---
@@ -1138,31 +1146,6 @@ impl ObjectImpl for GSubtitlerWindow {
 
         if let Some(btn) = builder.object::<gtk::MenuButton>("menu_button") {
             self.menu_button.replace(Some(btn));
-        }
-
-        // --- Encoding combo row ---
-
-        if let Some(row) = builder.object::<adw::ComboRow>("encoding_combo_row") {
-            // Choices = Preferences › Languages › Subtitle Encodings
-            crate::catalog_combo::setup(&row, crate::catalog_combo::CatalogKind::SubtitleEncoding);
-            let window_weak = obj.downgrade();
-            row.connect_notify_local(Some("selected"), move |row, _| {
-                if crate::catalog_combo::is_reloading() {
-                    return;
-                }
-                if let Some(window) = window_weak.upgrade() {
-                    let imp = window.imp();
-                    if imp.inhibit_encoding_change.get() {
-                        return;
-                    }
-                    let Some(enc) = crate::catalog_combo::selected_id(row) else { return };
-                    let path = imp.subtitle_path.borrow().clone();
-                    if let Some(path) = path {
-                        window.load_subtitle_forced(&path, Some(&enc));
-                    }
-                }
-            });
-            self.encoding_combo_row.replace(Some(row));
         }
 
         // --- Toggle sidebar button ---
@@ -1264,6 +1247,17 @@ impl ObjectImpl for GSubtitlerWindow {
                 let none = mods.is_empty();
                 let shift = mods == ModifierType::SHIFT_MASK;
                 let ctrl = mods == ModifierType::CONTROL_MASK;
+                let ctrl_shift = mods == ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK;
+                let history = match key {
+                    Key::z | Key::Z if ctrl => Some("win.undo"),
+                    Key::z | Key::Z if ctrl_shift => Some("win.redo"),
+                    Key::y | Key::Y if ctrl => Some("win.redo"),
+                    _ => None,
+                };
+                if let Some(action) = history {
+                    let _ = gtk::prelude::WidgetExt::activate_action(&win, action, None);
+                    return glib::Propagation::Stop;
+                }
                 let target: Option<&gtk::Button> = match key {
                     Key::space if none => play.as_ref(),
                     Key::Left if none => back_1s.as_ref(),
@@ -1309,6 +1303,9 @@ impl ObjectImpl for GSubtitlerWindow {
             btn.set_popover(Some(&popover));
             self.video_recent_btn.replace(Some(btn));
         }
+
+        self.undo_button.replace(builder.object("undo_button"));
+        self.redo_button.replace(builder.object("redo_button"));
 
         if let Some(btn) = builder.object::<gtk::MenuButton>("subtitle_recent_btn") {
             let popover = build_recent_popover(false, obj.downgrade());
@@ -1664,155 +1661,64 @@ impl ObjectImpl for GSubtitlerWindow {
             self.video_overlay.replace(Some(overlay));
         }
 
-        // --- Zoom scale (sidebar) ---
-        // Maps scale position 0–7 to predefined window sizes.
-        const ZOOM_LEVELS_MS: [f64; 8] = [
-            5_000.0,     // 5s
-            10_000.0,    // 10s
-            20_000.0,    // 20s
-            60_000.0,    // 1m
-            300_000.0,   // 5m
-            900_000.0,   // 15m
-            1_800_000.0, // 30m
-            3_600_000.0, // 1h
-        ];
-        if let Some(scale) = builder.object::<gtk::Scale>("waveform_zoom_scale") {
+        // --- Waveform zoom: mouse wheel over the waveform, or the buttons on it ---
+        {
+            const ZOOM_LEVELS: [(f64, &str); 8] = [
+                (5_000.0, "5s"),
+                (10_000.0, "10s"),
+                (20_000.0, "20s"),
+                (60_000.0, "1m"),
+                (300_000.0, "5m"),
+                (900_000.0, "15m"),
+                (1_800_000.0, "30m"),
+                (3_600_000.0, "1h"),
+            ];
             let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
-            scale.connect_value_changed(move |s| {
-                let idx = s.value().round() as usize;
-                let ms = ZOOM_LEVELS_MS[idx.min(7)];
-                zoom_cell.set(ms);
-            });
-        }
-
-        // --- Sync mode radio buttons ---
-        {
-            let sync_mode = Rc::clone(&self.sync_mode);
-
-            let simple = builder.object::<gtk::CheckButton>("sync_mode_simple_radio");
-            let waveform = builder.object::<gtk::CheckButton>("sync_mode_waveform_radio");
-            let vad = builder.object::<gtk::CheckButton>("sync_mode_vad_radio");
-
-            if let Some(ref btn) = simple {
-                let sm = Rc::clone(&sync_mode);
-                let win = obj.downgrade();
-                btn.connect_toggled(move |b| {
-                    if b.is_active() {
-                        sm.set(0);
-                        if let Some(w) = win.upgrade() {
-                            if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
-                                da.queue_draw();
-                            }
-                        }
+            let label = builder.object::<gtk::Label>("waveform_zoom_label");
+            let out_btn = builder.object::<gtk::Button>("waveform_zoom_out");
+            let in_btn = builder.object::<gtk::Button>("waveform_zoom_in");
+            let level = Rc::new(Cell::new(1usize)); // 10s, as waveform_zoom_ms starts
+            let step: Rc<dyn Fn(i32)> = {
+                let (label, out_btn, in_btn) = (label.clone(), out_btn.clone(), in_btn.clone());
+                Rc::new(move |by: i32| {
+                    let i = (level.get() as i32 + by).clamp(0, ZOOM_LEVELS.len() as i32 - 1) as usize;
+                    level.set(i);
+                    zoom_cell.set(ZOOM_LEVELS[i].0);
+                    if let Some(ref l) = label {
+                        l.set_text(ZOOM_LEVELS[i].1);
                     }
-                });
-            }
-            if let Some(ref btn) = waveform {
-                let sm = Rc::clone(&sync_mode);
-                let win = obj.downgrade();
-                btn.connect_toggled(move |b| {
-                    if b.is_active() {
-                        sm.set(1);
-                        if let Some(w) = win.upgrade() {
-                            if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
-                                da.queue_draw();
-                            }
-                        }
+                    if let Some(ref b) = out_btn {
+                        b.set_sensitive(i + 1 < ZOOM_LEVELS.len());
                     }
-                });
-            }
-            if let Some(ref btn) = vad {
-                let sm = Rc::clone(&sync_mode);
-                let win = obj.downgrade();
-                btn.connect_toggled(move |b| {
-                    if b.is_active() {
-                        sm.set(2);
-                        if let Some(w) = win.upgrade() {
-                            if let Some(da) = w.imp().waveform_drawing_area.borrow().as_ref() {
-                                da.queue_draw();
-                            }
-                        }
+                    if let Some(ref b) = in_btn {
+                        b.set_sensitive(i > 0);
                     }
-                });
-            }
-
-            self.sync_mode_simple_radio.replace(simple);
-            self.sync_mode_waveform_radio.replace(waveform);
-            self.sync_mode_vad_radio.replace(vad);
-        }
-
-        // --- Auto sync buttons ---
-        {
-            if let Some(list) = builder.object::<gtk::ListBox>("auto_sync_list") {
-                self.auto_sync_list.replace(Some(list));
-            }
-            if let Some(row) = builder.object::<adw::ActionRow>("auto_sync_offset_row") {
-                self.auto_sync_offset_row.replace(Some(row));
-            }
-            if let Some(radio) = builder.object::<gtk::CheckButton>("auto_sync_offset_radio") {
-                self.auto_sync_offset_radio.replace(Some(radio));
-            }
-            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_offset_value") {
-                self.auto_sync_offset_value.replace(Some(lbl));
-            }
-            if let Some(row) = builder.object::<adw::ActionRow>("auto_sync_fps_row") {
-                self.auto_sync_fps_row.replace(Some(row));
-            }
-            if let Some(radio) = builder.object::<gtk::CheckButton>("auto_sync_fps_radio") {
-                self.auto_sync_fps_radio.replace(Some(radio));
-            }
-            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_fps_value") {
-                self.auto_sync_fps_value.replace(Some(lbl));
-            }
-            if let Some(row) = builder.object::<adw::ActionRow>("auto_sync_piecewise_row") {
-                self.auto_sync_piecewise_row.replace(Some(row));
-            }
-            if let Some(radio) = builder.object::<gtk::CheckButton>("auto_sync_piecewise_radio") {
-                self.auto_sync_piecewise_radio.replace(Some(radio));
-            }
-            if let Some(lbl) = builder.object::<gtk::Label>("auto_sync_piecewise_value") {
-                self.auto_sync_piecewise_value.replace(Some(lbl));
-            }
-            // When the user switches the auto-sync radio, Apply follows whether
-            // the selected option has a result.
-            {
-                let radios = [
-                    self.auto_sync_offset_radio.borrow().clone(),
-                    self.auto_sync_fps_radio.borrow().clone(),
-                    self.auto_sync_piecewise_radio.borrow().clone(),
-                ];
-                for radio in radios.into_iter().flatten() {
-                    let win = obj.downgrade();
-                    radio.connect_toggled(move |r| {
-                        if !r.is_active() {
-                            return;
-                        }
-                        if let Some(w) = win.upgrade() {
-                            w.update_auto_sync_apply_sensitivity();
-                        }
-                    });
+                })
+            };
+            for (btn, by) in [(&out_btn, 1), (&in_btn, -1)] {
+                if let Some(btn) = btn {
+                    let step = step.clone();
+                    btn.connect_clicked(move |_| step(by));
                 }
             }
-
-            if let Some(btn) = builder.object::<gtk::Button>("auto_sync_find_btn") {
-                let win = obj.downgrade();
-                btn.connect_clicked(move |_| {
-                    if let Some(w) = win.upgrade() {
-                        w.auto_find_offset();
+            if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
+                let wheel = gtk::EventControllerScroll::new(
+                    gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
+                );
+                wheel.connect_scroll(move |_, _, dy| {
+                    if dy != 0.0 {
+                        step(if dy > 0.0 { 1 } else { -1 });
                     }
+                    glib::Propagation::Stop
                 });
-                self.auto_sync_find_btn.replace(Some(btn));
-            }
-            if let Some(btn) = builder.object::<gtk::Button>("auto_sync_apply_btn") {
-                let win = obj.downgrade();
-                btn.connect_clicked(move |_| {
-                    if let Some(w) = win.upgrade() {
-                        w.apply_auto_offset();
-                    }
-                });
-                self.auto_sync_apply_btn.replace(Some(btn));
+                da.add_controller(wheel);
             }
         }
+
+        obj.setup_auto_sync(&builder);
+        self.check_section.replace(builder.object("check_section"));
+        self.check_grid.replace(builder.object("check_grid"));
+        self.manual_sync_row.replace(builder.object("manual_sync_row"));
 
         // --- Waveform drawing area ---
         if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
@@ -1823,7 +1729,6 @@ impl ObjectImpl for GSubtitlerWindow {
             let subs_cell = Rc::clone(&self.waveform_subtitles);
             let selected_cell = Rc::clone(&self.waveform_selected_idx);
             let drag_ms_cell = Rc::clone(&self.waveform_sub_drag_ms);
-            let sync_mode_cell = Rc::clone(&self.sync_mode);
 
             // Tick callback: every frame while active — scroll follows the player
             // position, waveform redraws. Active only while needed: it stops itself
@@ -1988,34 +1893,20 @@ impl ObjectImpl for GSubtitlerWindow {
             }
 
             da.set_draw_func(move |_da, cr, width, height| {
-                let mode = sync_mode_cell.get();
-                // Mode 0 (Simple Sync): no waveform rendering
-                if mode == 0 { return; }
                 let guard = data_arc.lock().unwrap();
                 let Some(ref data) = *guard else { return };
                 let vad_guard = vad_arc.lock().unwrap();
-                let vad: &[crate::waveform::VadSegment] = if mode == 2 {
-                    vad_guard.as_deref().unwrap_or(&[])
-                } else {
-                    &[]
-                };
+                let vad: &[crate::waveform::VadSegment] = vad_guard.as_deref().unwrap_or(&[]);
 
                 let window_ms = zoom_cell.get();
                 let scroll = scroll_cell.get();
                 let w = width as f64;
                 let h = height as f64;
 
-                // Zone layout (pixels):
-                //   Mode 1: [0..amp_h] amplitude (75%), [amp_h..h] subtitles (25%)
-                //   Mode 2: [0..amp_h] amplitude (70%), [amp_h..sub_y] VAD (15%), [sub_y..h] subtitles (15%)
-                let (amp_h, sub_y, sub_h) = if mode == 2 {
-                    let a = (h * 0.70).floor();
-                    let v = (h * 0.15).floor();
-                    (a, a + v, h - a - v)
-                } else {
-                    let a = (h * 0.75).floor();
-                    (a, a, h - a)
-                };
+                // Zone layout: amplitude (70%), speech (15%), subtitles (15%)
+                let amp_h = (h * 0.70).floor();
+                let vad_h = (h * 0.15).floor();
+                let (sub_y, sub_h) = (amp_h + vad_h, h - amp_h - vad_h);
 
                 // Thin separator lines between zones
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
@@ -2023,11 +1914,9 @@ impl ObjectImpl for GSubtitlerWindow {
                 cr.move_to(0.0, amp_h + 0.5);
                 cr.line_to(w, amp_h + 0.5);
                 let _ = cr.stroke();
-                if mode == 2 {
-                    cr.move_to(0.0, sub_y + 0.5);
-                    cr.line_to(w, sub_y + 0.5);
-                    let _ = cr.stroke();
-                }
+                cr.move_to(0.0, sub_y + 0.5);
+                cr.line_to(w, sub_y + 0.5);
+                let _ = cr.stroke();
 
                 let start_ms = scroll;
                 let end_ms = scroll + window_ms;
@@ -2234,18 +2123,7 @@ impl ObjectImpl for GSubtitlerWindow {
             let window_weak = obj.downgrade();
             btn.connect_clicked(move |_| {
                 if let Some(window) = window_weak.upgrade() {
-                    let imp = window.imp();
-                    let video_path = imp.current_video_path_thumb.borrow().clone();
-                    if let Some(path_str) = video_path {
-                        // Auto-switch to Sync+VAD Silero mode when analysis starts
-                        if imp.sync_mode.get() == 0 {
-                            imp.sync_mode.set(2);
-                            if let Some(ref radio) = *imp.sync_mode_vad_radio.borrow() {
-                                radio.set_active(true);
-                            }
-                        }
-                        window.start_waveform_extraction(std::path::PathBuf::from(path_str));
-                    }
+                    window.start_audio_analysis();
                 }
             });
             self.waveform_analyze_btn.replace(Some(btn));
@@ -2269,11 +2147,23 @@ impl ObjectImpl for GSubtitlerWindow {
             let waveform_area_spinner = self.waveform_area_spinner.borrow().clone();
             let waveform_analyze_btn = self.waveform_analyze_btn.borrow().clone();
             let waveform_indicator_state = Rc::new(Cell::new(255u8)); // 255=uninit, 0=idle, 1=loading, 2=done
-            let vad_analysis_done = Rc::clone(&self.vad_analysis_done);
-            let auto_sync_list = self.auto_sync_list.borrow().clone();
+            let waveform_zoom_box = builder.object::<gtk::Box>("waveform_zoom_box");
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
+                    // The video was closed: nothing to show about its sound
+                    if waveform_indicator_state.replace(255) != 255 {
+                        let widgets: [Option<gtk::Widget>; 5] = [
+                            waveform_spinner.clone().map(|w| w.upcast()),
+                            waveform_done_icon.clone().map(|w| w.upcast()),
+                            waveform_area_spinner.clone().map(|w| w.upcast()),
+                            waveform_analyze_btn.clone().map(|w| w.upcast()),
+                            waveform_zoom_box.clone().map(|w| w.upcast()),
+                        ];
+                        for w in widgets.iter().flatten() {
+                            w.set_visible(false);
+                        }
+                    }
                     return glib::ControlFlow::Continue;
                 }
 
@@ -2342,19 +2232,8 @@ impl ObjectImpl for GSubtitlerWindow {
                     let loading = waveform_loading.load(Ordering::Relaxed);
                     let has_data = waveform_data.lock().unwrap().is_some();
                     let new_state: u8 = if loading { 1 } else if has_data { 2 } else { 0 };
-                    if new_state != waveform_indicator_state.get() {
-                        waveform_indicator_state.set(new_state);
-                        // When analysis just completed, enable indicators switch + compute scores
-                        if new_state == 2 {
-                            vad_analysis_done.set(true);
-                            if let Some(ref list) = auto_sync_list {
-                                list.set_sensitive(true);
-                            }
-                            if let Some(w) = window_weak.upgrade() {
-                                w.compute_vad_scores();
-                                w.wake_waveform();
-                            }
-                        }
+                    let old_state = waveform_indicator_state.replace(new_state);
+                    if new_state != old_state {
                         if let Some(ref s) = waveform_spinner {
                             s.set_visible(new_state == 1);
                         }
@@ -2366,6 +2245,19 @@ impl ObjectImpl for GSubtitlerWindow {
                         }
                         if let Some(ref btn) = waveform_analyze_btn {
                             btn.set_visible(new_state == 0);
+                        }
+                        if let Some(ref b) = waveform_zoom_box {
+                            b.set_visible(new_state == 2);
+                        }
+                    }
+                    if let Some(w) = window_weak.upgrade() {
+                        // An analysis can fail before the timer sees it running
+                        let waiting = w.imp().auto_sync_stage.get() == super::auto_sync::AutoSyncStage::Analyzing;
+                        if (new_state != old_state || waiting) && new_state != 1 {
+                            w.on_audio_analysis_ended(new_state == 2);
+                        }
+                        if new_state == 0 && duration > 0.0 {
+                            w.auto_analyze_if_wanted();
                         }
                     }
                 }
@@ -2592,7 +2484,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 // (name, label, tooltip, mode)
                 const ROWS: [[(&str, &str, &str, u8); 2]; 3] = [
                     [
-                        ("all", "All Errors", "Highlight all QC issues", 0),
+                        ("all", "All Errors", "Lines with any error", 0),
                         ("overlaps", "Overlaps", "Overlapping subs or gaps shorter than 80 ms", 1),
                     ],
                     [
@@ -2668,9 +2560,13 @@ impl ObjectImpl for GSubtitlerWindow {
                 // Pri otvaranju panela uvek kreni od "All Errors".
                 if let Some(ref revealer) = *self.qc_filter_revealer.borrow() {
                     let select_all = select_all.clone();
+                    let window_weak = obj.downgrade();
                     revealer.connect_reveal_child_notify(move |r| {
                         if r.reveals_child() {
                             select_all();
+                        }
+                        if let Some(w) = window_weak.upgrade() {
+                            w.show_only_errors(r.reveals_child());
                         }
                     });
                 }
