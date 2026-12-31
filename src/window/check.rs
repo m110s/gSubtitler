@@ -83,6 +83,8 @@ impl GSubtitlerWindow {
         }
         let Some(spot) = imp.check_spots.borrow().get(i).copied() else { return };
         self.stop_check(false);
+        // Stays large for the other spots; F9 or a double click makes it small again
+        self.set_large_video(true);
         // Heard where it is, not at the playhead
         self.clear_add_button();
         self.select_subtitle_row(spot.line as i32);

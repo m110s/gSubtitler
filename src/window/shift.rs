@@ -57,8 +57,6 @@ impl GSubtitlerWindow {
         );
         self.update_line_shifts(None);
         if let Some(wide) = self.wide() {
-            let by = shift.map(|ms| format!(" {}", super::auto_sync::seconds(ms))).unwrap_or_default();
-            wide.shift_label.set_label(&format!("All lines{by}"));
             wide.shift_label.set_tooltip_text(Some(&text));
         }
         if let Some(ref row) = *imp.shift_row.borrow() {

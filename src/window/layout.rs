@@ -6,9 +6,9 @@
 //!
 //! ```text
 //! header:  Logs Rename | Open Video, Open Subtitle | Undo Redo    title    QC, Find, Save, menu
-//! center:  the lines, or the search for subtitles   | video + controls + panel (Sync, QC)
-//! bottom:  map of the film, waveform, one row with the tools and the manual sync
-//! footer:  lines, line ending, encoding, audio analysis                      codec, decoder
+//! center:  encoding, shift; the lines, or the search | video + controls + panel (Sync, QC)
+//! bottom:  map of the film, waveform, one row with the zoom, sync points and height
+//! footer:  lines, line ending                 codec, decoder, audio analysis
 //! ```
 
 use adw::prelude::*;
@@ -27,7 +27,7 @@ pub struct Wide {
     /// "sync" or "qc"
     panel: adw::ViewStack,
     enlarge_btn: gtk::Button,
-    /// "All lines −1.4 s" next to the shift buttons
+    /// "All lines" next to the shift buttons; the tooltip tells how far they are
     pub(super) shift_label: gtk::Label,
 }
 
@@ -35,7 +35,7 @@ pub struct Wide {
 pub(super) fn min_size(layout: crate::settings::WindowLayout) -> (i32, i32) {
     match layout {
         crate::settings::WindowLayout::VideoCenter => (1500, 900),
-        crate::settings::WindowLayout::SubtitlesCenter => (1300, 860),
+        crate::settings::WindowLayout::SubtitlesCenter => (1000, 860),
     }
 }
 
@@ -90,12 +90,12 @@ impl GSubtitlerWindow {
     pub(super) fn build_wide_layout(&self, b: &gtk::Builder) -> gtk::Widget {
         let toasts = get::<adw::ToastOverlay>(b, "toast_overlay");
         let header = self.wide_header(b);
-        let center = wide_center(b);
+        let (center, shift_label) = wide_center(b);
         let (panel, panel_box) = wide_panel(b);
         let (controls, enlarge_btn) = wide_controls(b);
         let video = take(get::<gtk::Overlay>(b, "video_overlay"));
         let area = WideArea::new(&center, &video, &controls, &panel_box);
-        let (bottom, shift_label) = wide_bottom(b);
+        let bottom = wide_bottom(b);
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&area);
@@ -125,7 +125,14 @@ impl GSubtitlerWindow {
                 win.toggle_large_video();
             }
         });
-        get::<gtk::GLArea>(b, "gl_area").add_controller(double);
+        let gl_area = get::<gtk::GLArea>(b, "gl_area");
+        gl_area.add_controller(double);
+        let weak = self.downgrade();
+        gl_area.connect_resize(move |_, _, _| {
+            if let Some(win) = weak.upgrade() {
+                win.apply_sub_scale();
+            }
+        });
 
         self.connect_qc_tab(b, &panel);
         self.connect_find_action(b, &center);
@@ -241,14 +248,16 @@ impl GSubtitlerWindow {
         list.connect_row_selected(move |_, row| {
             let (Some(win), Some(row)) = (weak.upgrade(), row) else { return };
             let mode = CHECKS.get(row.index() as usize - (row.index() > 0) as usize);
-            let mode = if row.index() == 0 { 0 } else { mode.map_or(0, |c| c.1) };
+            let mode = if row.index() == 0 { 0 } else { mode.map_or(0, |c| c.mode) };
             if win.imp().qc_filter_mode.replace(mode) != mode {
                 win.run_qc_checks();
             }
         });
-        // Number of all errors, next to Fix All
-        if let Some(count) = list.row_at_index(0).and_then(|r| find_label(r.upcast_ref(), "qc-count")) {
-            self.imp().qc_filter_count_labels.borrow_mut().push((0, count));
+        // Number of errors, next to each button
+        for (i, mode) in std::iter::once(0).chain(CHECKS.map(|c| c.mode)).enumerate() {
+            if let Some(count) = list.row_at_index(i as i32).and_then(|r| find_label(r.upcast_ref(), "qc-count")) {
+                self.imp().qc_filter_count_labels.borrow_mut().push((mode, count));
+            }
         }
     }
 
@@ -290,15 +299,18 @@ impl GSubtitlerWindow {
         self.wide().is_some()
     }
 
-    pub(super) fn has_enlarged_video(&self) -> bool {
+    pub(crate) fn has_enlarged_video(&self) -> bool {
         self.wide().is_some_and(|w| w.area.is_enlarged())
     }
 
     /// The text over a small video would be too small to read.
     pub(super) fn apply_sub_scale(&self) {
-        let Some(wide) = self.wide() else { return };
+        if self.wide().is_none() {
+            return;
+        }
         let scale = f64::from(crate::settings::SETTINGS.lock().unwrap().sub_scale) / 100.0;
-        let scale = if wide.area.is_enlarged() { scale } else { scale * SMALL_VIDEO_TEXT };
+        let height = self.imp().gl_area.borrow().as_ref().map_or(0, |a| a.height());
+        let scale = scale * text_scale(height);
         if let Ok(p) = self.imp().player.try_borrow() {
             p.set_property_string("sub-scale", &format!("{scale:.2}"));
         }
@@ -357,7 +369,6 @@ impl GSubtitlerWindow {
             wide.panel.set_visible_child_name("sync");
         }
         wide.area.set_enlarged(on);
-        self.apply_sub_scale();
         self.each_line_box(None, |_, line| {
             let mut part = line.first_child();
             while let Some(p) = part {
@@ -383,17 +394,36 @@ const ENLARGE_TIP: &str = "Enlarge Video (F9 or double-click on it)";
 
 /// Labels of a row that make room for the text while the video is large.
 pub(super) const SMALL_VIDEO_ONLY: &str = "small-video-only";
-/// Size of the subtitle over the small video, times the one from Preferences.
-const SMALL_VIDEO_TEXT: f64 = 1.7;
 
-/// Row of `window.ui` and its filter (`qc_filter_mode`).
-const CHECKS: [(&str, u8); 6] = [
-    ("overlap_status_row", 1),
-    ("char_count_status_row", 3),
-    ("line_count_status_row", 2),
-    ("min_duration_status_row", 4),
-    ("max_duration_status_row", 5),
-    ("invalid_ts_status_row", 6),
+/// Size of the subtitle over a video of this height, times the one from Preferences.
+fn text_scale(video_height: i32) -> f64 {
+    const SMALL: (f64, f64) = (235.0, 1.7);
+    const LARGE: f64 = 500.0;
+    let part = ((LARGE - f64::from(video_height)) / (LARGE - SMALL.0)).clamp(0.0, 1.0);
+    1.0 + part * (SMALL.1 - 1.0)
+}
+
+/// A row of the QC card, made of the parts of a row of `window.ui`.
+struct Check {
+    title: &'static str,
+    row: &'static str,
+    icon: &'static str,
+    fix: &'static str,
+    /// Its filter (`qc_filter_mode`).
+    mode: u8,
+}
+
+const fn check(title: &'static str, row: &'static str, icon: &'static str, fix: &'static str, mode: u8) -> Check {
+    Check { title, row, icon, fix, mode }
+}
+
+const CHECKS: [Check; 6] = [
+    check("Overlaps and gaps", "overlap_status_row", "overlap_status_icon", "fix_overlap_button", 1),
+    check("Characters per line", "char_count_status_row", "char_count_status_icon", "fix_char_count_button", 3),
+    check("Lines per subtitle", "line_count_status_row", "line_count_status_icon", "fix_line_count_button", 2),
+    check("Minimum duration", "min_duration_status_row", "min_duration_status_icon", "fix_min_duration_button", 4),
+    check("Maximum duration", "max_duration_status_row", "max_duration_status_icon", "fix_max_duration_button", 5),
+    check("Valid timestamps", "invalid_ts_status_row", "invalid_ts_status_icon", "fix_invalid_ts_button", 6),
 ];
 
 fn find_label(w: &gtk::Widget, name: &str) -> Option<gtk::Label> {
@@ -410,11 +440,42 @@ fn find_label(w: &gtk::Widget, name: &str) -> Option<gtk::Label> {
     None
 }
 
+/// Above the lines, what changes all of them: the encoding and the shift.
+fn wide_lines_bar(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
+    let encoding = take(get::<gtk::MenuButton>(b, "encoding_button"));
+    encoding.set_css_classes(&[]);
+    encoding.set_direction(gtk::ArrowType::Down);
+    // Always there; without a subtitle it cannot be pressed (encoding_menu.rs)
+    encoding.set_visible(true);
+    encoding.set_sensitive(false);
+    encoding.set_label("—");
+
+    let shift = get::<gtk::Button>(b, "shift_back_1s").parent().and_downcast::<gtk::Box>().unwrap();
+    let shift = take(shift);
+    margins(&shift, 0, 0, 0);
+    shift.set_spacing(4);
+    shift.set_valign(gtk::Align::Center);
+    let shift_label = gtk::Label::builder().label("All lines").hexpand(true).xalign(1.0).build();
+
+    let bar = row(8);
+    margins(&bar, 10, 12, 0);
+    bar.append(&gtk::Label::new(Some("Encoding")));
+    bar.append(&encoding);
+    bar.append(&shift_label);
+    bar.append(&shift);
+    (bar, shift_label)
+}
+
 /// The lines and the search for subtitles, one at a time.
-fn wide_center(b: &gtk::Builder) -> gtk::Stack {
+fn wide_center(b: &gtk::Builder) -> (gtk::Stack, gtk::Label) {
     let lines = get::<gtk::Frame>(b, "subtitle_frame");
     get::<adw::ToolbarView>(b, "subtitle_toolbar").set_content(None::<&gtk::Widget>);
-    margins(&lines, 12, 12, 12);
+    margins(&lines, 10, 12, 12);
+    lines.set_vexpand(true);
+    let (bar, shift_label) = wide_lines_bar(b);
+    let lines_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    lines_page.append(&bar);
+    lines_page.append(&lines);
     // Left of the column with the shifts
     get::<gtk::Revealer>(b, "subtitle_jump_revealer").set_margin_end(88);
 
@@ -460,9 +521,9 @@ fn wide_center(b: &gtk::Builder) -> gtk::Stack {
     find.append(&download);
 
     let center = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
-    center.add_named(&lines, Some("lines"));
+    center.add_named(&lines_page, Some("lines"));
     center.add_named(&find, Some("find"));
-    center
+    (center, shift_label)
 }
 
 /// Sync and QC under the video.
@@ -495,8 +556,17 @@ fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box) {
         .selection_mode(gtk::SelectionMode::Single)
         .css_classes(["boxed-list", "qc-checks"])
         .build();
-    let all = adw::ActionRow::builder().title("All errors").tooltip_text("Lines with any error").build();
-    let count = gtk::Label::builder().name("qc-count").css_classes(["error", "numeric"]).visible(false).build();
+    // Every row: icon, name, number of errors, button; all buttons have one size
+    let add_row = |title: &str, icon: &gtk::Image, fix: &gtk::Button| {
+        let row = adw::ActionRow::builder().title(title).build();
+        let count = gtk::Label::builder().name("qc-count").css_classes(["error", "numeric"]).visible(false).build();
+        fix.set_width_request(76);
+        row.add_prefix(icon);
+        row.add_suffix(&count);
+        row.add_suffix(fix);
+        checks.append(&row);
+        row
+    };
     let fix_all = gtk::Button::builder()
         .label("Fix All")
         .action_name("win.fix-all")
@@ -504,13 +574,17 @@ fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box) {
         .valign(gtk::Align::Center)
         .css_classes(["suggested-action", "soft"])
         .build();
-    all.add_suffix(&count);
-    all.add_suffix(&fix_all);
-    checks.append(&all);
-    for (id, _) in CHECKS {
-        let row = take(get::<adw::ActionRow>(b, id));
-        row.set_selectable(true);
-        checks.append(&row);
+    let all = add_row("All errors", &gtk::Image::from_icon_name("gsubtitler-qc-symbolic"), &fix_all);
+    all.set_tooltip_text(Some("Lines with any error"));
+    for check in CHECKS {
+        let old = get::<adw::ActionRow>(b, check.row);
+        let (icon, fix) = (get::<gtk::Image>(b, check.icon), get::<gtk::Button>(b, check.fix));
+        old.remove(&icon);
+        old.remove(&fix);
+        fix.remove_css_class("analyze-audio-btn");
+        let new = add_row(check.title, &icon, &fix);
+        // "All subs ≤ 6s": the limit from Preferences
+        old.bind_property("title", &new, "tooltip-text").sync_create().build();
     }
     stack.add_titled_with_icon(&page(&[checks.upcast_ref()]), Some("qc"), "QC", "gsubtitler-qc-symbolic");
 
@@ -561,8 +635,8 @@ fn wide_controls(b: &gtk::Builder) -> (gtk::Box, gtk::Button) {
     (controls, enlarge)
 }
 
-/// Map of the film, waveform and one row of tools: zoom | shift | sync points | height.
-fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
+/// Map of the film, waveform and one row of tools: zoom | sync points | height.
+fn wide_bottom(b: &gtk::Builder) -> gtk::Box {
     let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wide-bottom"]).build();
     let map = get::<gtk::DrawingArea>(b, "film_map").parent().and_downcast::<gtk::Frame>().unwrap();
     margins(&map, 10, 12, 8);
@@ -573,18 +647,6 @@ fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
     let tools = take(tools);
     let next = take(get::<gtk::Button>(b, "next_mismatch_btn"));
     next.set_hexpand(false);
-
-    let shift = get::<gtk::Button>(b, "shift_back_1s").parent().and_downcast::<gtk::Box>().unwrap();
-    let shift = take(shift);
-    margins(&shift, 0, 0, 0);
-    shift.set_spacing(4);
-    shift.set_valign(gtk::Align::Center);
-    let shift_label = gtk::Label::builder()
-        .label("All lines")
-        .width_chars(16)
-        .xalign(1.0)
-        .css_classes(["numeric"])
-        .build();
 
     // Title and explanation of the Manual sync card
     let points_row = get::<adw::ActionRow>(b, "manual_sync_row");
@@ -603,9 +665,6 @@ fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
     let middle = row(8);
     middle.set_hexpand(true);
     middle.set_margin_start(12);
-    middle.append(&shift_label);
-    middle.append(&shift);
-    middle.append(&separator());
     middle.append(&points);
     for btn in [&clear, &apply] {
         btn.set_hexpand(false);
@@ -619,7 +678,7 @@ fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
     get::<gtk::Scale>(b, "waveform_zoom_scale").set_width_request(120);
     margins(&tools, 4, 12, 8);
     bottom.append(&tools);
-    (bottom, shift_label)
+    bottom
 }
 
 fn wide_footer(b: &gtk::Builder) -> gtk::Box {
@@ -630,7 +689,6 @@ fn wide_footer(b: &gtk::Builder) -> gtk::Box {
     count.set_width_chars(13);
     footer.append(&count);
     footer.append(&take(get::<gtk::Label>(b, "subtitle_line_ending_label")));
-    footer.append(&take(get::<gtk::MenuButton>(b, "encoding_button")));
 
     // Right half (messages come in the middle): the video, then Files › Audio analysis
     // of the classic sidebar. Fixed widths, so the progress moves nothing.

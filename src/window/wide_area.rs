@@ -1,31 +1,92 @@
-//! Upper part of the "Subtitles in the center" layout: the list on the left, a column
-//! with the video, its controls and the panel (Sync, QC) on the right.
+//! Upper part of the "Subtitles in the center" layout: the list, the panel (Sync, QC)
+//! and the video with its controls.
 //!
 //! One widget places them all, so "Enlarge Video" only changes sizes: the video never
 //! moves to another container (its GtkGLArea would lose the picture) and the window can
 //! still be made smaller.
+//!
+//! The list gets the width its lines need and no more; the rest goes to the video. In a
+//! wide window (maximized) the panel stands between them instead of under the video.
 
 use adw::prelude::*;
 use gtk::glib;
 use gtk::subclass::prelude::*;
 use std::cell::{Cell, OnceCell};
 
-/// Width of the column with the video.
+/// Width of the column with the video in the smallest window.
 pub(super) const COLUMN: i32 = 440;
-/// The list never gets narrower than this, no matter how large the video is.
-const LIST_MIN: i32 = 480;
-/// What the panel keeps in a low window.
+/// Width of the list next to an enlarged video (rows without the end and the duration).
+const LIST_MIN: i32 = 520;
+/// Width of the panel beside the video.
+const PANEL_WIDTH: i32 = 340;
+/// Its top is in line with the top of the video.
+const PANEL_TOP: i32 = 10;
+/// Height that shows the whole panel, and what it keeps in a low window.
+const PANEL_FULL: i32 = 326;
 const PANEL_MIN: i32 = 180;
 /// Margin and border of the video (`.video-drop-area`), both sides together.
 const VIDEO_FRAME: i32 = 30;
+/// Lines up to 45 characters (the most in Preferences › QC) stand in one piece.
+const SAMPLE_LINE: &str = "Go back to the house, my friend, and stay put";
 
 fn video_height(column: i32) -> i32 {
     (column - VIDEO_FRAME) * 9 / 16 + VIDEO_FRAME
 }
 
 /// Width of the column in which a 16:9 video fills `height`.
-fn enlarged_column(width: i32, height: i32) -> i32 {
-    ((height - VIDEO_FRAME) * 16 / 9 + VIDEO_FRAME).min(width - LIST_MIN).max(COLUMN)
+fn column_for(height: i32) -> i32 {
+    (height - VIDEO_FRAME) * 16 / 9 + VIDEO_FRAME
+}
+
+/// Where the parts go: x, y, width, height.
+type Place = (i32, i32, i32, i32);
+
+#[derive(Debug, PartialEq, Eq)]
+struct Places {
+    /// Width of the list, which starts at 0 and takes all the height.
+    list: i32,
+    panel: Place,
+    video: Place,
+    controls: Place,
+}
+
+/// `fit` = width the lines need.
+fn places(width: i32, height: i32, fit: i32, controls: i32, enlarged: bool) -> Places {
+    let above_controls = height - controls;
+    if enlarged {
+        let column = column_for(above_controls).min(width - LIST_MIN).max(COLUMN);
+        let x = width - column;
+        return Places {
+            list: x,
+            panel: (x, height, column, 0),
+            video: (x, 0, column, above_controls),
+            controls: (x, above_controls, column, controls),
+        };
+    }
+    // Height left for the video over the panel. Beside the panel it gets all of it, as
+    // soon as the picture (16:9) is not smaller there.
+    let tallest = (above_controls - PANEL_FULL).max(video_height(COLUMN));
+    let under = (width - fit).max(COLUMN);
+    let beside = (width - fit - PANEL_WIDTH).min(column_for(above_controls));
+    if beside >= column_for(tallest).min(under) {
+        let x = width - beside;
+        let video_h = above_controls.min(beside);
+        return Places {
+            list: x - PANEL_WIDTH,
+            panel: (x - PANEL_WIDTH, PANEL_TOP, PANEL_WIDTH, height - PANEL_TOP),
+            video: (x, 0, beside, video_h),
+            controls: (x, video_h, beside, controls),
+        };
+    }
+    let x = width - under;
+    let video_h = video_height(under).min(tallest);
+    let below = video_h + controls;
+    Places {
+        list: x,
+        panel: (x, below, under, height - below),
+        video: (x, 0, under, video_h),
+        controls: (x, video_h, under, controls),
+    }
 }
 
 mod imp {
@@ -57,7 +118,8 @@ mod imp {
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let Some([_, _, _, controls, _]) = self.parts.get() else { return (0, 0, -1, -1) };
             if orientation == gtk::Orientation::Horizontal {
-                (LIST_MIN + COLUMN, 1000 + COLUMN, -1, -1)
+                let min = self.obj().fit_width() + COLUMN;
+                (min, min, -1, -1)
             } else {
                 let controls = controls.measure(gtk::Orientation::Vertical, COLUMN).1;
                 let min = video_height(COLUMN) + controls + PANEL_MIN;
@@ -68,14 +130,8 @@ mod imp {
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let Some([list, back, video, controls, panel]) = self.parts.get() else { return };
             let controls_h = controls.measure(gtk::Orientation::Vertical, COLUMN).1;
-            let (column, video_h) = if self.enlarged.get() {
-                let video_h = height - controls_h;
-                (enlarged_column(width, video_h), video_h)
-            } else {
-                (COLUMN, video_height(COLUMN))
-            };
-            let x = width - column;
-            let place = |w: &gtk::Widget, x: i32, y: i32, width: i32, height: i32| {
+            let to = places(width, height, self.obj().fit_width(), controls_h, self.enlarged.get());
+            let place = |w: &gtk::Widget, (x, y, width, height): Place| {
                 if w.should_layout() {
                     // GTK wants the size asked for before it is given
                     w.measure(gtk::Orientation::Horizontal, -1);
@@ -83,11 +139,11 @@ mod imp {
                     w.size_allocate(&gtk::Allocation::new(x, y, width, height), -1);
                 }
             };
-            place(list, 0, 0, x, height);
-            place(back, x, 0, column, height);
-            place(video, x, 0, column, video_h);
-            place(controls, x, video_h, column, controls_h);
-            place(panel, x, video_h + controls_h, column, height - video_h - controls_h);
+            place(list, (0, 0, to.list, height));
+            place(back, (to.list, 0, width - to.list, height));
+            place(video, to.video);
+            place(controls, to.controls);
+            place(panel, to.panel);
         }
     }
 }
@@ -111,6 +167,18 @@ impl WideArea {
         area
     }
 
+    /// Width in which a line of the usual length stands in one piece, in the font in
+    /// use: margins, colour bar, number, times, text, shift (`line_box`).
+    fn fit_width(&self) -> i32 {
+        /// Times and duration (`width_chars` in `line_box`).
+        const DIGITS: i32 = 11 + 13 + 7;
+        const GAPS: i32 = 24 + 2 + 24 + 4 + 7 * 8;
+        let metrics = self.pango_context().metrics(None, None);
+        let digit = metrics.approximate_digit_width().max(metrics.approximate_char_width());
+        let text = |s: &str| self.create_pango_layout(Some(s)).pixel_size().0;
+        GAPS + DIGITS * digit / gtk::pango::SCALE + text("0000") + text(SAMPLE_LINE) + text("+00.0 s")
+    }
+
     pub fn is_enlarged(&self) -> bool {
         self.imp().enlarged.get()
     }
@@ -129,13 +197,45 @@ impl WideArea {
 mod tests {
     use super::*;
 
+    const CONTROLS: i32 = 75;
+
     #[test]
     fn enlarged_video_leaves_room_for_the_list() {
+        let column = |w, h| places(w, h + CONTROLS, 650, CONTROLS, true).video.2;
         // 16:9 fills the height
-        assert_eq!(enlarged_column(1700, 570), 960 + VIDEO_FRAME);
+        assert_eq!(column(1700, 570), 960 + VIDEO_FRAME);
         // A narrow window: the list keeps its width
-        assert_eq!(enlarged_column(1200, 700), 1200 - LIST_MIN);
+        assert_eq!(column(1200, 700), 1200 - LIST_MIN);
         // Never smaller than the normal column
-        assert_eq!(enlarged_column(1200, 200), COLUMN);
+        assert_eq!(column(1200, 200), COLUMN);
+    }
+
+    #[test]
+    fn list_gets_what_its_lines_need() {
+        let at = |w, h| places(w, h, 650, CONTROLS, false);
+        // The smallest window
+        let p = at(650 + COLUMN, 662);
+        assert_eq!((p.list, p.video.2), (650, COLUMN));
+        // A little wider: the video grows, the panel stays under it
+        let p = at(1150, 662);
+        assert_eq!((p.list, p.video.2, p.panel.0), (650, 500, 650));
+        // Maximized: list, panel, video
+        let p = at(1920, 700);
+        assert_eq!((p.list, p.panel, p.video.2), (650, (650, PANEL_TOP, PANEL_WIDTH, 700 - PANEL_TOP), 930));
+    }
+
+    #[test]
+    fn parts_stay_inside() {
+        for w in (1090..3900).step_by(37) {
+            for h in (520..1900).step_by(41) {
+                for enlarged in [false, true] {
+                    let p = places(w, h, 650, CONTROLS, enlarged);
+                    assert!(p.list >= LIST_MIN, "{w}x{h}: {p:?}");
+                    for (x, y, pw, ph) in [p.panel, p.video, p.controls] {
+                        assert!(x >= p.list && x + pw <= w && y + ph <= h && ph >= 0, "{w}x{h}: {p:?}");
+                    }
+                }
+            }
+        }
     }
 }

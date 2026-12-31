@@ -1,5 +1,5 @@
 //! Encoding of the loaded subtitle: Files › Subtitle encoding in the sidebar, and the button in
-//! the footer of the subtitle panel. Choosing another one reads the file again with it.
+//! the footer of the subtitle panel (above the lines in the other layout). Choosing another one reads the file again with it.
 
 use adw::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
@@ -126,9 +126,13 @@ impl GSubtitlerWindow {
         let label = catalog::encoding_short_label(&imp.subtitle_encoding.borrow());
         let tooltip = format!("{detected}\n\nChoose another one if letters look wrong");
         if let Some(ref button) = *imp.encoding_button.borrow() {
-            button.set_visible(loaded);
-            button.set_label(&label);
-            button.set_tooltip_text(Some(&tooltip));
+            if self.wide().is_some() {
+                button.set_sensitive(loaded);
+            } else {
+                button.set_visible(loaded);
+            }
+            button.set_label(if loaded { &label } else { "—" });
+            button.set_tooltip_text(loaded.then_some(tooltip.as_str()));
         }
         self.show_encoding_in_row();
         if let Some(ref row) = *imp.encoding_row.borrow() {

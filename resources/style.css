@@ -420,7 +420,7 @@ button.soft.suggested-action:disabled {
     color: var(--accent-color);
 }
 
-/* All checks are seen without scrolling */
+/* All checks are seen without scrolling; every button has the same size and place */
 .qc-checks > row > box.header {
     min-height: 32px;
 }
@@ -431,11 +431,16 @@ button.soft.suggested-action:disabled {
 }
 
 .qc-checks > row > box.header > .suffixes > button {
-    min-height: 0;
-    margin-top: 1px;
-    margin-bottom: 1px;
-    padding-top: 2px;
-    padding-bottom: 2px;
+    min-height: 26px;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding: 0 8px;
+    border-radius: 6px;
+}
+
+/* Neutral, so the buttons stand out on the chosen row too */
+.qc-checks > row:selected {
+    background-color: alpha(currentColor, 0.07);
 }
 
 .osub-search-box.one-line {
