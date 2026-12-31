@@ -280,9 +280,7 @@ impl GSubtitlerWindow {
     pub(crate) fn on_audio_analysis_ended(&self, done: bool) {
         let imp = self.imp();
         if done {
-            imp.vad_analysis_done.set(true);
             self.update_speech_map();
-            self.compute_vad_scores();
             self.wake_waveform();
         } else if let Some(error) = imp.waveform_error.lock().unwrap().take() {
             self.show_toast(&format!("Audio analysis failed: {error}"));
@@ -441,7 +439,7 @@ impl GSubtitlerWindow {
         self.update_sync_ui();
         self.mark_subtitle_modified("Auto Sync");
         // Redraws every row and runs the quality checks
-        self.compute_vad_scores();
+        self.refresh_all_lines();
         self.show_undo_toast(&if removed > 0 {
             format!("{title}, {removed} line{} removed", plural(removed))
         } else {

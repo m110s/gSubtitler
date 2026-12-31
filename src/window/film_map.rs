@@ -223,6 +223,7 @@ impl GSubtitlerWindow {
             btn.set_sensitive(fit.contains(&Fit::Off));
         }
         imp.line_fit.replace(fit);
+        self.update_fit_bars();
         self.queue_waveform_draw();
     }
 

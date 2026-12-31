@@ -277,29 +277,18 @@ tooltip {
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
 }
 
-/* ========== VAD alignment indicators ========== */
-.vad-indicator {
+/* ========== Bars in the subtitle list ========== */
+.fit-bar {
     min-width: 4px;
     border-radius: 2px;
     margin: 4px 4px 4px 0;
     background-color: transparent;
 }
 
-.vad-good {
-    background-color: @success_color;
-}
-
-.vad-partial {
-    background-color: #f5c211;
-}
-
-.vad-miss {
-    background-color: @error_color;
-}
-
-.vad-unknown {
-    background-color: alpha(currentColor, 0.2);
-}
+/* The colours of the film map and the waveform: fit_color() in waveform_view.rs */
+.fit-good { background-color: rgb(51, 168, 84); }
+.fit-off { background-color: rgb(224, 71, 56); }
+.fit-unsure { background-color: rgb(140, 140, 153); }
 
 /* Video status bar: decoder badge ("VAAPI" success / "SW" warning boja) */
 .hwdec-badge {

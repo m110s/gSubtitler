@@ -42,7 +42,7 @@ impl GSubtitlerWindow {
         self.write_temp_and_reload_mpv();
         self.mark_subtitle_modified("Fix All");
         // Redraws every row and runs the checks
-        self.compute_vad_scores();
+        self.refresh_all_lines();
         self.show_undo_toast(&result.message());
     }
 

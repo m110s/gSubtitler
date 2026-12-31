@@ -20,7 +20,7 @@ and OpenSubtitles.
   Encoding detection among the encodings you list (by default UTF-8, Windows-1250, Windows-1251
   and ISO-8859-2), with the original encoding and line endings kept on save.
 - **Audio waveform and speech detection** (Silero VAD, optional RNNoise denoising); a colored mark
-  on each subtitle shows how well its start matches the speech.
+  on each subtitle shows how well the text around it matches the speech.
 - **Automatic sync** from the speech in the audio — the shift is found as soon as a video and a subtitle
   are open (or it tells that no sync is needed), and *Apply Sync* applies the best of three results or
   the one you choose. A video that was open before does not have to be analyzed again:

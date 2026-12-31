@@ -170,12 +170,8 @@ pub struct GSubtitlerWindow {
     pub waveform_selected_idx: Rc<Cell<i32>>,             // -1 = none
     pub line_drag: Rc<Cell<Option<super::line_drag::LineDrag>>>,
     pub vad_segments: Arc<Mutex<Option<Vec<crate::waveform::VadSegment>>>>,
-    // VAD alignment scores per subtitle: 0=none, 1=good, 2=partial, 3=miss, 4=unknown
-    pub vad_scores: Rc<RefCell<Vec<u8>>>,
     // External subtitle track ID in mpv (for replace-on-sync)
     pub ext_sub_track_id: Cell<Option<i64>>,
-    // Whether VAD analysis has completed (shows colored indicators in subtitle list)
-    pub vad_analysis_done: Rc<Cell<bool>>,
     // Auto sync (VAD correlation + FPS detection)
     pub sync_to_audio_btn: RefCell<Option<gtk::Button>>,
     pub auto_sync_status_row: RefCell<Option<adw::ActionRow>>,
@@ -374,9 +370,7 @@ impl Default for GSubtitlerWindow {
             waveform_selected_idx: Rc::new(Cell::new(-1)),
             line_drag: Rc::new(Cell::new(None)),
             vad_segments: Arc::new(Mutex::new(None)),
-            vad_scores: Rc::new(RefCell::new(Vec::new())),
             ext_sub_track_id: Cell::new(None),
-            vad_analysis_done: Rc::new(Cell::new(false)),
             sync_to_audio_btn: RefCell::new(None),
             auto_sync_status_row: RefCell::new(None),
             auto_sync_status_icon: RefCell::new(None),

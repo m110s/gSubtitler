@@ -62,6 +62,21 @@ glib::wrapper! {
 /// What goes on after a file dialog.
 type Then = Box<dyn FnOnce(&GSubtitlerWindow)>;
 
+fn set_fit_class(bar: &impl IsA<gtk::Widget>, fit: Option<crate::autosync::Fit>) {
+    use crate::autosync::Fit;
+    for (class, on) in [
+        ("fit-good", fit == Some(Fit::Good)),
+        ("fit-off", fit == Some(Fit::Off)),
+        ("fit-unsure", fit == Some(Fit::Unsure)),
+    ] {
+        if on {
+            bar.add_css_class(class);
+        } else {
+            bar.remove_css_class(class);
+        }
+    }
+}
+
 impl GSubtitlerWindow {
     pub fn new(app: &adw::Application) -> Self {
         let settings = crate::settings::SETTINGS.lock().unwrap();
@@ -234,7 +249,6 @@ impl GSubtitlerWindow {
         // Reset waveform, sync mode, auto-sync, and clean up temp files
         self.cleanup_temp_subtitle();
         self.reset_waveform();
-        imp.vad_analysis_done.set(false);
         self.reset_auto_sync();
 
         // Reset volume tracking for new video
@@ -894,13 +908,13 @@ impl GSubtitlerWindow {
                     .margin_end(12)
                     .build();
 
-                // VAD indicator — always 4px wide (matches refresh_subtitle_row)
-                let vad_indicator = gtk::Box::builder()
+                // Coloured once the list is complete (matches refresh_subtitle_row)
+                let fit_bar = gtk::Box::builder()
                     .width_request(4)
-                    .css_classes(["vad-indicator"])
+                    .css_classes(["fit-bar"])
                     .valign(gtk::Align::Fill)
                     .build();
-                row_box.append(&vad_indicator);
+                row_box.append(&fit_bar);
 
                 // Index
                 let index_label = gtk::Label::builder()
@@ -1017,7 +1031,7 @@ impl GSubtitlerWindow {
 
         // If a *different* video is about to be auto-loaded, the existing VAD analysis
         // belongs to the old video's audio and is invalid for the new pair. Drop it now
-        // so we don't briefly paint the new subtitle list with stale scores before the
+        // so we don't briefly paint the new subtitle list with stale colours before the
         // new video resets state.
         let will_load_new_video = !imp.auto_loading.get()
             && Self::find_matching_video(path)
@@ -1028,13 +1042,8 @@ impl GSubtitlerWindow {
                 })
                 .unwrap_or(false);
         if will_load_new_video {
-            imp.vad_analysis_done.set(false);
-            imp.vad_scores.borrow_mut().clear();
-        }
-
-        // If VAD analysis is still valid, keep it active for new subtitle
-        if imp.vad_analysis_done.get() {
-            self.compute_vad_scores();
+            imp.speech_map.replace(None);
+            self.update_line_fit();
         }
 
         // Auto-load matching video (guard against recursion, skip if same video already loaded)
@@ -1190,7 +1199,6 @@ impl GSubtitlerWindow {
                 }
 
                 // Refresh the row in the list
-                window.rescore_lines();
                 window.refresh_subtitle_row(idx);
                 window.write_temp_and_reload_mpv();
                 window.mark_subtitle_modified("Edit Line");
@@ -1236,16 +1244,6 @@ impl GSubtitlerWindow {
                 }
             } else {
                 return;
-            }
-        }
-
-        // Keep VAD scores aligned with subtitle_entries — without this, the parallel
-        // Vec drifts and rows below the deleted line read wrong / out-of-bounds scores,
-        // wiping their colored indicator bar.
-        {
-            let mut scores = imp.vad_scores.borrow_mut();
-            if idx < scores.len() {
-                scores.remove(idx);
             }
         }
 
@@ -1427,30 +1425,15 @@ impl GSubtitlerWindow {
             .margin_end(12)
             .build();
 
-        // VAD indicator — always 4px wide, colored only when VAD mode active
-        let vad_indicator = gtk::Box::builder()
+        // How the subtitle fits the speech around this line; no colour before the analysis
+        let fit_bar = gtk::Box::builder()
             .width_request(4)
-            .css_classes(["vad-indicator"])
+            .css_classes(["fit-bar"])
             .valign(gtk::Align::Fill)
             .build();
-        let vad_score = imp.vad_scores.borrow().get(idx).copied().unwrap_or(0);
-        let show_colors = imp.vad_analysis_done.get()
-            && crate::settings::SETTINGS.lock().map(|s| s.show_subtitle_colors).unwrap_or(true);
-        let vad_class = if show_colors {
-            match vad_score {
-                1 => "vad-good",
-                2 => "vad-partial",
-                3 => "vad-miss",
-                4 => "vad-unknown",
-                _ => "",
-            }
-        } else {
-            ""
-        };
-        if !vad_class.is_empty() {
-            vad_indicator.add_css_class(vad_class);
-        }
-        row_box.append(&vad_indicator);
+        let show = crate::settings::SETTINGS.lock().unwrap().show_subtitle_colors;
+        set_fit_class(&fit_bar, imp.line_fit.borrow().get(idx).copied().filter(|_| show));
+        row_box.append(&fit_bar);
 
         let index_label = gtk::Label::builder()
             .label(&entry.index.to_string())
@@ -1898,7 +1881,7 @@ impl GSubtitlerWindow {
         self.write_temp_and_reload_mpv();
 
         self.update_sync_ui();
-        self.compute_vad_scores();
+        self.refresh_all_lines();
         self.mark_subtitle_modified("Manual Sync");
 
         self.show_undo_toast(&if points.len() == 1 {
@@ -1975,30 +1958,26 @@ impl GSubtitlerWindow {
         imp.temp_subtitle_path.replace(None);
     }
 
-    /// Compute VAD alignment score for each subtitle.
-    /// Score: 0=none, 1=good(<250ms), 2=partial(250-600ms), 3=miss(600-1500ms), 4=unknown(>1500ms)
-    pub fn compute_vad_scores(&self) {
-        self.rescore_lines();
-        self.refresh_all_vad_indicators();
-        self.run_qc_checks();
-    }
-
-    /// The scores alone, for callers that redraw only some rows.
-    fn rescore_lines(&self) {
-        let imp = self.imp();
-        let scores = match *imp.vad_segments.lock().unwrap() {
-            Some(ref vad) => {
-                crate::waveform::alignment_scores(imp.subtitle_entries.borrow().iter().map(|e| e.start_ms), vad)
-            }
-            None => Vec::new(),
-        };
-        imp.vad_scores.replace(scores);
-    }
-
-    fn refresh_all_vad_indicators(&self) {
+    /// Redraws every row of the list and runs the quality checks.
+    pub(super) fn refresh_all_lines(&self) {
         let count = self.imp().subtitle_entries.borrow().len();
         for i in 0..count {
             self.refresh_subtitle_row(i);
+        }
+        self.run_qc_checks();
+    }
+
+    /// The bars in the list, in the colours of the film map (`update_line_fit`).
+    pub(super) fn update_fit_bars(&self) {
+        let Some(list) = self.imp().subtitle_list_box.borrow().clone() else { return };
+        let show = crate::settings::SETTINGS.lock().unwrap().show_subtitle_colors;
+        let fit = self.imp().line_fit.borrow();
+        let mut i = 0;
+        while let Some(row) = list.row_at_index(i) {
+            if let Some(bar) = row.child().and_then(|c| c.first_child()) {
+                set_fit_class(&bar, fit.get(i as usize).copied().filter(|_| show));
+            }
+            i += 1;
         }
     }
 
@@ -2702,6 +2681,7 @@ impl GSubtitlerWindow {
 
     /// Preferences closed: lists from Preferences › Languages may have changed.
     pub fn on_preferences_closed(&self) {
+        self.update_fit_bars();
         self.update_languages_label();
     }
 

@@ -36,7 +36,7 @@ impl GSubtitlerWindow {
         }
         self.write_temp_and_reload_mpv();
         // Redraws every row and runs the quality checks
-        self.compute_vad_scores();
+        self.refresh_all_lines();
         self.mark_subtitle_modified(SHIFT_LABEL);
     }
 

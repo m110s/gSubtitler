@@ -82,7 +82,6 @@ impl GSubtitlerWindow {
 
         let old = imp.subtitle_entries.replace(r.entries.to_vec());
         imp.char_fix_applied.set(r.char_fix_applied);
-        self.rescore_lines();
         if old.len() == r.entries.len() {
             for (i, (a, b)) in old.iter().zip(r.entries.iter()).enumerate() {
                 if a != b {

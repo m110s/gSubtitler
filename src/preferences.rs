@@ -129,7 +129,7 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
 
     let colors_row = adw::SwitchRow::builder()
         .title("Subtitle alignment colors")
-        .subtitle("Show colored indicators in subtitle list after audio analysis")
+        .subtitle("Mark the lines in the list with the colors of the film map")
         .active(settings.show_subtitle_colors)
         .build();
 

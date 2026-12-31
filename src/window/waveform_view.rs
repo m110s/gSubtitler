@@ -24,7 +24,7 @@ const ZOOM_LEVELS: [(f64, &str); 8] = [
 /// Heights of the card for the toggles S, M and L.
 const HEIGHTS: [i32; 3] = [120, 180, 280];
 
-/// Colour of a line by how the subtitle fits around it.
+/// Colour of a line by how the subtitle fits around it (`.fit-*` in style.css for the list).
 pub(super) fn fit_color(fit: Option<Fit>) -> (f64, f64, f64) {
     match fit {
         Some(Fit::Good) => (0.20, 0.66, 0.33),
