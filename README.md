@@ -21,8 +21,9 @@ and OpenSubtitles.
   and ISO-8859-2), with the original encoding and line endings kept on save.
 - **Audio waveform and speech detection** (Silero VAD, optional RNNoise denoising); a colored mark
   on each subtitle shows how well its start matches the speech.
-- **Automatic sync** from the speech in the audio — *Sync to Audio* picks the best of three results
-  and applies it (or tells that no sync is needed); the others are one click away:
+- **Automatic sync** from the speech in the audio — the shift is found as soon as a video and a subtitle
+  are open (or it tells that no sync is needed), and *Apply Sync* applies the best of three results or
+  the one you choose. A video that was open before does not have to be analyzed again:
   - *Offset* — the whole subtitle is early or late by the same amount;
   - *Offset + FPS* — subtitles made for a different frame rate (e.g. 25 fps vs 23.976 fps);
   - *Piecewise* — subtitles that drift at ad breaks or cuts (e.g. HDTV subtitles on a WEB release).
@@ -37,7 +38,8 @@ and OpenSubtitles.
     picker for episodes and Latin/Cyrillic variants;
   - **OpenSubtitles** — search by title, season and episode plus the file hash; exact matches,
     human translations and the same release source as the video come first.
-- **Batch rename** of downloaded subtitles to the names of the episode video files.
+- **Batch rename** of downloaded subtitles to the names of the episode video files; the open video, its
+  sync and unsaved changes stay.
 - **Your languages and encodings** — *Preferences › Languages* holds ordered lists of subtitle
   languages (any ISO 639 language or BCP 47 tag) and encodings; the order decides the search,
   the sorting of results and the encoding detection.

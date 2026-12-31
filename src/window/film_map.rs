@@ -16,14 +16,6 @@ const EDGE: f64 = 12.0;
 /// The marks are above this, the lines below.
 const MARKS_H: f64 = 20.0;
 
-/// How much of the subtitle fits, in lines.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct FitShare {
-    pub good: usize,
-    pub off: usize,
-    pub all: usize,
-}
-
 impl GSubtitlerWindow {
     pub(super) fn setup_film_map(&self, builder: &gtk::Builder) {
         let imp = self.imp();
@@ -232,16 +224,6 @@ impl GSubtitlerWindow {
         }
         imp.line_fit.replace(fit);
         self.queue_waveform_draw();
-    }
-
-    /// `None` before the analysis.
-    pub(super) fn fit_share(&self) -> Option<FitShare> {
-        let fit = self.imp().line_fit.borrow();
-        (!fit.is_empty()).then(|| FitShare {
-            good: fit.iter().filter(|f| **f == Fit::Good).count(),
-            off: fit.iter().filter(|f| **f == Fit::Off).count(),
-            all: fit.len(),
-        })
     }
 
     /// To the start of the next part that does not fit, from the playhead on (or from the

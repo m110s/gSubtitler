@@ -1,6 +1,7 @@
 mod auto_sync;
 mod check;
 mod encoding_menu;
+mod files;
 mod film_map;
 mod imp;
 mod qc_actions;
@@ -53,6 +54,9 @@ glib::wrapper! {
         @implements gio::ActionGroup, gio::ActionMap, gtk::Accessible, gtk::Buildable,
                     gtk::ConstraintTarget, gtk::Native, gtk::Root, gtk::ShortcutManager;
 }
+
+/// What goes on after a file dialog.
+type Then = Box<dyn FnOnce(&GSubtitlerWindow)>;
 
 impl GSubtitlerWindow {
     pub fn new(app: &adw::Application) -> Self {
@@ -133,7 +137,7 @@ impl GSubtitlerWindow {
         let window_weak = self.downgrade();
         close_video_action.connect_activate(move |_, _| {
             if let Some(window) = window_weak.upgrade() {
-                window.close_video();
+                window.after_unsaved_changes(|w| w.close_video());
             }
         });
         self.add_action(&close_video_action);
@@ -175,7 +179,7 @@ impl GSubtitlerWindow {
                 if let Some(window) = window_weak.upgrade() {
                     if let Ok(file) = result {
                         if let Some(path) = file.path() {
-                            window.load_video(&path);
+                            window.open_video(path);
                         }
                     }
                 }
@@ -212,7 +216,7 @@ impl GSubtitlerWindow {
                 if let Some(window) = window_weak.upgrade() {
                     if let Ok(file) = result {
                         if let Some(path) = file.path() {
-                            window.load_subtitle(&path);
+                            window.open_subtitle(path);
                         }
                     }
                 }
@@ -654,8 +658,23 @@ impl GSubtitlerWindow {
                     Step::Speech(part) => progress.store(((part * 100.0) as u8).clamp(1, 99), Ordering::Relaxed),
                 }
             };
-            let result =
-                crate::waveform::run_analysis_with(&video_path, audio_stream, generation, &is_current, &on_step);
+            use gsubtitler_core::analysis_cache as cache;
+            let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
+            let key = cache::Key::new(&video_path, audio_stream, use_rnnoise);
+            let result = match key.as_ref().and_then(cache::load) {
+                Some(known) => {
+                    app_log!("[waveform] analysis #{} from the cache", generation);
+                    Ok(known)
+                }
+                None => {
+                    let r =
+                        crate::waveform::run_analysis_with(&video_path, audio_stream, generation, &is_current, &on_step);
+                    if let (Ok((waveform, speech)), Some(key)) = (&r, &key) {
+                        cache::store(key, waveform, speech);
+                    }
+                    r
+                }
+            };
             if !is_current() {
                 // A newer analysis or a reset (other video / close) took over:
                 // don't touch its loading flag or data.
@@ -684,16 +703,16 @@ impl GSubtitlerWindow {
         // Reset QC fix states for fresh check
         imp.char_fix_applied.set(false);
 
-        // Save subtitle path for later (e.g. after video loads)
-        imp.subtitle_path.replace(Some(path.clone()));
-
         let loaded = match gsubtitler_core::subfile::load(path, forced_encoding) {
             Ok(l) => l,
             Err(e) => {
                 app_log!("{}", e);
+                self.show_toast(&e);
                 return;
             }
         };
+        // Only now: after a failed load Save must not write the old lines to this file
+        imp.subtitle_path.replace(Some(path.clone()));
         let encoding = loaded.encoding.clone();
         let tooltip = loaded.encoding_tooltip.clone();
         let line_ending = loaded.line_ending.clone();
@@ -722,13 +741,7 @@ impl GSubtitlerWindow {
             if let Some(ref bar) = *imp.subtitle_file_bar.borrow() {
                 bar.set_visible(true);
             }
-            if let Some(ref label) = *imp.subtitle_file_name_label.borrow() {
-                let filename = path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "Unknown".to_string());
-                label.set_label(&filename);
-                label.set_tooltip_text(Some(&format!("{}\n\n{}", filename, path.display())));
-            }
+            self.show_subtitle_name(path);
 
             let list_box = gtk::ListBox::new();
             list_box.set_selection_mode(gtk::SelectionMode::Single);
@@ -1037,6 +1050,8 @@ impl GSubtitlerWindow {
                 }
             }
         }
+        // The video was analyzed before: the results for this subtitle take a second
+        self.find_sync(false);
     }
 
     fn edit_selected_subtitle(&self) {
@@ -2724,6 +2739,11 @@ impl GSubtitlerWindow {
     }
 
     pub fn show_save_as_dialog(&self) {
+        self.show_save_as_dialog_then(None);
+    }
+
+    /// `then` runs after the file was written.
+    fn show_save_as_dialog_then(&self, then: Option<Rc<std::cell::Cell<Option<Then>>>>) {
         let imp = self.imp();
 
         let current_path = imp.subtitle_path.borrow().clone();
@@ -2824,6 +2844,7 @@ impl GSubtitlerWindow {
             let fmt = fmt.clone();
             let enc_clone = enc.clone();
             let le_clone = le.clone();
+            let then = then.clone();
             file_dialog.save(Some(&window), gio::Cancellable::NONE, move |result| {
                 let Some(window) = window_weak2.upgrade() else { return; };
                 if let Ok(file) = result {
@@ -2835,6 +2856,9 @@ impl GSubtitlerWindow {
                             // Reload from the saved file so encoding/content refreshes
                             *imp.subtitle_path.borrow_mut() = Some(save_path.clone());
                             window.load_subtitle(&save_path);
+                            if let Some(then) = then.and_then(|t| t.take()) {
+                                then(&window);
+                            }
                         }
                     }
                 }
@@ -3051,7 +3075,7 @@ impl GSubtitlerWindow {
     }
 
     pub fn load_subtitle_file(&self, path: PathBuf) {
-        self.load_subtitle(&path);
+        self.open_subtitle(path);
     }
 
     // ── OpenSubtitles ──────────────────────────────────────────
@@ -3481,6 +3505,7 @@ impl GSubtitlerWindow {
                 let save_path = save_dir.join(&save_name);
                 self.write_downloaded_subtitles(
                     vec![(save_path, content.into_bytes())],
+                    true,
                     self.upcast_ref(),
                     move |window, saved| {
                         let imp = window.imp();
@@ -4233,7 +4258,7 @@ impl GSubtitlerWindow {
                 let Some(window) = window_weak.upgrade() else { return };
                 let Some(picker) = dialog_weak.upgrade() else { return };
                 let dialog_weak = dialog_weak.clone();
-                window.write_downloaded_subtitles(files, picker.upcast_ref(), move |window, saved| {
+                window.write_downloaded_subtitles(files, !is_season_pack, picker.upcast_ref(), move |window, saved| {
                     // Cancelled → keep the picker open so the selection can be changed
                     let Some(saved) = saved else { return };
                     if let Some(d) = dialog_weak.upgrade() { d.close(); }
@@ -4251,6 +4276,11 @@ impl GSubtitlerWindow {
                             }
                         }
                         _ => {
+                            // The pack replaced the open file: show the new one
+                            let open = window.imp().subtitle_path.borrow().clone();
+                            if let Some(open) = open.filter(|o| saved.contains(o)) {
+                                window.load_subtitle(&open);
+                            }
                             window.show_toast(&format!("Extracted {} subtitles to folder", saved.len()));
                             if let Some(ref label) = *window.imp().osub_status_label.borrow() {
                                 label.set_text(&format!("Extracted {} subtitles", saved.len()));
@@ -4280,6 +4310,7 @@ impl GSubtitlerWindow {
         let filename = filename.to_string();
         self.write_downloaded_subtitles(
             vec![(save_path, bytes)],
+            true,
             self.upcast_ref(),
             move |window, saved| match saved.as_deref() {
                 None => window.show_toast("Download not saved"),
@@ -4297,8 +4328,32 @@ impl GSubtitlerWindow {
     /// Existing files are replaced automatically, or — when Preferences > Subtitle >
     /// Download > "Ask before replacing" is on — only after confirmation shown over
     /// `parent`. Cancel → `on_done(window, None)`. With several existing files there
-    /// is also "Skip Existing". Write errors are logged and the path is left out.
+    /// is also "Skip Existing". `loads`: `on_done` opens the first file, so unsaved
+    /// changes of the open subtitle are asked about first. Write errors are logged and the path is left out.
     fn write_downloaded_subtitles(
+        &self,
+        files: Vec<(PathBuf, Vec<u8>)>,
+        loads: bool,
+        parent: &gtk::Widget,
+        on_done: impl Fn(&Self, Option<Vec<PathBuf>>) + 'static,
+    ) {
+        let open = self.imp().subtitle_path.borrow().clone();
+        let replaced = files.iter().any(|(p, _)| Some(p) == open.as_ref());
+        if !loads && !replaced {
+            self.write_subtitle_files(files, parent, on_done);
+            return;
+        }
+        let over = parent.clone();
+        self.ask_about_changes(replaced, parent, move |win, go_on| {
+            if go_on {
+                win.write_subtitle_files(files, &over, on_done);
+            } else {
+                on_done(win, None);
+            }
+        });
+    }
+
+    fn write_subtitle_files(
         &self,
         files: Vec<(PathBuf, Vec<u8>)>,
         parent: &gtk::Widget,

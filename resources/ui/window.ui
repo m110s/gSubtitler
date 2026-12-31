@@ -115,15 +115,6 @@
                   </object>
                 </child>
                 <child>
-                  <object class="GtkButton" id="sync_to_audio_btn">
-                    <property name="label">Sync to Audio</property>
-                    <property name="height-request">44</property>
-                    <property name="sensitive">false</property>
-                    <property name="tooltip-text">Analyzes the sound, finds the shift of the subtitle and applies it (undo with Ctrl+Z)</property>
-                    <style><class name="suggested-action" /></style>
-                  </object>
-                </child>
-                <child>
                   <object class="GtkListBox">
                     <property name="selection-mode">none</property>
                     <style><class name="boxed-list" /></style>
@@ -206,6 +197,15 @@
                         </child>
                       </object>
                     </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="sync_to_audio_btn">
+                    <property name="label">Apply Sync</property>
+                    <property name="height-request">44</property>
+                    <property name="sensitive">false</property>
+                    <property name="tooltip-text">Applies the chosen result to all lines (undo with Ctrl+Z)</property>
+                    <style><class name="suggested-action" /></style>
                   </object>
                 </child>
 

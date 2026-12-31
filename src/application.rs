@@ -62,7 +62,7 @@ mod imp {
                         if ["srt", "sub", "ass", "ssa", "vtt"].contains(&ext.as_str()) {
                             window.load_subtitle_file(path);
                         } else {
-                            window.load_video(&path);
+                            window.open_video(path);
                         }
                         break; // open first file only
                     }
@@ -128,7 +128,12 @@ impl GSubtitlerApplication {
 
         let quit_action = gio::ActionEntry::builder("quit")
             .activate(move |app: &Self, _, _| {
-                app.quit();
+                let Some(window) = app.imp().window.borrow().clone() else { return app.quit() };
+                let app = app.clone();
+                window.after_unsaved_changes(move |win| {
+                    win.clean_up();
+                    app.quit();
+                });
             })
             .build();
 

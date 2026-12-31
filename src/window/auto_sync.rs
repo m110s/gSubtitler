@@ -1,7 +1,11 @@
-//! Auto sync: one button ("Sync to Audio") that analyzes the sound when needed, finds
-//! the shift (`crate::autosync`) and applies the best result. The three results are
-//! always there below it; choosing another one applies it to the ORIGINAL lines instead.
-//! Nothing in the card appears, disappears or changes its height: only the texts do.
+//! Auto sync: the shift of the subtitle is searched (`crate::autosync`) as soon as the
+//! sound of the video is analyzed, and again for every other subtitle. The lines change
+//! only with the button below the three results ("Apply Sync").
+//!
+//! The button has one place and one job at a time: Apply Sync / Applied for the chosen
+//! result, Find Again after the lines were changed by hand, and Sync to Audio (analyze,
+//! search and apply in one go) when the video is not analyzed on its own (Preferences ›
+//! Audio). Nothing in the card appears, disappears or changes its height.
 //!
 //! State of the card = `AutoSyncStage` (what is running) + `AutoSyncResults` (the last
 //! search). Whether a result is applied is read from the lines themselves, so undo,
@@ -15,8 +19,10 @@ use super::GSubtitlerWindow;
 use crate::autosync::{Choice, GlobalSync, PiecewiseFound};
 use crate::utils::{self, SubtitleEntry};
 
-/// A shift smaller than this is not applied: the subtitle already fits.
+/// A smaller shift is nothing: the subtitle already fits.
 const ALREADY_IN_SYNC_MS: i64 = 100;
+/// A smaller shift can be applied, but is not worth pointing out.
+const NEARLY_IN_SYNC_MS: i64 = 250;
 
 const MATCH_TIP: &str = "% match: share of subtitles after a pause (≥ 2 s) that start within \
     0.5 s of detected speech. Only a guide for comparing the results: music, effects and \
@@ -27,6 +33,8 @@ const MATCH_TIP: &str = "% match: share of subtitles after a pause (≥ 2 s) tha
 pub enum AutoSyncStage {
     #[default]
     Idle,
+    /// Sync to Audio was pressed and waits for the analysis. (One that runs on its own
+    /// is only `waveform_loading`.)
     Analyzing,
     Searching,
 }
@@ -39,6 +47,8 @@ pub struct AutoSyncResults {
     fps: Option<GlobalSync>,
     piecewise: Option<PiecewiseFound>,
     recommended: Choice,
+    /// The radio button that is on.
+    chosen: Choice,
     /// The results applied so far, and the lines they gave.
     applied: Vec<(Choice, Vec<SubtitleEntry>)>,
     /// What the current lines are, see `follow`.
@@ -86,6 +96,44 @@ impl AutoSyncResults {
                 Lines::Original | Lines::Other => Lines::Other,
             }
         };
+        if let Lines::Synced(c) = self.lines {
+            self.chosen = c;
+        }
+    }
+
+    /// The best result is a shift smaller than `ms`.
+    fn off_by_less_than(&self, ms: i64) -> bool {
+        self.recommended == Choice::Offset && self.offset.offset_ms.abs() < ms
+    }
+
+    /// Would the chosen result change the lines?
+    fn can_apply(&self) -> bool {
+        match self.lines {
+            Lines::Original => self.chosen != Choice::Offset || self.offset.offset_ms.abs() >= ALREADY_IN_SYNC_MS,
+            Lines::Synced(c) => c != self.chosen,
+            Lines::Changed(_) | Lines::Other => false,
+        }
+    }
+
+    /// The card before anything is applied.
+    fn finding(&self) -> (String, String) {
+        if self.off_by_less_than(ALREADY_IN_SYNC_MS) {
+            return ("Already in sync".into(), format!("No change needed · {}% match", percent(self.offset.match_ratio)));
+        }
+        if self.off_by_less_than(NEARLY_IN_SYNC_MS) {
+            return ("Nearly in sync".into(), format!("Off by only {}", seconds(self.offset.offset_ms)));
+        }
+        match (self.recommended, &self.fps, &self.piecewise) {
+            (Choice::Piecewise, _, Some(p)) => (
+                format!("Needs {} different shifts", p.result.segments.len()),
+                "Piecewise is the best result".into(),
+            ),
+            (Choice::Fps, Some(f), _) => (
+                format!("Drifts, needs {} fps", f.fps_label),
+                "Offset + FPS is the best result".into(),
+            ),
+            _ => (format!("Off by {}", seconds(self.offset.offset_ms)), "Offset is the best result".into()),
+        }
     }
 
     /// Title and subtitle of the card for `choice`.
@@ -124,7 +172,7 @@ impl GSubtitlerWindow {
             let weak = self.downgrade();
             btn.connect_clicked(move |_| {
                 if let Some(win) = weak.upgrade() {
-                    win.sync_to_audio();
+                    win.sync_button_pressed();
                 }
             });
             imp.sync_to_audio_btn.replace(Some(btn));
@@ -148,7 +196,10 @@ impl GSubtitlerWindow {
             radio.connect_toggled(move |r| {
                 let Some(win) = weak.upgrade() else { return };
                 if r.is_active() && !win.imp().auto_sync_updating.get() {
-                    win.choose_sync_result(choice);
+                    if let Some(results) = win.imp().auto_sync_results.borrow_mut().as_mut() {
+                        results.chosen = choice;
+                    }
+                    win.update_auto_sync_ui();
                 }
             });
             imp.auto_sync_rows.borrow_mut().insert(slot, (choice, row, radio, value));
@@ -156,32 +207,28 @@ impl GSubtitlerWindow {
         self.update_auto_sync_ui();
     }
 
-    /// The button: start, or cancel what is running.
-    pub(crate) fn sync_to_audio(&self) {
+    /// The button, see the module docs.
+    pub(crate) fn sync_button_pressed(&self) {
         let imp = self.imp();
-        match imp.auto_sync_stage.get() {
-            AutoSyncStage::Analyzing => {
-                app_log!("[auto-sync] cancelled");
-                if crate::settings::SETTINGS.lock().unwrap().analyze_on_open {
-                    // It was running anyway, for the waveform and the map
-                    self.stop_auto_sync();
-                } else {
-                    self.reset_waveform();
-                }
+        if imp.auto_sync_stage.get() == AutoSyncStage::Analyzing {
+            app_log!("[auto-sync] cancelled");
+            if crate::settings::SETTINGS.lock().unwrap().analyze_on_open {
+                // Only the waiting ends, the waveform and the map need the analysis too
+                self.stop_auto_sync();
+            } else {
+                self.reset_waveform();
             }
-            AutoSyncStage::Searching => self.stop_auto_sync(),
-            AutoSyncStage::Idle => {
-                if !imp.has_video.get() || imp.subtitle_entries.borrow().is_empty() {
-                    return;
-                }
-                if imp.vad_segments.lock().unwrap().is_some() {
-                    self.find_sync();
-                    return;
-                }
-                imp.auto_sync_stage.set(AutoSyncStage::Analyzing);
-                self.start_audio_analysis();
-                self.update_auto_sync_ui();
-            }
+            return;
+        }
+        let apply = imp.auto_sync_results.borrow().as_ref().filter(|r| r.can_apply()).map(|r| r.chosen);
+        if let Some(choice) = apply {
+            self.choose_sync_result(choice);
+        } else if imp.vad_segments.lock().unwrap().is_some() {
+            self.find_sync(false);
+        } else if imp.has_video.get() && !imp.subtitle_entries.borrow().is_empty() {
+            imp.auto_sync_stage.set(AutoSyncStage::Analyzing);
+            self.start_audio_analysis();
+            self.update_auto_sync_ui();
         }
     }
 
@@ -208,11 +255,9 @@ impl GSubtitlerWindow {
         } else if let Some(error) = imp.waveform_error.lock().unwrap().take() {
             self.show_toast(&format!("Audio analysis failed: {error}"));
         }
-        if imp.auto_sync_stage.get() == AutoSyncStage::Analyzing {
-            imp.auto_sync_stage.set(AutoSyncStage::Idle);
-            if done {
-                self.find_sync();
-            }
+        let apply = imp.auto_sync_stage.replace(AutoSyncStage::Idle) == AutoSyncStage::Analyzing;
+        if done {
+            self.find_sync(apply);
         }
         self.update_auto_sync_ui();
     }
@@ -235,8 +280,9 @@ impl GSubtitlerWindow {
         }
     }
 
-    /// Search in a background thread (~1 s for a long film), then apply the best result.
-    fn find_sync(&self) {
+    /// Searches in the background (up to a second for a long film), if there is something
+    /// to search; `apply`: then also applies the best result.
+    pub(super) fn find_sync(&self, apply: bool) {
         let imp = self.imp();
         let base = imp.subtitle_entries.borrow().clone();
         let Some(vad) = imp.vad_segments.lock().unwrap().clone() else { return };
@@ -247,6 +293,7 @@ impl GSubtitlerWindow {
         let generation = imp.auto_sync_generation.get() + 1;
         imp.auto_sync_generation.set(generation);
         imp.auto_sync_stage.set(AutoSyncStage::Searching);
+        imp.auto_sync_failed.set(false);
         self.update_auto_sync_ui();
 
         let subs: Vec<(u64, u64)> = base.iter().map(|e| (e.start_ms, e.end_ms)).collect();
@@ -271,26 +318,24 @@ impl GSubtitlerWindow {
             }
             imp.auto_sync_stage.set(AutoSyncStage::Idle);
             let Some((offset, fps, piecewise)) = found else {
+                imp.auto_sync_failed.set(true);
                 win.update_auto_sync_ui();
-                win.show_toast("Could not find a shift: not enough speech or subtitles");
                 return;
             };
             let recommended = crate::autosync::choose(&offset, fps.as_ref(), piecewise.as_ref());
             log_results(&offset, fps.as_ref(), piecewise.as_ref(), recommended);
-            let in_sync = recommended == Choice::Offset && offset.offset_ms.abs() < ALREADY_IN_SYNC_MS;
             imp.auto_sync_results.replace(Some(AutoSyncResults {
                 base,
                 offset,
                 fps,
                 piecewise,
                 recommended,
+                chosen: recommended,
                 applied: Vec::new(),
                 lines: Lines::Original,
             }));
-            if in_sync {
-                win.update_auto_sync_ui();
-                win.show_toast("The subtitle already fits the audio");
-            } else {
+            win.update_auto_sync_ui();
+            if apply && imp.auto_sync_results.borrow().as_ref().is_some_and(|r| r.can_apply()) {
                 win.choose_sync_result(recommended);
             }
         });
@@ -375,6 +420,7 @@ impl GSubtitlerWindow {
     /// Another subtitle or video: forget the results and whatever is running.
     pub(crate) fn reset_auto_sync(&self) {
         self.imp().auto_sync_results.replace(None);
+        self.imp().auto_sync_failed.set(false);
         self.stop_auto_sync();
     }
 
@@ -392,7 +438,7 @@ impl GSubtitlerWindow {
             r.follow(&self.imp().subtitle_entries.borrow());
         }
         if self.imp().auto_sync_stage.get() == AutoSyncStage::Searching {
-            self.stop_auto_sync();
+            self.find_sync(false);
         } else {
             self.update_auto_sync_ui();
         }
@@ -420,46 +466,64 @@ impl GSubtitlerWindow {
         let results = imp.auto_sync_results.borrow();
         let lines = results.as_ref().map(|r| r.lines);
 
+        // Runs or is about to run on its own: when a video is opened
+        let on_open = crate::settings::SETTINGS.lock().unwrap().analyze_on_open;
+        let analyzed = imp.vad_segments.lock().unwrap().is_some();
+        let analyzing = imp.waveform_loading.load(std::sync::atomic::Ordering::Relaxed)
+            || stage == AutoSyncStage::Analyzing
+            || (on_open && !analyzed && imp.has_video.get() && imp.auto_analyzed.borrow().is_none());
+
+        let (label, enabled, highlight) = match &*results {
+            _ if stage == AutoSyncStage::Analyzing => ("Cancel", true, false),
+            _ if busy || analyzing => ("Apply Sync", false, true),
+            Some(r) if matches!(r.lines, Lines::Changed(_) | Lines::Other) => ("Find Again", true, false),
+            Some(r) if matches!(r.lines, Lines::Synced(c) if c == r.chosen) => ("Applied", false, false),
+            Some(r) => {
+                let minor = r.chosen == r.recommended && r.off_by_less_than(NEARLY_IN_SYNC_MS);
+                ("Apply Sync", r.can_apply(), !minor)
+            }
+            None if has_files && imp.auto_sync_failed.get() => ("Find Again", true, false),
+            None if has_files && !analyzed => ("Sync to Audio", true, true),
+            None => (if on_open { "Apply Sync" } else { "Sync to Audio" }, false, true),
+        };
         if let Some(ref btn) = *imp.sync_to_audio_btn.borrow() {
-            btn.set_label(if busy { "Cancel" } else { "Sync to Audio" });
-            btn.set_sensitive(busy || has_files);
-            if busy {
-                btn.remove_css_class("suggested-action");
-            } else {
+            btn.set_label(label);
+            btn.set_sensitive(enabled);
+            btn.set_tooltip_text(Some(match label {
+                "Cancel" => "Stops waiting for the analysis",
+                "Find Again" => "The lines were changed: searches the shift for them as they are now",
+                "Sync to Audio" => "Analyzes the sound, finds the shift of the subtitle and applies it (undo with Ctrl+Z)",
+                _ => "Applies the chosen result to all lines (undo with Ctrl+Z)",
+            }));
+            if highlight {
                 btn.add_css_class("suggested-action");
+            } else {
+                btn.remove_css_class("suggested-action");
             }
         }
 
-        // The analysis also runs on its own when a video is opened
-        let analyzing = imp.waveform_loading.load(std::sync::atomic::Ordering::Relaxed);
         let (title, subtitle): (String, String) = match (stage, &*results, lines) {
-            (AutoSyncStage::Searching, ..) => ("Finding the best shift…".into(), "Compares the lines with the speech".into()),
-            _ if analyzing || stage == AutoSyncStage::Analyzing => (
+            _ if analyzing => (
                 match imp.analysis_progress.load(std::sync::atomic::Ordering::Relaxed) {
                     0 => "Reading the sound…".into(),
                     percent => format!("Finding the speech… {percent}%"),
                 },
-                if stage == AutoSyncStage::Analyzing { "Then the best result is applied" } else { "Needed once per video" }.into(),
+                match (stage, has_files) {
+                    (AutoSyncStage::Analyzing, _) => "Then the best result is applied",
+                    (_, true) => "The results come on their own",
+                    (_, false) => "Needed once per video",
+                }
+                .into(),
             ),
-            (_, Some(r), Some(Lines::Synced(c) | Lines::Changed(c))) => r.summary(c),
-            (_, Some(r), Some(Lines::Original))
-                if r.recommended == Choice::Offset && r.offset.offset_ms.abs() < ALREADY_IN_SYNC_MS =>
-            {
-                ("Already in sync".into(), format!("No change needed · {}% match", percent(r.offset.match_ratio)))
-            }
-            (_, Some(_), Some(Lines::Original)) => ("Not applied".into(), "Choose one of the results".into()),
-            _ if !has_files => ("Not ready yet".into(), "Open a video and a subtitle".into()),
-            _ => match self.fit_share() {
-                Some(f) if f.off * 20 < f.all && f.good * 2 > f.all => {
-                    ("Fits the audio".into(), "No sync needed".into())
-                }
-                Some(f) if f.off * 2 > f.all => ("Does not fit the audio".into(), "Press Sync to Audio".into()),
-                Some(f) if f.good * 2 > f.all => {
-                    ("Fits in most places".into(), "Red parts of the map do not".into())
-                }
-                Some(_) => ("Not clear whether it fits".into(), "Try Sync to Audio, or listen".into()),
-                None => ("Ready".into(), "Finds the shift and applies it".into()),
-            },
+            (AutoSyncStage::Searching, ..) => ("Finding the best shift…".into(), "Compares the lines with the speech".into()),
+            (_, Some(r), Some(Lines::Synced(c))) => r.summary(c),
+            (_, Some(r), Some(Lines::Original)) => r.finding(),
+            (_, Some(r), Some(Lines::Changed(c))) => (r.summary(c).0, "Lines were changed after that".into()),
+            (_, Some(_), _) => ("Lines were changed".into(), "The results are for the old times".into()),
+            _ if !imp.has_video.get() => ("Not ready yet".into(), "Open a video and a subtitle".into()),
+            _ if !has_files => ("Not ready yet".into(), "Open or download a subtitle".into()),
+            _ if imp.auto_sync_failed.get() => ("No shift found".into(), "Not enough speech or lines".into()),
+            _ => ("Ready".into(), "Finds the shift and applies it".into()),
         };
         if let Some(ref row) = *imp.auto_sync_status_row.borrow() {
             row.set_title(&title);
@@ -471,10 +535,10 @@ impl GSubtitlerWindow {
             spinner.set_visible(busy || analyzing);
         }
         if let Some(ref icon) = *imp.auto_sync_status_icon.borrow() {
-            let fits = match lines {
-                Some(Lines::Synced(_) | Lines::Changed(_)) => true,
-                Some(Lines::Original) => title == "Already in sync",
-                _ => title == "Fits the audio",
+            let fits = match (&*results, lines) {
+                (_, Some(Lines::Synced(_) | Lines::Changed(_))) => true,
+                (Some(r), Some(Lines::Original)) => r.off_by_less_than(NEARLY_IN_SYNC_MS),
+                _ => false,
             };
             icon.set_visible(!busy && !analyzing && fits);
         }
@@ -515,7 +579,7 @@ impl GSubtitlerWindow {
             row.set_sensitive(found && choosable);
             row.set_subtitle(&subtitle);
             value.set_label(text.as_deref().unwrap_or("–"));
-            radio.set_active(lines == Some(Lines::Synced(*choice)));
+            radio.set_active(choosable && results.as_ref().is_some_and(|r| r.chosen == *choice));
         }
         imp.auto_sync_updating.set(false);
     }
@@ -611,8 +675,7 @@ impl GSubtitlerWindow {
             match response {
                 "keep" => win.apply_sync_result(Choice::Piecewise, false),
                 "remove" => win.apply_sync_result(Choice::Piecewise, true),
-                // Nothing applied: the radio buttons go back to the applied result
-                _ => win.update_auto_sync_ui(),
+                _ => {}
             }
         });
         dialog.present(Some(self));
@@ -663,6 +726,7 @@ mod tests {
             fps: None,
             piecewise: None,
             recommended: Choice::Offset,
+            chosen: Choice::Offset,
             applied: vec![(Choice::Offset, lines(500)), (Choice::Fps, lines(600))],
             lines: Lines::Original,
         };

@@ -1181,7 +1181,7 @@ fn build_audio_page(settings: &AppSettings) -> adw::PreferencesPage {
 
     let auto_row = adw::SwitchRow::builder()
         .title("Analyze audio automatically")
-        .subtitle("As soon as a video is open: the waveform and the film map are ready, and Sync to Audio does not wait")
+        .subtitle("As soon as a video is open: the waveform, the film map and the sync results come on their own. Off: press Sync to Audio.")
         .active(settings.analyze_on_open)
         .build();
     auto_row.connect_active_notify(move |row| {

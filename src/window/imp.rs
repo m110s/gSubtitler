@@ -136,6 +136,8 @@ pub struct GSubtitlerWindow {
     pub undo_toast: RefCell<Option<adw::Toast>>,
     pub redo_button: RefCell<Option<gtk::Button>>,
     pub subtitle_modified: Cell<bool>,
+    /// The "Save Changes?" question is open.
+    pub asking_about_changes: Cell<bool>,
 
     // Menu actions
     pub save_action: RefCell<Option<gio::SimpleAction>>,
@@ -184,6 +186,8 @@ pub struct GSubtitlerWindow {
     pub auto_analyzed: RefCell<Option<(String, usize)>>,
     /// Bumped by reset_auto_sync(); a running search drops its result when it changed.
     pub auto_sync_generation: Cell<u64>,
+    /// The last search found nothing.
+    pub auto_sync_failed: Cell<bool>,
 
     // Film map and check spots (film_map.rs, check.rs)
     pub film_map: RefCell<Option<gtk::DrawingArea>>,
@@ -339,6 +343,7 @@ impl Default for GSubtitlerWindow {
             undo_toast: RefCell::new(None),
             redo_button: RefCell::new(None),
             subtitle_modified: Cell::new(false),
+            asking_about_changes: Cell::new(false),
             save_action: RefCell::new(None),
             save_as_action: RefCell::new(None),
             close_video_action: RefCell::new(None),
@@ -370,6 +375,7 @@ impl Default for GSubtitlerWindow {
             auto_sync_results: RefCell::new(None),
             auto_analyzed: RefCell::new(None),
             auto_sync_generation: Cell::new(0),
+            auto_sync_failed: Cell::new(false),
             film_map: RefCell::new(None),
             next_mismatch_btn: RefCell::new(None),
             speech_map: RefCell::default(),
@@ -465,35 +471,10 @@ impl ObjectImpl for GSubtitlerWindow {
                 .content(&log_split)
                 .build();
 
-            // Subtitle-renamed callback: reload video (pulls new subtitle) or subtitle directly
             let obj_weak = obj.downgrade();
             crate::rename_panel::set_subtitles_renamed_callback(move |ops| {
                 let Some(win) = obj_weak.upgrade() else { return };
-                let imp = win.imp();
-
-                let video_path = imp.current_video_path_thumb.borrow().clone();
-                let subtitle_path = imp.subtitle_path.borrow().clone();
-
-                if let Some(vp) = video_path {
-                    // Video is loaded — reload it, it will auto-pull the renamed subtitle
-                    let video_pb = std::path::PathBuf::from(vp);
-                    let win2 = win.clone();
-                    glib::idle_add_local_once(move || {
-                        win2.load_video(&video_pb);
-                    });
-                } else if let Some(current_path) = subtitle_path {
-                    // Only subtitle loaded — reload if it was renamed
-                    for (from, to) in &ops {
-                        if *from == current_path {
-                            let to = to.clone();
-                            let win2 = win.clone();
-                            glib::idle_add_local_once(move || {
-                                win2.load_subtitle_forced(&to, None);
-                            });
-                            break;
-                        }
-                    }
-                }
+                win.on_subtitles_renamed(&ops);
             });
 
             obj.set_content(Some(&rename_split));
@@ -999,7 +980,7 @@ impl ObjectImpl for GSubtitlerWindow {
                     if let Some(path) = file.path() {
                         if crate::utils::is_subtitle_file(&path) {
                             if let Some(window) = window_weak.upgrade() {
-                                window.load_subtitle(&path.to_path_buf());
+                                window.open_subtitle(path);
                                 return true;
                             }
                         }
@@ -1042,7 +1023,7 @@ impl ObjectImpl for GSubtitlerWindow {
                         if let Some(path) = file.path() {
                             if crate::utils::is_subtitle_file(&path) {
                                 if let Some(window) = window_weak.upgrade() {
-                                    window.load_subtitle(&path.to_path_buf());
+                                    window.open_subtitle(path);
                                     return true;
                                 }
                             }
@@ -1337,7 +1318,7 @@ impl ObjectImpl for GSubtitlerWindow {
                     if let Some(path) = file.path() {
                         if crate::utils::is_video_file(&path) {
                             if let Some(window) = window_weak.upgrade() {
-                                window.load_video(&path.to_path_buf());
+                                window.open_video(path);
                                 return true;
                             }
                         }
@@ -2432,17 +2413,15 @@ impl WidgetImpl for GSubtitlerWindow {}
 impl WindowImpl for GSubtitlerWindow {
     fn close_request(&self) -> glib::Propagation {
         let obj = self.obj();
-        // Clean up temp subtitle and waveform WAV files
-        obj.cleanup_temp_subtitle();
-        crate::waveform::kill_running_extraction();
-        crate::window::GSubtitlerWindow::cleanup_waveform_wav();
-        let w = obj.width();
-        let h = obj.height();
-        if let Ok(mut s) = crate::settings::SETTINGS.lock() {
-            s.window_width = w;
-            s.window_height = h;
-            s.save();
+        if self.subtitle_modified.get() {
+            obj.after_unsaved_changes(|win| {
+                win.clean_up();
+                // Not close(): the window would first wait for the question to go away
+                win.destroy();
+            });
+            return glib::Propagation::Stop;
         }
+        obj.clean_up();
         self.parent_close_request()
     }
 }
@@ -2616,7 +2595,7 @@ pub fn build_recent_popover(is_video: bool, window_weak: glib::WeakRef<super::GS
             if let Some(file_path) = path {
                 if let Some(window) = window_weak.upgrade() {
                     if is_video {
-                        window.load_video(&std::path::PathBuf::from(&file_path));
+                        window.open_video(std::path::PathBuf::from(file_path));
                     } else {
                         window.load_subtitle_file(std::path::PathBuf::from(file_path));
                     }

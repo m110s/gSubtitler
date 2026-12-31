@@ -10,6 +10,7 @@ macro_rules! app_log {
     };
 }
 
+pub mod analysis_cache;
 pub mod autosync;
 pub mod catalog;
 mod catalog_iso639_3;
