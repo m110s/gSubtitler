@@ -3,7 +3,7 @@
 use std::path::Path;
 
 /// A single subtitle entry
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubtitleEntry {
     pub index: u32,
     pub start_ms: u64,

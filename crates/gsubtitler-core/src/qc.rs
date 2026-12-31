@@ -292,6 +292,44 @@ pub fn remove_invalid_timestamps(entries: &mut Vec<SubtitleEntry>) -> usize {
     removed
 }
 
+/// Result of `fix_all`: lines with any error before and after it.
+#[derive(Clone, Copy, Debug)]
+pub struct FixAll {
+    pub before: usize,
+    pub after: usize,
+}
+
+impl FixAll {
+    pub fn message(&self) -> String {
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        if self.after == 0 {
+            format!("Fixed {} line{}", self.before, s(self.before))
+        } else if self.after >= self.before {
+            format!("{} line{} left to fix by hand", self.after, s(self.after))
+        } else {
+            let fixed = self.before - self.after;
+            format!("Fixed {} line{}, {} left to fix by hand", fixed, s(fixed), self.after)
+        }
+    }
+}
+
+/// Every fix, in the order in which none of them brings back an error of an earlier
+/// one: text first (it may split lines), then gaps, short lines (they grow into the
+/// gaps or join a neighbour) and last the maximum, which only trims ends. The caller
+/// must use `char_fix_applied = true` for the checks after it.
+pub fn fix_all(entries: &mut Vec<SubtitleEntry>, limits: &Limits) -> FixAll {
+    let before = Flags::compute(entries, limits).total();
+    remove_invalid_timestamps(entries);
+    fix_line_counts(entries, limits.max_chars);
+    fix_char_counts(entries, limits.max_chars);
+    utils::fix_overlaps(entries, utils::MIN_GAP_MS, limits.min_dur_ms);
+    utils::fix_min_duration(entries, limits.min_dur_ms, utils::MIN_GAP_MS, limits.max_chars);
+    fix_max_duration(entries, limits.max_dur_ms);
+    let after = Flags::compute(entries, &Limits { char_fix_applied: true, ..*limits }).total();
+    app_log!("[qc:fix-all] {} lines with errors before, {} after", before, after);
+    FixAll { before, after }
+}
+
 /// Index = position + 1.
 pub fn renumber(entries: &mut [SubtitleEntry]) {
     for (i, e) in entries.iter_mut().enumerate() {
@@ -323,6 +361,24 @@ mod tests {
         assert!(f.chars[3]);
         assert_eq!(f.total(), 4);
         assert_eq!(f.count(FILTER_CHARS), 1);
+    }
+
+    #[test]
+    fn fix_all_leaves_no_errors_and_is_stable() {
+        let mut entries = vec![
+            e(0, 0, "leftover"),
+            e(1000, 1500, "short"),
+            e(4000, 14_000, "a\nb\nc"),
+            e(14_010, 17_000, "this line is certainly longer than forty two characters"),
+            e(16_500, 19_000, "overlaps the line before"),
+        ];
+        let limits = Limits { max_chars: 42, min_dur_ms: 1000, max_dur_ms: 6000, char_fix_applied: false };
+        let r = fix_all(&mut entries, &limits);
+        assert_eq!((r.before, r.after), (5, 0), "{entries:#?}");
+        assert_eq!(entries.len(), 4);
+        let once = entries.clone();
+        fix_all(&mut entries, &limits);
+        assert_eq!(entries, once);
     }
 
     #[test]

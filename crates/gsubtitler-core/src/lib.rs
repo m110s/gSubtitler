@@ -13,6 +13,7 @@ macro_rules! app_log {
 pub mod autosync;
 pub mod catalog;
 mod catalog_iso639_3;
+pub mod history;
 pub mod http;
 pub mod log;
 pub mod media;

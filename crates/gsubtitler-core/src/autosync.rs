@@ -851,6 +851,63 @@ pub fn apply_piecewise(
     removed
 }
 
+/// Where the parts of a piecewise result start in the video. `base` = the lines Find
+/// saw (before the result was applied).
+pub fn part_starts(base: &[crate::utils::SubtitleEntry], result: &PiecewiseResult) -> Vec<u64> {
+    result
+        .segments
+        .iter()
+        .filter_map(|s| {
+            let e = base.get(s.sub_start_idx)?;
+            Some(((e.start_ms as f64 * s.scale) as i64 + s.offset_ms).max(0) as u64)
+        })
+        .collect()
+}
+
+/// Lines worth a look to judge a sync: spread over the video, at least one in every
+/// part (`parts` = start times from `part_starts`, empty = one part). Lines after a
+/// pause are preferred, there it is easy to hear whether the text comes on time.
+/// Returns line indices in order.
+pub fn check_spots(entries: &[crate::utils::SubtitleEntry], parts: &[u64]) -> Vec<usize> {
+    /// Spots for the whole video; each part gets its share, but never none.
+    const SPOTS: f64 = 5.0;
+    const PAUSE_MS: u64 = 1500;
+    let valid = |e: &crate::utils::SubtitleEntry| e.end_ms > e.start_ms;
+    let Some(first) = entries.iter().filter(|e| valid(e)).map(|e| e.start_ms).min() else {
+        return Vec::new();
+    };
+    let last = entries.iter().map(|e| e.start_ms).max().unwrap_or(first);
+    let total = (last - first).max(1) as f64;
+    let mut bounds: Vec<u64> = parts.iter().copied().filter(|&p| p > first && p <= last).collect();
+    bounds.insert(0, first);
+    bounds.push(last + 1);
+    bounds.sort_unstable();
+    bounds.dedup();
+
+    let mut spots = Vec::new();
+    for w in bounds.windows(2) {
+        let n = ((w[1] - w[0]) as f64 / total * SPOTS).round().max(1.0);
+        let step = (w[1] - w[0]) as f64 / n;
+        for k in 0..n as u64 {
+            let (a, b) = (w[0] as f64 + step * k as f64, w[0] as f64 + step * (k + 1) as f64);
+            let middle = (a + b) / 2.0;
+            let best = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| valid(e) && e.start_ms as f64 >= a && (e.start_ms as f64) < b)
+                .min_by_key(|(i, e)| {
+                    let pause = i.checked_sub(1).map_or(true, |p| entries[p].end_ms + PAUSE_MS <= e.start_ms);
+                    (!pause, (e.start_ms as f64 - middle).abs() as u64)
+                })
+                .map(|(i, _)| i);
+            spots.extend(best);
+        }
+    }
+    spots.sort_unstable();
+    spots.dedup();
+    spots
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -887,6 +944,37 @@ mod tests {
                 confidence: 1.0,
             })
             .collect()
+    }
+
+    fn entries_of(subs: &[(u64, u64)]) -> Vec<crate::utils::SubtitleEntry> {
+        subs.iter()
+            .enumerate()
+            .map(|(i, &(s, e))| crate::utils::SubtitleEntry {
+                index: i as u32 + 1,
+                start_ms: s,
+                end_ms: e,
+                text: format!("line {i}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn check_spots_cover_every_part() {
+        let entries = entries_of(&make_subs(500));
+        let spots = check_spots(&entries, &[]);
+        assert_eq!(spots.len(), 5, "{spots:?}");
+        // After a pause, wherever the window has such a line
+        for &i in &spots {
+            assert!(entries[i].start_ms - entries[i - 1].end_ms >= 1500, "line {i}");
+        }
+        // A short last part still gets its own spot
+        let last_part = entries[490].start_ms;
+        let spots = check_spots(&entries, &[entries[0].start_ms, last_part]);
+        assert!(spots.iter().any(|&i| i >= 490) && spots.len() >= 5, "{spots:?}");
+        // Nothing to check, or only lines without a time
+        assert!(check_spots(&[], &[]).is_empty());
+        assert!(check_spots(&entries_of(&[(0, 0), (0, 0)]), &[]).is_empty());
+        assert_eq!(check_spots(&entries_of(&[(1000, 2000)]), &[]), vec![0]);
     }
 
     #[test]
