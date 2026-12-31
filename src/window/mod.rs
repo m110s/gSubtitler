@@ -2682,6 +2682,7 @@ impl GSubtitlerWindow {
     /// Preferences closed: lists from Preferences › Languages may have changed.
     pub fn on_preferences_closed(&self) {
         self.update_fit_bars();
+        self.show_encoding_in_row();
         self.update_languages_label();
     }
 

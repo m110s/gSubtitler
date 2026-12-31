@@ -159,8 +159,7 @@ pub struct GSubtitlerWindow {
     pub analysis_error: RefCell<Option<String>>,
     pub analysis_row: RefCell<Option<adw::ActionRow>>,
     pub analyze_btn: RefCell<Option<gtk::Button>>,
-    pub encoding_row: RefCell<Option<adw::ActionRow>>,
-    pub encoding_row_button: RefCell<Option<gtk::MenuButton>>,
+    pub encoding_row: RefCell<Option<adw::ComboRow>>,
     pub shift_row: RefCell<Option<adw::ActionRow>>,
     pub shift_buttons: RefCell<Vec<gtk::Button>>,
     /// Audio analysis generation: bumped by every start and every reset (new video,
@@ -361,7 +360,6 @@ impl Default for GSubtitlerWindow {
             analysis_row: RefCell::new(None),
             analyze_btn: RefCell::new(None),
             encoding_row: RefCell::new(None),
-            encoding_row_button: RefCell::new(None),
             shift_row: RefCell::new(None),
             shift_buttons: RefCell::new(Vec::new()),
             waveform_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1063,10 +1061,9 @@ impl ObjectImpl for GSubtitlerWindow {
             obj.setup_encoding_menu(&btn);
             self.encoding_button.replace(Some(btn));
         }
-        self.encoding_row.replace(builder.object("encoding_row"));
-        if let Some(btn) = builder.object::<gtk::MenuButton>("encoding_row_button") {
-            obj.setup_encoding_menu(&btn);
-            self.encoding_row_button.replace(Some(btn));
+        if let Some(row) = builder.object::<adw::ComboRow>("encoding_row") {
+            obj.setup_encoding_row(&row);
+            self.encoding_row.replace(Some(row));
         }
 
         // --- Sidebar widgets ---

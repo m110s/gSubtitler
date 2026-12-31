@@ -1,4 +1,4 @@
-//! Encoding of the loaded subtitle: Files › Encoding in the sidebar, and the button in
+//! Encoding of the loaded subtitle: Files › Subtitle encoding in the sidebar, and the button in
 //! the footer of the subtitle panel. Choosing another one reads the file again with it.
 
 use adw::prelude::*;
@@ -7,8 +7,36 @@ use gtk::glib;
 
 use super::GSubtitlerWindow;
 use crate::catalog::{self, CatalogKind};
+use crate::catalog_combo;
 
 impl GSubtitlerWindow {
+    pub(super) fn setup_encoding_row(&self, row: &adw::ComboRow) {
+        catalog_combo::setup(row, CatalogKind::SubtitleEncoding);
+        catalog_combo::show(row, CatalogKind::SubtitleEncoding, None);
+        let weak = self.downgrade();
+        row.connect_selected_notify(move |row| {
+            if catalog_combo::is_reloading() {
+                return;
+            }
+            let Some(id) = catalog_combo::selected_id(row) else { return };
+            // Reading the file fills the row again: not from inside its own signal
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(win) = weak.upgrade() {
+                    win.choose_encoding(id);
+                }
+            });
+        });
+    }
+
+    /// The row shows the encoding of the loaded file, among those in Preferences.
+    pub(super) fn show_encoding_in_row(&self) {
+        let imp = self.imp();
+        let Some(row) = imp.encoding_row.borrow().clone() else { return };
+        let current = imp.subtitle_path.borrow().is_some().then(|| imp.subtitle_encoding.borrow().clone());
+        catalog_combo::show(&row, CatalogKind::SubtitleEncoding, current.as_deref());
+    }
+
     pub(super) fn setup_encoding_menu(&self, button: &gtk::MenuButton) {
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::None);
@@ -79,9 +107,12 @@ impl GSubtitlerWindow {
         dialog.set_response_appearance("read", adw::ResponseAppearance::Destructive);
         dialog.set_close_response("cancel");
         let weak = self.downgrade();
-        dialog.connect_response(Some("read"), move |_, _| {
-            if let Some(win) = weak.upgrade() {
+        dialog.connect_response(None, move |_, response| {
+            let Some(win) = weak.upgrade() else { return };
+            if response == "read" {
                 win.load_subtitle_forced(&path, Some(&id));
+            } else {
+                win.show_encoding_in_row();
             }
         });
         dialog.present(Some(self));
@@ -99,12 +130,9 @@ impl GSubtitlerWindow {
             button.set_label(&label);
             button.set_tooltip_text(Some(&tooltip));
         }
-        if let Some(ref button) = *imp.encoding_row_button.borrow() {
-            button.set_sensitive(loaded);
-            button.set_label(if loaded { &label } else { "–" });
-            button.set_tooltip_text(loaded.then_some(&tooltip));
-        }
+        self.show_encoding_in_row();
         if let Some(ref row) = *imp.encoding_row.borrow() {
+            row.set_sensitive(loaded);
             let sample = letters_sample(imp.subtitle_entries.borrow().iter().map(|e| e.text.as_str()));
             row.set_subtitle(&match sample {
                 _ if !loaded => "No subtitle open".to_string(),

@@ -93,6 +93,20 @@ pub fn select_id(combo: &adw::ComboRow, id: &str) {
     }
 }
 
+/// Load the list from Preferences and show `id` (`None` = nothing chosen), without
+/// `selected` handlers acting on it.
+pub fn show(combo: &adw::ComboRow, kind: CatalogKind, id: Option<&str>) {
+    let ids = kind.configured_ids();
+    let refs: Vec<&str> = ids.iter().map(|s| s.as_str()).collect();
+    RELOADING.with(|r| r.set(true));
+    combo.set_model(Some(&StringList::new(&refs)));
+    match id {
+        Some(id) => select_id(combo, id),
+        None => combo.set_selected(gtk::INVALID_LIST_POSITION),
+    }
+    RELOADING.with(|r| r.set(false));
+}
+
 /// Reload the list from Preferences, keeping the selected VALUE (not the index).
 /// `selected` handlers see `is_reloading() == true` meanwhile.
 pub fn reload(combo: &adw::ComboRow, kind: CatalogKind) {

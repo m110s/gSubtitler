@@ -327,19 +327,12 @@
                     <property name="selection-mode">none</property>
                     <style><class name="boxed-list" /></style>
                     <child>
-                      <object class="AdwActionRow" id="encoding_row">
+                      <object class="AdwComboRow" id="encoding_row">
                         <property name="title">Subtitle encoding</property>
                         <property name="subtitle">No subtitle open</property>
                         <property name="title-lines">1</property>
                         <property name="subtitle-lines">1</property>
-                        <child type="suffix">
-                          <object class="GtkMenuButton" id="encoding_row_button">
-                            <property name="label">–</property>
-                            <property name="always-show-arrow">true</property>
-                            <property name="valign">center</property>
-                            <property name="sensitive">false</property>
-                          </object>
-                        </child>
+                        <property name="sensitive">false</property>
                       </object>
                     </child>
                     <child>
