@@ -458,3 +458,20 @@ button.soft.suggested-action:disabled {
     padding: 1px 10px;
     font-size: 0.82em;
 }
+
+/* ========== Open menu with two tabs (src/window/open_menu.rs) ========== */
+.open-menu > contents {
+    padding: 12px;
+}
+
+.open-kinds > toggle {
+    padding: 6px 8px;
+}
+
+.open-files {
+    background: transparent;
+}
+
+.open-files > row:not(:last-child) {
+    border-bottom: 1px solid var(--border-color);
+}

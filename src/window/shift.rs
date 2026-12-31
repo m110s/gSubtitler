@@ -50,14 +50,21 @@ impl GSubtitlerWindow {
         for (btn, (_, ms)) in imp.shift_buttons.borrow().iter().zip(STEPS) {
             btn.set_sensitive(!entries.is_empty() && (ms > 0 || !at_start));
         }
-        let shift = utils::common_shift(imp.history.borrow().saved(), &entries).filter(|ms| *ms != 0);
+        let common = utils::common_shift(imp.history.borrow().saved(), &entries);
+        let shift = common.filter(|ms| *ms != 0);
         let text = shift.map_or_else(
             || "Earlier or later, in small steps".to_string(),
             |ms| format!("Now {} from the saved file", super::auto_sync::seconds(ms)),
         );
         self.update_line_shifts(None);
         if let Some(wide) = self.wide() {
-            wide.shift_label.set_tooltip_text(Some(&text));
+            wide.shift_row.set_subtitle(&match common {
+                _ if entries.is_empty() => "No subtitle".to_string(),
+                Some(0) => "Not moved".to_string(),
+                Some(ms) => super::auto_sync::seconds(ms),
+                None => "Edited".to_string(),
+            });
+            wide.shift_row.set_tooltip_text(Some(&text));
         }
         if let Some(ref row) = *imp.shift_row.borrow() {
             row.set_subtitle(&text);

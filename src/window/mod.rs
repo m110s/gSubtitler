@@ -6,6 +6,7 @@ mod film_map;
 mod imp;
 mod line_drag;
 mod online;
+mod open_menu;
 mod qc_actions;
 mod shift;
 mod undo;

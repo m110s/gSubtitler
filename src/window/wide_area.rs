@@ -16,7 +16,7 @@ use std::cell::{Cell, OnceCell};
 /// Width of the column with the video in the smallest window.
 pub(super) const COLUMN: i32 = 440;
 /// Width of the list next to an enlarged video (rows without the end and the duration).
-const LIST_MIN: i32 = 520;
+const LIST_MIN: i32 = 540;
 /// Width of the panel beside the video.
 const PANEL_WIDTH: i32 = 340;
 /// Its top is in line with the top of the video.
@@ -50,11 +50,11 @@ struct Places {
     controls: Place,
 }
 
-/// `fit` = width the lines need.
-fn places(width: i32, height: i32, fit: i32, controls: i32, enlarged: bool) -> Places {
+/// `fit` = width the lines need, `list_min` = the least the list can have.
+fn places(width: i32, height: i32, (list_min, fit): (i32, i32), controls: i32, enlarged: bool) -> Places {
     let above_controls = height - controls;
     if enlarged {
-        let column = column_for(above_controls).min(width - LIST_MIN).max(COLUMN);
+        let column = column_for(above_controls).min(width - list_min).max(COLUMN);
         let x = width - column;
         return Places {
             list: x,
@@ -118,7 +118,7 @@ mod imp {
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let Some([_, _, _, controls, _]) = self.parts.get() else { return (0, 0, -1, -1) };
             if orientation == gtk::Orientation::Horizontal {
-                let min = self.obj().fit_width() + COLUMN;
+                let min = self.list_widths().1 + COLUMN;
                 (min, min, -1, -1)
             } else {
                 let controls = controls.measure(gtk::Orientation::Vertical, COLUMN).1;
@@ -130,7 +130,7 @@ mod imp {
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let Some([list, back, video, controls, panel]) = self.parts.get() else { return };
             let controls_h = controls.measure(gtk::Orientation::Vertical, COLUMN).1;
-            let to = places(width, height, self.obj().fit_width(), controls_h, self.enlarged.get());
+            let to = places(width, height, self.list_widths(), controls_h, self.enlarged.get());
             let place = |w: &gtk::Widget, (x, y, width, height): Place| {
                 if w.should_layout() {
                     // GTK wants the size asked for before it is given
@@ -152,6 +152,14 @@ glib::wrapper! {
     pub struct WideArea(ObjectSubclass<imp::WideArea>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl imp::WideArea {
+    /// Next to an enlarged video, and otherwise.
+    fn list_widths(&self) -> (i32, i32) {
+        let min = self.parts.get().map_or(0, |p| p[0].measure(gtk::Orientation::Horizontal, -1).0).max(LIST_MIN);
+        (min, self.obj().fit_width().max(min))
+    }
 }
 
 impl WideArea {
@@ -201,7 +209,7 @@ mod tests {
 
     #[test]
     fn enlarged_video_leaves_room_for_the_list() {
-        let column = |w, h| places(w, h + CONTROLS, 650, CONTROLS, true).video.2;
+        let column = |w, h| places(w, h + CONTROLS, (LIST_MIN, 650), CONTROLS, true).video.2;
         // 16:9 fills the height
         assert_eq!(column(1700, 570), 960 + VIDEO_FRAME);
         // A narrow window: the list keeps its width
@@ -212,7 +220,7 @@ mod tests {
 
     #[test]
     fn list_gets_what_its_lines_need() {
-        let at = |w, h| places(w, h, 650, CONTROLS, false);
+        let at = |w, h| places(w, h, (LIST_MIN, 650), CONTROLS, false);
         // The smallest window
         let p = at(650 + COLUMN, 662);
         assert_eq!((p.list, p.video.2), (650, COLUMN));
@@ -229,7 +237,7 @@ mod tests {
         for w in (1090..3900).step_by(37) {
             for h in (520..1900).step_by(41) {
                 for enlarged in [false, true] {
-                    let p = places(w, h, 650, CONTROLS, enlarged);
+                    let p = places(w, h, (LIST_MIN, 650), CONTROLS, enlarged);
                     assert!(p.list >= LIST_MIN, "{w}x{h}: {p:?}");
                     for (x, y, pw, ph) in [p.panel, p.video, p.controls] {
                         assert!(x >= p.list && x + pw <= w && y + ph <= h && ph >= 0, "{w}x{h}: {p:?}");
