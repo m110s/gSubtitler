@@ -6,7 +6,8 @@
 //! still be made smaller.
 //!
 //! The list gets the width its lines need and no more; the rest goes to the video. In a
-//! wide window (maximized) the panel stands between them instead of under the video.
+//! wide window (maximized) the panel stands between them instead of under the video, and
+//! stays there next to an enlarged one.
 
 use adw::prelude::*;
 use gtk::glib;
@@ -15,10 +16,12 @@ use std::cell::{Cell, OnceCell};
 
 /// Width of the column with the video in the smallest window.
 pub(super) const COLUMN: i32 = 440;
-/// Width of the list next to an enlarged video (rows without the end and the duration).
-const LIST_MIN: i32 = 540;
+/// The list never gets narrower than this.
+const LIST_MIN: i32 = 380;
 /// Width of the panel beside the video.
 const PANEL_WIDTH: i32 = 340;
+/// The most it gets next to an enlarged video, so that the list has no empty part.
+const PANEL_WIDEST: i32 = 480;
 /// Its top is in line with the top of the video.
 const PANEL_TOP: i32 = 10;
 /// Height that shows the whole panel, and what it keeps in a low window.
@@ -26,8 +29,10 @@ const PANEL_FULL: i32 = 326;
 const PANEL_MIN: i32 = 180;
 /// Margin and border of the video (`.video-drop-area`), both sides together.
 const VIDEO_FRAME: i32 = 30;
-/// Lines up to 45 characters (the most in Preferences › QC) stand in one piece.
+/// Lines up to 45 characters (the most in Preferences › QC) stand in one piece; next to
+/// an enlarged video those up to the usual 42.
 const SAMPLE_LINE: &str = "Go back to the house, my friend, and stay put";
+const SAMPLE_LINE_ENLARGED: &str = "Of course you're ready, you're a rockstar.";
 
 fn video_height(column: i32) -> i32 {
     (column - VIDEO_FRAME) * 9 / 16 + VIDEO_FRAME
@@ -45,6 +50,7 @@ type Place = (i32, i32, i32, i32);
 struct Places {
     /// Width of the list, which starts at 0 and takes all the height.
     list: i32,
+    /// Height 0: no room for it
     panel: Place,
     video: Place,
     controls: Place,
@@ -56,9 +62,16 @@ fn places(width: i32, height: i32, (list_min, fit): (i32, i32), controls: i32, e
     if enlarged {
         let column = column_for(above_controls).min(width - list_min).max(COLUMN);
         let x = width - column;
+        // The height is the limit in a wide window; what is left holds the panel too
+        let panel = (x - list_min).min(PANEL_WIDEST);
+        let (list, panel) = if panel >= PANEL_WIDTH {
+            (x - panel, (x - panel, PANEL_TOP, panel, height - PANEL_TOP))
+        } else {
+            (x, (x, height, column, 0))
+        };
         return Places {
-            list: x,
-            panel: (x, height, column, 0),
+            list,
+            panel,
             video: (x, 0, column, above_controls),
             controls: (x, above_controls, column, controls),
         };
@@ -97,6 +110,8 @@ mod imp {
         /// List, background of the column, video, controls, panel
         pub parts: OnceCell<[gtk::Widget; 5]>,
         pub enlarged: Cell<bool>,
+        /// Called when the panel lost its place
+        pub on_panel_hidden: OnceCell<Box<dyn Fn()>>,
     }
 
     #[glib::object_subclass]
@@ -129,8 +144,7 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let Some([list, back, video, controls, panel]) = self.parts.get() else { return };
-            let controls_h = controls.measure(gtk::Orientation::Vertical, COLUMN).1;
-            let to = places(width, height, self.list_widths(), controls_h, self.enlarged.get());
+            let to = self.places(width, height);
             let place = |w: &gtk::Widget, (x, y, width, height): Place| {
                 if w.should_layout() {
                     // GTK wants the size asked for before it is given
@@ -143,7 +157,24 @@ mod imp {
             place(back, (to.list, 0, width - to.list, height));
             place(video, to.video);
             place(controls, to.controls);
-            place(panel, to.panel);
+            let room = to.panel.3 > 0;
+            if panel.is_child_visible() != room {
+                panel.set_child_visible(room);
+                if !room {
+                    // Not while the sizes are being given
+                    let area = self.obj().downgrade();
+                    glib::timeout_add_local_once(std::time::Duration::ZERO, move || {
+                        if let Some(area) = area.upgrade().filter(|a| !a.shows_panel()) {
+                            if let Some(f) = area.imp().on_panel_hidden.get() {
+                                f();
+                            }
+                        }
+                    });
+                }
+            }
+            if room {
+                place(panel, to.panel);
+            }
         }
     }
 }
@@ -155,10 +186,15 @@ glib::wrapper! {
 }
 
 impl imp::WideArea {
+    fn places(&self, width: i32, height: i32) -> Places {
+        let controls = self.parts.get().map_or(0, |p| p[3].measure(gtk::Orientation::Vertical, COLUMN).1);
+        places(width, height, self.list_widths(), controls, self.enlarged.get())
+    }
+
     /// Next to an enlarged video, and otherwise.
     fn list_widths(&self) -> (i32, i32) {
         let min = self.parts.get().map_or(0, |p| p[0].measure(gtk::Orientation::Horizontal, -1).0).max(LIST_MIN);
-        (min, self.obj().fit_width().max(min))
+        (self.obj().fit_width(true).max(min), self.obj().fit_width(false).max(min))
     }
 }
 
@@ -176,28 +212,43 @@ impl WideArea {
     }
 
     /// Width in which a line of the usual length stands in one piece, in the font in
-    /// use: margins, colour bar, number, times, text, shift (`line_box`).
-    fn fit_width(&self) -> i32 {
-        /// Times and duration (`width_chars` in `line_box`).
-        const DIGITS: i32 = 11 + 13 + 7;
-        const GAPS: i32 = 24 + 2 + 24 + 4 + 7 * 8;
+    /// use: margins, colour bar, number, times, text, shift (`line_box`). Next to an
+    /// enlarged video only the start and the text (`SMALL_VIDEO_ONLY`).
+    fn fit_width(&self, enlarged: bool) -> i32 {
+        /// Margins of the list and the row, colour bar, gaps between the parts.
+        const EDGES: i32 = 24 + 2 + 24 + 4;
+        const GAP: i32 = 8;
         let metrics = self.pango_context().metrics(None, None);
         let digit = metrics.approximate_digit_width().max(metrics.approximate_char_width());
         let text = |s: &str| self.create_pango_layout(Some(s)).pixel_size().0;
-        GAPS + DIGITS * digit / gtk::pango::SCALE + text("0000") + text(SAMPLE_LINE) + text("+00.0 s")
+        let digits = |n: i32| n * digit / gtk::pango::SCALE;
+        // Number, start (`width_chars` in `line_box`)
+        let both = EDGES + 3 * GAP + digits(4 + 11);
+        if enlarged {
+            // The number has a wider font than the one measured
+            both + text(SAMPLE_LINE_ENLARGED) + 2 * GAP
+        } else {
+            both + digits(13 + 7) + 3 * GAP + text(SAMPLE_LINE) + text("+00.0 s") + GAP
+        }
     }
 
     pub fn is_enlarged(&self) -> bool {
         self.imp().enlarged.get()
     }
 
-    /// Enlarged: the video takes all the height above the waveform, the panel is hidden.
+    /// Enlarged: the video takes all the height above the waveform; the panel stays only
+    /// if there is room beside the video.
     pub fn set_enlarged(&self, on: bool) {
         self.imp().enlarged.set(on);
-        if let Some([.., panel]) = self.imp().parts.get() {
-            panel.set_visible(!on);
-        }
         self.queue_resize();
+    }
+
+    pub fn shows_panel(&self) -> bool {
+        self.imp().places(self.width(), self.height()).panel.3 > 0
+    }
+
+    pub fn connect_panel_hidden(&self, f: impl Fn() + 'static) {
+        let _ = self.imp().on_panel_hidden.set(Box::new(f));
     }
 }
 
@@ -214,6 +265,9 @@ mod tests {
         assert_eq!(column(1700, 570), 960 + VIDEO_FRAME);
         // A narrow window: the list keeps its width
         assert_eq!(column(1200, 700), 1200 - LIST_MIN);
+        // Room for the panel as well: list, panel, video
+        let p = places(1920, 616 + CONTROLS, (393, 650), CONTROLS, true);
+        assert_eq!((p.list, p.panel.2, p.video.2), (393, 456, 1071));
         // Never smaller than the normal column
         assert_eq!(column(1200, 200), COLUMN);
     }

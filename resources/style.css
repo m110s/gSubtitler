@@ -395,6 +395,10 @@ button.soft.suggested-action:disabled {
     padding-bottom: 0;
 }
 
+.footer-toasts > toast button image {
+    color: inherit;
+}
+
 .footer-toasts > toast button.circular {
     min-width: 24px;
 }
@@ -453,10 +457,25 @@ button.soft.suggested-action:disabled {
     margin-bottom: 0;
 }
 
-.footer-button {
-    min-height: 0;
-    padding: 1px 10px;
-    font-size: 0.82em;
+/* Buttons of one height in the two rows at the bottom */
+.wide-bottom .waveform-tools button,
+.wide-footer button {
+    min-height: 22px;
+    padding: 4px 12px;
+}
+
+.wide-bottom .shift-buttons > button {
+    padding: 4px 7px;
+}
+
+.wide-footer {
+    padding-top: 7px;
+    padding-bottom: 7px;
+}
+
+.wide-footer label {
+    font-family: inherit;
+    font-size: 1em;
 }
 
 /* ========== Open menu with two tabs (src/window/open_menu.rs) ========== */

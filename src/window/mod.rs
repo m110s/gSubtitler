@@ -1453,7 +1453,8 @@ impl GSubtitlerWindow {
         if wide {
             // How far the line is from the saved file (update_line_shifts)
             let shift = gtk::Label::builder()
-                .css_classes(["line-shift", "numeric"])
+                .css_classes(["line-shift", "numeric", layout::SMALL_VIDEO_ONLY])
+                .visible(!self.has_enlarged_video())
                 .valign(gtk::Align::Center)
                 .build();
             row_box.append(&shift);

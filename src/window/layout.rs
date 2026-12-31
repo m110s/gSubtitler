@@ -6,8 +6,8 @@
 //!
 //! ```text
 //! header:  Logs Rename | Open (Video, Subtitle) | Undo Redo    title    QC, Find, Save, menu
-//! center:  encoding, shift; the lines, or the search | video + controls + panel (Sync, QC)
-//! bottom:  map of the film, waveform, one row with the zoom, sync points and height
+//! center:  the lines, or the search for subtitles     | video + controls + panel (Sync, QC)
+//! bottom:  map of the film, waveform, one row with the zoom, shift, sync points and height
 //! footer:  lines, line ending, encoding       codec, decoder, audio analysis
 //! ```
 
@@ -21,14 +21,14 @@ use super::GSubtitlerWindow;
 /// What the window needs from this layout later.
 #[derive(Debug)]
 pub struct Wide {
-    area: WideArea,
+    pub(super) area: WideArea,
     /// "lines" or "find"
     center: gtk::Stack,
     /// "sync" or "qc"
     panel: adw::ViewStack,
     enlarge_btn: gtk::Button,
-    /// "All lines" with the shift buttons
-    pub(super) shift_row: adw::ActionRow,
+    /// "Shift all"; its tooltip tells how far the lines are
+    pub(super) shift_label: gtk::Label,
 }
 
 /// Smallest window for a layout (the content can ask for a little more).
@@ -90,12 +90,12 @@ impl GSubtitlerWindow {
     pub(super) fn build_wide_layout(&self, b: &gtk::Builder) -> gtk::Widget {
         let toasts = get::<adw::ToastOverlay>(b, "toast_overlay");
         let header = self.wide_header(b);
-        let (center, shift_row) = wide_center(b);
+        let center = wide_center(b);
         let (panel, panel_box) = wide_panel(b);
         let (controls, enlarge_btn) = wide_controls(b);
         let video = take(get::<gtk::Overlay>(b, "video_overlay"));
         let area = WideArea::new(&center, &video, &controls, &panel_box);
-        let bottom = wide_bottom(b);
+        let (bottom, shift_label) = wide_bottom(b);
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&area);
@@ -135,9 +135,11 @@ impl GSubtitlerWindow {
         });
 
         self.connect_qc_tab(b, &panel);
+        // The same when the window gets smaller
+        area.connect_panel_hidden(glib::clone!(#[weak] panel, move || panel.set_visible_child_name("sync")));
         self.connect_find_action(b, &center);
 
-        let _ = self.imp().wide.set(Wide { area, center, panel, enlarge_btn, shift_row });
+        let _ = self.imp().wide.set(Wide { area, center, panel, enlarge_btn, shift_label });
         toasts.upcast()
     }
 
@@ -236,7 +238,7 @@ impl GSubtitlerWindow {
             move |f| {
                 panel.set_visible_child_name(if f.reveals_child() { "qc" } else { "sync" });
                 // The badge was clicked while the panel was hidden
-                if let Some(win) = weak.upgrade().filter(|_| f.reveals_child()) {
+                if let Some(win) = weak.upgrade().filter(|w| f.reveals_child() && w.wide().is_some_and(|w| !w.area.shows_panel())) {
                     win.set_large_video(false);
                 }
             }
@@ -362,11 +364,11 @@ impl GSubtitlerWindow {
 
     pub(crate) fn set_large_video(&self, on: bool) {
         let Some(wide) = self.wide().filter(|w| w.area.is_enlarged() != on) else { return };
-        // Its panel is hidden with a large video, so its filter must not stay on
-        if on {
+        wide.area.set_enlarged(on);
+        // The filter of a hidden QC tab must not stay on
+        if !wide.area.shows_panel() {
             wide.panel.set_visible_child_name("sync");
         }
-        wide.area.set_enlarged(on);
         self.each_line_box(None, |_, line| {
             let mut part = line.first_child();
             while let Some(p) = part {
@@ -438,46 +440,11 @@ fn find_label(w: &gtk::Widget, name: &str) -> Option<gtk::Label> {
     None
 }
 
-/// Above the lines, what changes all of them: the encoding and the shift.
-fn wide_lines_bar(b: &gtk::Builder) -> (gtk::Box, adw::ActionRow) {
-    let card = |row: &adw::ActionRow| {
-        let list = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .css_classes(["boxed-list", "lines-card"])
-            .build();
-        list.append(row);
-        list
-    };
-    // Files › Subtitle encoding of the classic sidebar
-    let encoding = take(get::<adw::ComboRow>(b, "encoding_row"));
-    encoding.set_title("Encoding");
-    let encoding = card(encoding.upcast_ref());
-    encoding.set_hexpand(true);
-
-    let buttons = take(get::<gtk::Button>(b, "shift_back_1s").parent().and_downcast::<gtk::Box>().unwrap());
-    margins(&buttons, 0, 0, 0);
-    buttons.set_spacing(4);
-    buttons.set_valign(gtk::Align::Center);
-    let shift_row = adw::ActionRow::builder().title("All lines").title_lines(1).subtitle_lines(1).build();
-    shift_row.add_suffix(&buttons);
-
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    margins(&bar, 12, 12, 0);
-    bar.append(&encoding);
-    bar.append(&card(&shift_row));
-    (bar, shift_row)
-}
-
 /// The lines and the search for subtitles, one at a time.
-fn wide_center(b: &gtk::Builder) -> (gtk::Stack, adw::ActionRow) {
+fn wide_center(b: &gtk::Builder) -> gtk::Stack {
     let lines = get::<gtk::Frame>(b, "subtitle_frame");
     get::<adw::ToolbarView>(b, "subtitle_toolbar").set_content(None::<&gtk::Widget>);
-    margins(&lines, 10, 12, 12);
-    lines.set_vexpand(true);
-    let (bar, shift_row) = wide_lines_bar(b);
-    let lines_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    lines_page.append(&bar);
-    lines_page.append(&lines);
+    margins(&lines, 12, 12, 12);
     // Left of the column with the shifts
     get::<gtk::Revealer>(b, "subtitle_jump_revealer").set_margin_end(88);
 
@@ -522,10 +489,12 @@ fn wide_center(b: &gtk::Builder) -> (gtk::Stack, adw::ActionRow) {
     margins(&download, 4, 0, 0);
     find.append(&download);
 
-    let center = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
-    center.add_named(&lines_page, Some("lines"));
+    // Each page with its own width: next to a large video the list is narrower than the search
+    let center =
+        gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hhomogeneous(false).build();
+    center.add_named(&lines, Some("lines"));
     center.add_named(&find, Some("find"));
-    (center, shift_row)
+    center
 }
 
 /// Sync and QC under the video.
@@ -637,8 +606,8 @@ fn wide_controls(b: &gtk::Builder) -> (gtk::Box, gtk::Button) {
     (controls, enlarge)
 }
 
-/// Map of the film, waveform and one row of tools: zoom | sync points | height.
-fn wide_bottom(b: &gtk::Builder) -> gtk::Box {
+/// Map of the film, waveform and one row of tools: zoom | shift | sync points | height.
+fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
     let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wide-bottom"]).build();
     let map = get::<gtk::DrawingArea>(b, "film_map").parent().and_downcast::<gtk::Frame>().unwrap();
     margins(&map, 10, 12, 8);
@@ -649,6 +618,15 @@ fn wide_bottom(b: &gtk::Builder) -> gtk::Box {
     let tools = take(tools);
     let next = take(get::<gtk::Button>(b, "next_mismatch_btn"));
     next.set_hexpand(false);
+
+    // "All lines" of the Manual sync card
+    let shift = take(get::<gtk::Button>(b, "shift_back_1s").parent().and_downcast::<gtk::Box>().unwrap());
+    margins(&shift, 0, 0, 0);
+    shift.set_spacing(0);
+    shift.set_homogeneous(false);
+    shift.set_valign(gtk::Align::Center);
+    shift.add_css_class("linked");
+    let shift_label = gtk::Label::new(Some("Shift all"));
 
     // Title and explanation of the Manual sync card
     let points_row = get::<adw::ActionRow>(b, "manual_sync_row");
@@ -667,6 +645,8 @@ fn wide_bottom(b: &gtk::Builder) -> gtk::Box {
     let middle = row(8);
     middle.set_hexpand(true);
     middle.set_margin_start(12);
+    middle.append(&shift_label);
+    middle.append(&shift);
     middle.append(&points);
     for btn in [&clear, &apply] {
         btn.set_hexpand(false);
@@ -677,21 +657,27 @@ fn wide_bottom(b: &gtk::Builder) -> gtk::Box {
     tools.insert_child_after(&middle, Some(&zoom_label));
     tools.insert_child_after(&next, Some(&middle));
     tools.insert_child_after(&separator(), Some(&next));
-    get::<gtk::Scale>(b, "waveform_zoom_scale").set_width_request(120);
+    get::<gtk::Scale>(b, "waveform_zoom_scale").set_width_request(88);
     margins(&tools, 4, 12, 8);
     bottom.append(&tools);
-    bottom
+    (bottom, shift_label)
 }
 
 fn wide_footer(b: &gtk::Builder) -> gtk::Box {
-    let footer = gtk::Box::builder().spacing(12).css_classes(["toolbar"]).build();
-    margins(&footer, 0, 12, 0);
+    let footer = gtk::Box::builder().spacing(12).css_classes(["toolbar", "wide-footer"]).build();
+    margins(&footer, 0, 6, 0);
     let count = take(get::<gtk::Label>(b, "subtitle_count_label"));
     count.set_hexpand(false);
     count.set_width_chars(13);
     footer.append(&count);
     footer.append(&take(get::<gtk::Label>(b, "subtitle_line_ending_label")));
-    footer.append(&take(get::<gtk::MenuButton>(b, "encoding_button")));
+    let encoding = take(get::<gtk::MenuButton>(b, "encoding_button"));
+    encoding.set_css_classes(&["raised"]);
+    // Always there; without a subtitle it cannot be pressed (encoding_menu.rs)
+    encoding.set_visible(true);
+    encoding.set_sensitive(false);
+    encoding.set_label("Encoding");
+    footer.append(&encoding);
 
     // Right half (messages come in the middle): the video, then Files › Audio analysis
     // of the classic sidebar. Fixed widths, so the progress moves nothing.
@@ -702,7 +688,7 @@ fn wide_footer(b: &gtk::Builder) -> gtk::Box {
     footer.append(&separator());
     let analysis = get::<adw::ActionRow>(b, "analysis_row");
     let sound = gtk::Label::builder()
-        .css_classes(["dim-label", "caption"])
+        .css_classes(["dim-label"])
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .width_chars(29)
         .max_width_chars(29)
@@ -712,9 +698,8 @@ fn wide_footer(b: &gtk::Builder) -> gtk::Box {
     analysis.bind_property("tooltip-text", &sound, "tooltip-text").sync_create().build();
     let analyze = get::<gtk::Button>(b, "analyze_btn");
     analysis.remove(&analyze);
-    analyze.set_width_request(70);
+    analyze.set_width_request(84);
     analyze.set_valign(gtk::Align::Center);
-    analyze.add_css_class("footer-button");
     footer.append(&sound);
     footer.append(&analyze);
     footer
