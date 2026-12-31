@@ -222,9 +222,62 @@
                     <property name="selection-mode">none</property>
                     <style><class name="boxed-list" /></style>
                     <child>
+                      <object class="AdwActionRow" id="shift_row">
+                        <property name="title">Shift all lines</property>
+                        <property name="subtitle">Earlier or later, in small steps</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkListBoxRow">
+                        <property name="activatable">false</property>
+                        <property name="selectable">false</property>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="spacing">8</property>
+                            <property name="homogeneous">true</property>
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="margin-top">8</property>
+                            <property name="margin-bottom">8</property>
+                            <style><class name="shift-buttons" /></style>
+                            <child>
+                              <object class="GtkButton" id="shift_back_1s">
+                                <property name="label">−1 s</property>
+                                <property name="tooltip-text">All lines 1 second earlier</property>
+                                <property name="sensitive">false</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="shift_back_100ms">
+                                <property name="label">−0.1 s</property>
+                                <property name="tooltip-text">All lines 100 ms earlier</property>
+                                <property name="sensitive">false</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="shift_fwd_100ms">
+                                <property name="label">+0.1 s</property>
+                                <property name="tooltip-text">All lines 100 ms later</property>
+                                <property name="sensitive">false</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="shift_fwd_1s">
+                                <property name="label">+1 s</property>
+                                <property name="tooltip-text">All lines 1 second later</property>
+                                <property name="sensitive">false</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
                       <object class="AdwActionRow" id="manual_sync_row">
                         <property name="title">No sync points</property>
-                        <property name="subtitle">Double-click a line, find the moment it is spoken, then press +. One point moves all lines, more also fix a drift.</property>
+                        <property name="subtitle">Double-click a line, find where it is spoken, then press +. More points also fix a drift.</property>
                       </object>
                     </child>
                     <child>
@@ -252,6 +305,54 @@
                                 <style><class name="suggested-action" /><class name="soft" /></style>
                               </object>
                             </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <!-- What the open files are read as; the way out when it went wrong -->
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Files</property>
+                    <property name="xalign">0</property>
+                    <property name="margin-top">16</property>
+                    <style><class name="heading" /></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkListBox">
+                    <property name="selection-mode">none</property>
+                    <style><class name="boxed-list" /></style>
+                    <child>
+                      <object class="AdwActionRow" id="encoding_row">
+                        <property name="title">Subtitle encoding</property>
+                        <property name="subtitle">No subtitle open</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkMenuButton" id="encoding_row_button">
+                            <property name="label">–</property>
+                            <property name="always-show-arrow">true</property>
+                            <property name="valign">center</property>
+                            <property name="sensitive">false</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwActionRow" id="analysis_row">
+                        <property name="title">Audio analysis</property>
+                        <property name="subtitle">No video open</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
+                        <child type="suffix">
+                          <object class="GtkButton" id="analyze_btn">
+                            <property name="label">Analyze</property>
+                            <property name="valign">center</property>
+                            <property name="width-request">96</property>
+                            <property name="sensitive">false</property>
                           </object>
                         </child>
                       </object>

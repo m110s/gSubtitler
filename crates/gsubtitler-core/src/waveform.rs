@@ -347,13 +347,29 @@ fn merge_segments(
 /// hundreds of MB into /tmp after the app is gone).
 static RUNNING_FFMPEG: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
 
+/// ffmpeg that wrote nothing for this long is stuck (dead network folder, broken file).
+const FFMPEG_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+/// ffprobe reads only the beginning of the file.
+const FFPROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Kill a running ffmpeg extraction (app shutdown).
 pub fn kill_running_extraction() {
-    if let Ok(mut child) = RUNNING_FFMPEG.lock() {
-        if let Some(mut child) = child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+    let child = RUNNING_FFMPEG.lock().ok().and_then(|mut c| c.take());
+    if let Some(child) = child {
+        stop_child(child);
+    }
+}
+
+/// Kills the process and waits for its end, but not forever: one that hangs in a read
+/// from a dead network folder ends only when the read does. Never call it with
+/// RUNNING_FFMPEG locked, the app takes that lock when it closes.
+fn stop_child(mut child: std::process::Child) {
+    let _ = child.kill();
+    for _ in 0..50 {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
         }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -373,7 +389,15 @@ pub fn extract_audio(
     out: &std::path::Path,
     is_cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<()> {
-    let layout = audio_layout(video_path, audio_stream);
+    let layout = match audio_layout(video_path, audio_stream, FFPROBE_TIMEOUT, is_cancelled) {
+        AudioLayout::NoAudio => anyhow::bail!("this video has no sound"),
+        AudioLayout::Stuck => anyhow::bail!("the video file cannot be read"),
+        AudioLayout::Unknown => None,
+        AudioLayout::Known(layout) => Some(layout),
+    };
+    if is_cancelled() {
+        anyhow::bail!("cancelled");
+    }
     let centre = layout.as_deref().is_some_and(layout_has_centre);
     crate::app_log!(
         "[waveform] audio layout {}: {}",
@@ -381,22 +405,67 @@ pub fn extract_audio(
         if centre { "centre channel" } else { "mono downmix" }
     );
     let mono: &[&str] = if centre { &["-af", "pan=mono|c0=FC"] } else { &["-ac", "1"] };
-    run_ffmpeg_extract(video_path, audio_stream, out, is_cancelled, mono)
+    run_ffmpeg_extract(video_path, audio_stream, out, is_cancelled, mono, FFMPEG_STALL)
 }
 
-/// Channel layout ("5.1(side)", "stereo" …) of the audio stream, from ffprobe
-/// (the GNOME runtime ships it next to ffmpeg). None = first audio stream.
-fn audio_layout(video_path: &PathBuf, audio_stream: Option<usize>) -> Option<String> {
-    let output = crate::tools::command("ffprobe")
+#[derive(Debug, PartialEq)]
+enum AudioLayout {
+    /// "5.1(side)", "stereo" …
+    Known(String),
+    /// Not in the file, or ffprobe is missing.
+    Unknown,
+    NoAudio,
+    /// No answer in time.
+    Stuck,
+}
+
+/// Channel layout of the audio stream, from ffprobe (the GNOME runtime ships it next
+/// to ffmpeg). `audio_stream` None = first audio stream.
+fn audio_layout(
+    video_path: &PathBuf,
+    audio_stream: Option<usize>,
+    timeout: std::time::Duration,
+    is_cancelled: &dyn Fn() -> bool,
+) -> AudioLayout {
+    use std::io::Read;
+    let child = crate::tools::command("ffprobe")
         .args(["-v", "error", "-select_streams"])
         .arg(format!("a:{}", audio_stream.unwrap_or(0)))
-        .args(["-show_entries", "stream=channel_layout", "-of", "csv=p=0"])
+        // codec_type is always there, so an empty answer means no such stream
+        .args(["-show_entries", "stream=codec_type,channel_layout", "-of", "csv=p=0"])
         .arg(video_path)
         .stdin(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    let layout = String::from_utf8_lossy(&output.stdout).lines().next()?.trim().to_string();
-    (!layout.is_empty() && layout != "unknown").then_some(layout)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return AudioLayout::Unknown };
+    let end = std::time::Instant::now() + timeout;
+    // The answer is one short line, it cannot fill the pipe
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < end && !is_cancelled() => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => {
+                stop_child(child);
+                return AudioLayout::Stuck;
+            }
+            Err(_) => return AudioLayout::Unknown,
+        }
+    };
+    let mut text = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut text);
+    }
+    match text.lines().next().map(str::trim) {
+        Some(line) if !line.is_empty() => match line.split_once(',') {
+            Some((_, layout)) if !layout.is_empty() && layout != "unknown" => AudioLayout::Known(layout.to_string()),
+            _ => AudioLayout::Unknown,
+        },
+        _ if status.success() => AudioLayout::NoAudio,
+        _ => AudioLayout::Unknown,
+    }
 }
 
 /// Layouts with a front-centre channel (`ffmpeg -layouts`).
@@ -434,6 +503,7 @@ fn run_ffmpeg_extract(
     out: &std::path::Path,
     is_cancelled: &dyn Fn() -> bool,
     mono_args: &[&str],
+    stall: std::time::Duration,
 ) -> anyhow::Result<()> {
     let mut args = vec![
         "-y".to_string(),
@@ -462,9 +532,15 @@ fn run_ffmpeg_extract(
     let pid = child.id();
     // The child lives in RUNNING_FFMPEG so kill_running_extraction() can reach it;
     // None there = it was killed on app exit.
-    *RUNNING_FFMPEG.lock().unwrap() = Some(child);
+    // An older extraction that did not notice yet that it was cancelled ends here.
+    let older = RUNNING_FFMPEG.lock().unwrap().replace(child);
+    if let Some(older) = older {
+        stop_child(older);
+    }
+    let mut written = 0;
+    let mut last_write = std::time::Instant::now();
     let result = loop {
-        {
+        let given_up = {
             let mut running = RUNNING_FFMPEG.lock().unwrap();
             let Some(child) = running.as_mut().filter(|c| c.id() == pid) else {
                 break Err(anyhow::anyhow!("cancelled"));
@@ -480,14 +556,26 @@ fn run_ffmpeg_extract(
                     break Err(anyhow::anyhow!("waiting for ffmpeg failed: {e}"));
                 }
             }
-            if is_cancelled() {
-                if let Some(mut child) = running.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                let _ = std::fs::remove_file(out);
-                break Err(anyhow::anyhow!("cancelled"));
+            let size = std::fs::metadata(out).map_or(0, |m| m.len());
+            if size != written {
+                written = size;
+                last_write = std::time::Instant::now();
             }
+            let reason = if is_cancelled() {
+                Some("cancelled")
+            } else if last_write.elapsed() > stall {
+                Some("reading the sound got stuck")
+            } else {
+                None
+            };
+            reason.map(|r| (r, running.take()))
+        };
+        if let Some((reason, child)) = given_up {
+            if let Some(child) = child {
+                stop_child(child);
+            }
+            let _ = std::fs::remove_file(out);
+            break Err(anyhow::anyhow!(reason));
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
@@ -517,7 +605,7 @@ mod vad_dump {
         // GSUB_AUDIO_STREAM=N (default 0); GSUB_VAD_MONO=1 = old mono downmix, for comparison
         let stream = std::env::var("GSUB_AUDIO_STREAM").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
         if std::env::var("GSUB_VAD_MONO").is_ok() {
-            super::run_ffmpeg_extract(&video, Some(stream), &wav, &|| false, &["-ac", "1"]).unwrap();
+            super::run_ffmpeg_extract(&video, Some(stream), &wav, &|| false, &["-ac", "1"], super::FFMPEG_STALL).unwrap();
         } else {
             super::extract_audio(&video, Some(stream), &wav, &|| false).unwrap();
         }
@@ -543,6 +631,28 @@ mod layout_tests {
         for code in [1, 255, 254] {
             assert!(!super::disk_was_full(code), "{code}");
         }
+    }
+
+    /// A pipe nobody writes to behaves like a file on a dead network folder.
+    #[test]
+    #[cfg(unix)]
+    fn stuck_file_does_not_hang() {
+        let have = |bin| std::process::Command::new(bin).arg("-version").output().is_ok();
+        if !have("ffmpeg") || !have("ffprobe") {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("gsubtitler-stuck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("video.mkv");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let second = std::time::Duration::from_secs(1);
+        let t = std::time::Instant::now();
+        assert_eq!(audio_layout(&pipe, Some(0), second, &|| false), AudioLayout::Stuck);
+        let e = run_ffmpeg_extract(&pipe, Some(0), &dir.join("a.wav"), &|| false, &["-ac", "1"], second).unwrap_err();
+        assert!(e.to_string().contains("stuck"), "{e}");
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+        assert!(RUNNING_FFMPEG.lock().unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The whole analysis when the temporary folder is too small:

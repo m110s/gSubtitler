@@ -795,6 +795,22 @@ pub fn apply_global_offset(entries: &mut [SubtitleEntry], offset_ms: i64) {
     }
 }
 
+/// Moves every line by the same time, but no line before 0:00 (the distances between the
+/// lines stay). Returns the real shift.
+pub fn shift_all(entries: &mut [SubtitleEntry], shift_ms: i64) -> i64 {
+    let first = entries.iter().map(|e| e.start_ms).min().unwrap_or(0) as i64;
+    let shift = shift_ms.max(-first);
+    apply_global_offset(entries, shift);
+    shift
+}
+
+/// The one shift between two versions of the lines; None when they differ in another way.
+pub fn common_shift(from: &[SubtitleEntry], to: &[SubtitleEntry]) -> Option<i64> {
+    let by = |a: &SubtitleEntry, b: &SubtitleEntry| b.start_ms as i64 - a.start_ms as i64;
+    let shift = by(from.first()?, to.first()?);
+    (from.len() == to.len() && from.iter().zip(to).all(|(a, b)| by(a, b) == shift)).then_some(shift)
+}
+
 /// Result of auto-sync with FPS correction.
 #[derive(Debug, Clone)]
 pub struct FpsSyncResult {
@@ -1791,5 +1807,24 @@ mod qc_real_file {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shift_tests {
+    use super::*;
+
+    #[test]
+    fn shift_keeps_distances_and_stops_at_zero() {
+        let line = |start_ms| SubtitleEntry { index: 1, start_ms, end_ms: start_ms + 500, text: "x".into() };
+        let file = vec![line(700), line(3000)];
+        let mut lines = file.clone();
+        assert_eq!(shift_all(&mut lines, 100), 100);
+        assert_eq!(common_shift(&file, &lines), Some(100));
+        assert_eq!(shift_all(&mut lines, -1000), -800);
+        assert_eq!((lines[0].start_ms, lines[1].start_ms, lines[1].end_ms), (0, 2300, 2800));
+        lines[1].start_ms += 1;
+        assert_eq!(common_shift(&file, &lines), None);
+        assert_eq!(common_shift(&[], &[]), None);
     }
 }

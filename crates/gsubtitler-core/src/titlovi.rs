@@ -102,6 +102,7 @@ pub fn login(username: &str, password: &str) -> Result<(String, i64, i64)> {
     app_log!("[Titlovi] POST /gettoken user={}", username);
 
     let resp = crate::http::agent().post(&url)
+        .timeout(crate::http::SEARCH_TIMEOUT)
         .set("User-Agent", USER_AGENT)
         .set("Content-Length", "0")
         .send_bytes(b"")
@@ -215,6 +216,9 @@ fn search_with_token(params: &SearchParams, token: &str, user_id: i64) -> Result
     let mut page = 1i64;
 
     loop {
+        if crate::http::stopped() {
+            return Err(anyhow!("cancelled"));
+        }
         let url = format!("{}&pg={}", base_url, page);
         let resp = get_with_retry(&url).map_err(|e| match e {
             ureq::Error::Status(code @ (401 | 403), _) => anyhow::Error::new(TokenRejected(code)),
@@ -1082,7 +1086,8 @@ const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 fn get_with_retry(url: &str) -> std::result::Result<ureq::Response, ureq::Error> {
     let mut attempt = 0;
     loop {
-        match crate::http::agent().get(url).set("User-Agent", USER_AGENT).call() {
+        let request = crate::http::agent().get(url).timeout(crate::http::SEARCH_TIMEOUT);
+        match request.set("User-Agent", USER_AGENT).call() {
             Err(ureq::Error::Status(429, resp)) if attempt < MAX_RATE_LIMIT_RETRIES => {
                 attempt += 1;
                 let wait = resp
@@ -1092,7 +1097,10 @@ fn get_with_retry(url: &str) -> std::result::Result<ureq::Response, ureq::Error>
                     .clamp(1, 30);
                 app_log!("[Titlovi] Rate limited (HTTP 429), waiting {} s (retry {}/{})",
                          wait, attempt, MAX_RATE_LIMIT_RETRIES);
-                std::thread::sleep(std::time::Duration::from_secs(wait));
+                crate::http::pause(std::time::Duration::from_secs(wait));
+                if crate::http::stopped() {
+                    return Err(ureq::Error::Status(429, resp));
+                }
             }
             r => return r,
         }
@@ -1112,10 +1120,7 @@ fn http_error(e: ureq::Error) -> String {
             };
             format!("HTTP {code}{hint}")
         }
-        ureq::Error::Transport(t) => match t.message() {
-            Some(m) => format!("{}: {}", t.kind(), m),
-            None => t.kind().to_string(),
-        },
+        ureq::Error::Transport(t) => crate::http::transport_error(&t),
     }
 }
 

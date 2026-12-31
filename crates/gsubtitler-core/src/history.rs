@@ -8,6 +8,9 @@ use std::rc::Rc;
 
 use crate::utils::SubtitleEntry;
 
+/// Repeated presses of this one are a single step ("+0.1 s" pressed ten times).
+pub const SHIFT_LABEL: &str = "Shift All Lines";
+
 /// Older steps are forgotten.
 const MAX_STEPS: usize = 50;
 
@@ -61,6 +64,14 @@ impl History {
             return false;
         }
         let new = State { entries: Rc::new(entries.to_vec()), char_fix_applied };
+        if label == SHIFT_LABEL && self.redo.is_empty() && self.undo_label() == Some(SHIFT_LABEL) {
+            self.current = new;
+            // Shifted there and back: nothing left to undo
+            if self.undo.last().is_some_and(|s| s.state.entries == self.current.entries) {
+                self.undo.pop();
+            }
+            return true;
+        }
         let old = std::mem::replace(&mut self.current, new);
         self.undo.push(Step { label: label.to_string(), state: old });
         if self.undo.len() > MAX_STEPS {
@@ -78,6 +89,11 @@ impl History {
     /// Do the current lines differ from the file?
     pub fn is_modified(&self) -> bool {
         self.saved != self.current.entries
+    }
+
+    /// The lines as they are in the file.
+    pub fn saved(&self) -> &[SubtitleEntry] {
+        &self.saved
     }
 
     pub fn undo_label(&self) -> Option<&str> {
@@ -155,6 +171,21 @@ mod tests {
         h.undo();
         h.record("Edit Line", &lines(&[2]), false);
         assert!(h.redo_label().is_none());
+    }
+
+    #[test]
+    fn shifts_in_a_row_are_one_step() {
+        let mut h = History::default();
+        h.reset(&lines(&[1000]));
+        h.record("Edit Line", &lines(&[1001]), false);
+        for t in [1101, 1201, 1301] {
+            h.record(SHIFT_LABEL, &lines(&[t]), false);
+        }
+        assert_eq!(*h.undo().unwrap().entries, lines(&[1001]));
+        assert_eq!(*h.redo().unwrap().entries, lines(&[1301]));
+        // Back where the shifts began: the step is gone
+        h.record(SHIFT_LABEL, &lines(&[1001]), false);
+        assert_eq!(h.undo_label(), Some("Edit Line"));
     }
 
     #[test]

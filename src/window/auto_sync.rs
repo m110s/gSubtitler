@@ -68,7 +68,7 @@ enum Lines {
     Other,
 }
 
-fn seconds(ms: i64) -> String {
+pub(super) fn seconds(ms: i64) -> String {
     if ms.abs() < 50 {
         return "0.0 s".into();
     }
@@ -204,7 +204,37 @@ impl GSubtitlerWindow {
             });
             imp.auto_sync_rows.borrow_mut().insert(slot, (choice, row, radio, value));
         }
+        imp.analysis_row.replace(builder.object("analysis_row"));
+        if let Some(btn) = builder.object::<gtk::Button>("analyze_btn") {
+            let weak = self.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(win) = weak.upgrade() {
+                    win.analyze_button_pressed();
+                }
+            });
+            imp.analyze_btn.replace(Some(btn));
+        }
         self.update_auto_sync_ui();
+    }
+
+    /// Files › Audio analysis: Analyze (again, without the saved result) or Stop.
+    pub(crate) fn analyze_button_pressed(&self) {
+        let imp = self.imp();
+        if imp.waveform_loading.load(std::sync::atomic::Ordering::Relaxed) {
+            app_log!("[waveform] stopped");
+            let stopped = imp.auto_analyzed.borrow().clone();
+            self.reset_waveform();
+            // Or it would start again on its own
+            imp.auto_analyzed.replace(stopped);
+            self.update_auto_sync_ui();
+            return;
+        }
+        let video = imp.current_video_path_thumb.borrow().clone();
+        if let Some(path) = video {
+            self.reset_auto_sync();
+            self.start_waveform_extraction(path.into(), true);
+            self.update_auto_sync_ui();
+        }
     }
 
     /// The button, see the module docs.
@@ -226,7 +256,9 @@ impl GSubtitlerWindow {
         } else if imp.vad_segments.lock().unwrap().is_some() {
             self.find_sync(false);
         } else if imp.has_video.get() && !imp.subtitle_entries.borrow().is_empty() {
-            imp.auto_sync_stage.set(AutoSyncStage::Analyzing);
+            if !crate::settings::SETTINGS.lock().unwrap().analyze_on_open {
+                imp.auto_sync_stage.set(AutoSyncStage::Analyzing);
+            }
             self.start_audio_analysis();
             self.update_auto_sync_ui();
         }
@@ -240,7 +272,7 @@ impl GSubtitlerWindow {
         }
         let video = imp.current_video_path_thumb.borrow().clone();
         if let Some(path) = video {
-            self.start_waveform_extraction(path.into());
+            self.start_waveform_extraction(path.into(), false);
         }
     }
 
@@ -254,6 +286,7 @@ impl GSubtitlerWindow {
             self.wake_waveform();
         } else if let Some(error) = imp.waveform_error.lock().unwrap().take() {
             self.show_toast(&format!("Audio analysis failed: {error}"));
+            imp.analysis_error.replace(Some(error));
         }
         let apply = imp.auto_sync_stage.replace(AutoSyncStage::Idle) == AutoSyncStage::Analyzing;
         if done {
@@ -473,18 +506,18 @@ impl GSubtitlerWindow {
             || stage == AutoSyncStage::Analyzing
             || (on_open && !analyzed && imp.has_video.get() && imp.auto_analyzed.borrow().is_none());
 
-        let (label, enabled, highlight) = match &*results {
-            _ if stage == AutoSyncStage::Analyzing => ("Cancel", true, false),
-            _ if busy || analyzing => ("Apply Sync", false, true),
-            Some(r) if matches!(r.lines, Lines::Changed(_) | Lines::Other) => ("Find Again", true, false),
-            Some(r) if matches!(r.lines, Lines::Synced(c) if c == r.chosen) => ("Applied", false, false),
-            Some(r) => {
-                let minor = r.chosen == r.recommended && r.off_by_less_than(NEARLY_IN_SYNC_MS);
-                ("Apply Sync", r.can_apply(), !minor)
-            }
-            None if has_files && imp.auto_sync_failed.get() => ("Find Again", true, false),
-            None if has_files && !analyzed => ("Sync to Audio", true, true),
-            None => (if on_open { "Apply Sync" } else { "Sync to Audio" }, false, true),
+        let failed = imp.analysis_error.borrow().clone();
+        let (label, enabled) = match &*results {
+            _ if stage == AutoSyncStage::Analyzing => ("Cancel", true),
+            _ if busy || analyzing => ("Apply Sync", false),
+            Some(r) if matches!(r.lines, Lines::Changed(_) | Lines::Other) => ("Find Again", true),
+            Some(r) if matches!(r.lines, Lines::Synced(c) if c == r.chosen) => ("Applied", false),
+            Some(r) => ("Apply Sync", r.can_apply()),
+            None if has_files && failed.is_some() => ("Try Again", true),
+            None if has_files && imp.auto_sync_failed.get() => ("Find Again", true),
+            // Not analyzed on its own, or stopped
+            None if has_files && !analyzed => (if on_open { "Analyze Audio" } else { "Sync to Audio" }, true),
+            None => (if on_open { "Apply Sync" } else { "Sync to Audio" }, false),
         };
         if let Some(ref btn) = *imp.sync_to_audio_btn.borrow() {
             btn.set_label(label);
@@ -492,13 +525,17 @@ impl GSubtitlerWindow {
             btn.set_tooltip_text(Some(match label {
                 "Cancel" => "Stops waiting for the analysis",
                 "Find Again" => "The lines were changed: searches the shift for them as they are now",
+                "Try Again" => "Analyzes the sound of the video again",
+                "Analyze Audio" => "Analyzes the sound and finds the shift of the subtitle",
                 "Sync to Audio" => "Analyzes the sound, finds the shift of the subtitle and applies it (undo with Ctrl+Z)",
                 _ => "Applies the chosen result to all lines (undo with Ctrl+Z)",
             }));
-            if highlight {
-                btn.add_css_class("suggested-action");
-            } else {
+            // Always blue when it can be pressed: a grey one next to pale blue ones looks
+            // disabled
+            if label == "Cancel" {
                 btn.remove_css_class("suggested-action");
+            } else {
+                btn.add_css_class("suggested-action");
             }
         }
 
@@ -521,15 +558,19 @@ impl GSubtitlerWindow {
             (_, Some(r), Some(Lines::Changed(c))) => (r.summary(c).0, "Lines were changed after that".into()),
             (_, Some(_), _) => ("Lines were changed".into(), "The results are for the old times".into()),
             _ if !imp.has_video.get() => ("Not ready yet".into(), "Open a video and a subtitle".into()),
+            _ if failed.is_some() => ("Audio analysis failed".into(), super::online::sentence(failed.as_deref().unwrap_or_default())),
             _ if !has_files => ("Not ready yet".into(), "Open or download a subtitle".into()),
             _ if imp.auto_sync_failed.get() => ("No shift found".into(), "Not enough speech or lines".into()),
+            _ if on_open => ("Not analyzed".into(), "The sound is needed to find the shift".into()),
             _ => ("Ready".into(), "Finds the shift and applies it".into()),
         };
         if let Some(ref row) = *imp.auto_sync_status_row.borrow() {
             row.set_title(&title);
             row.set_subtitle(&subtitle);
             let has_match = !busy && !analyzing && lines.is_some_and(|l| l != Lines::Other);
-            row.set_tooltip_text(has_match.then_some(MATCH_TIP));
+            // Errors can be longer than the row
+            let error = failed.as_deref().filter(|_| results.is_none() && !busy && !analyzing);
+            row.set_tooltip_text(if has_match { Some(MATCH_TIP) } else { error });
         }
         if let Some(ref spinner) = *imp.auto_sync_spinner.borrow() {
             spinner.set_visible(busy || analyzing);
@@ -542,6 +583,8 @@ impl GSubtitlerWindow {
             };
             icon.set_visible(!busy && !analyzing && fits);
         }
+
+        self.update_analysis_row(analyzing, failed.as_deref());
 
         // Only while the lines still are what a result can replace
         let choosable = !busy && matches!(lines, Some(Lines::Original | Lines::Synced(_)));
@@ -582,6 +625,44 @@ impl GSubtitlerWindow {
             radio.set_active(choosable && results.as_ref().is_some_and(|r| r.chosen == *choice));
         }
         imp.auto_sync_updating.set(false);
+    }
+
+    /// Files › Audio analysis.
+    fn update_analysis_row(&self, analyzing: bool, failed: Option<&str>) {
+        let imp = self.imp();
+        let has_video = imp.has_video.get();
+        if let Some(ref row) = *imp.analysis_row.borrow() {
+            let text = if !has_video {
+                "No video open".to_string()
+            } else if analyzing {
+                match imp.analysis_progress.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => "Reading the sound…".to_string(),
+                    percent => format!("Finding the speech… {percent}%"),
+                }
+            } else if let Some(error) = failed {
+                format!("Failed: {error}")
+            } else if let Some(ref vad) = *imp.vad_segments.lock().unwrap() {
+                let speech: u64 = vad.iter().map(|s| s.end_ms - s.start_ms).sum();
+                let all = imp.waveform_data.lock().unwrap().as_ref().map_or(0, |d| d.duration_ms).max(1);
+                format!("Speech in {}% of the video", percent(speech as f64 / all as f64))
+            } else {
+                "Not done yet".to_string()
+            };
+            row.set_subtitle(&text);
+            row.set_tooltip_text(Some(&format!(
+                "{text}\n\nThe waveform, the map of the film and Auto sync come from this analysis"
+            )));
+        }
+        if let Some(ref btn) = *imp.analyze_btn.borrow() {
+            let running = imp.waveform_loading.load(std::sync::atomic::Ordering::Relaxed);
+            btn.set_label(if running { "Stop" } else { "Analyze" });
+            btn.set_sensitive(has_video);
+            btn.set_tooltip_text(Some(if running {
+                "Stops the analysis"
+            } else {
+                "Reads and analyzes the sound again, for example when the waveform or the results look wrong"
+            }));
+        }
     }
 
     /// Asks before a piecewise Apply that leaves lines out (scenes the video does

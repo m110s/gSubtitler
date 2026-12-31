@@ -155,6 +155,14 @@ pub struct GSubtitlerWindow {
     pub analysis_progress: Arc<std::sync::atomic::AtomicU8>,
     /// Why the last analysis failed (shown once).
     pub waveform_error: Arc<Mutex<Option<String>>>,
+    /// Why the last analysis of this video failed.
+    pub analysis_error: RefCell<Option<String>>,
+    pub analysis_row: RefCell<Option<adw::ActionRow>>,
+    pub analyze_btn: RefCell<Option<gtk::Button>>,
+    pub encoding_row: RefCell<Option<adw::ActionRow>>,
+    pub encoding_row_button: RefCell<Option<gtk::MenuButton>>,
+    pub shift_row: RefCell<Option<adw::ActionRow>>,
+    pub shift_buttons: RefCell<Vec<gtk::Button>>,
     /// Audio analysis generation: bumped by every start and every reset (new video,
     /// close). A running analysis compares it to its own and, if stale, kills its
     /// ffmpeg, skips VAD and discards its result.
@@ -214,6 +222,9 @@ pub struct GSubtitlerWindow {
     pub osub_download_btn: RefCell<Option<gtk::Button>>,
     pub osub_results_list: RefCell<Option<gtk::ListBox>>,
     pub osub_status_label: RefCell<Option<gtk::Label>>,
+    pub results_placeholder: RefCell<Option<super::online::ResultsPlaceholder>>,
+    /// The search or download that is running (online.rs).
+    pub online_job: RefCell<Option<super::online::OnlineJob>>,
     pub osub_results: RefCell<Vec<crate::opensubtitles::SubtitleResult>>,
     pub osub_video_hash: RefCell<Option<String>>,
 
@@ -353,6 +364,13 @@ impl Default for GSubtitlerWindow {
             waveform_playhead_ms: Rc::new(Cell::new(0.0)),
             waveform_zoom_ms: Rc::new(Cell::new(10_000.0)),
             waveform_error: Arc::default(),
+            analysis_error: RefCell::new(None),
+            analysis_row: RefCell::new(None),
+            analyze_btn: RefCell::new(None),
+            encoding_row: RefCell::new(None),
+            encoding_row_button: RefCell::new(None),
+            shift_row: RefCell::new(None),
+            shift_buttons: RefCell::new(Vec::new()),
             waveform_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             analysis_progress: Arc::default(),
             waveform_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -394,6 +412,8 @@ impl Default for GSubtitlerWindow {
             osub_download_btn: RefCell::new(None),
             osub_results_list: RefCell::new(None),
             osub_status_label: RefCell::new(None),
+            results_placeholder: RefCell::new(None),
+            online_job: RefCell::new(None),
             osub_results: RefCell::new(Vec::new()),
             osub_video_hash: RefCell::new(None),
             titlovi_results: RefCell::new(Vec::new()),
@@ -1055,6 +1075,11 @@ impl ObjectImpl for GSubtitlerWindow {
             obj.setup_encoding_menu(&btn);
             self.encoding_button.replace(Some(btn));
         }
+        self.encoding_row.replace(builder.object("encoding_row"));
+        if let Some(btn) = builder.object::<gtk::MenuButton>("encoding_row_button") {
+            obj.setup_encoding_menu(&btn);
+            self.encoding_row_button.replace(Some(btn));
+        }
 
         // --- Sidebar widgets ---
 
@@ -1641,6 +1666,7 @@ impl ObjectImpl for GSubtitlerWindow {
         }
 
         obj.setup_auto_sync(&builder);
+        obj.setup_shift(&builder);
         obj.setup_film_map(&builder);
         self.manual_sync_row.replace(builder.object("manual_sync_row"));
 
@@ -1919,7 +1945,8 @@ impl ObjectImpl for GSubtitlerWindow {
                     let old_state = waveform_indicator_state.replace(new_state);
                     if let Some(w) = window_weak.upgrade() {
                         // An analysis can fail before the timer sees it running
-                        let waiting = w.imp().auto_sync_stage.get() == super::auto_sync::AutoSyncStage::Analyzing;
+                        let waiting = w.imp().auto_sync_stage.get() == super::auto_sync::AutoSyncStage::Analyzing
+                            || w.imp().waveform_error.lock().unwrap().is_some();
                         if (new_state != old_state || waiting) && new_state != 1 {
                             w.on_audio_analysis_ended(new_state == 2);
                         }
@@ -1992,15 +2019,10 @@ impl ObjectImpl for GSubtitlerWindow {
                 if let Some(w) = window_weak.upgrade() {
                     let imp = w.imp();
                     let name = g.active_name().map(|s| s.to_string()).unwrap_or_default();
-                    let (src, label) = if name == "titlovi" {
-                        (1u8, "Search Titlovi.com")
-                    } else {
-                        (0u8, "Search OpenSubtitles")
-                    };
-                    imp.sub_source.set(src);
-                    if let Some(ref sb) = *imp.osub_search_btn.borrow() {
-                        sb.set_label(label);
-                    }
+                    // First, it still belongs to the other site
+                    w.cancel_online();
+                    imp.sub_source.set((name == "titlovi") as u8);
+                    w.update_online_buttons();
                     w.osub_clear_results();
                 }
             });
@@ -2051,25 +2073,11 @@ impl ObjectImpl for GSubtitlerWindow {
             self.osub_status_label.replace(Some(label));
         }
         if let Some(list) = builder.object::<gtk::ListBox>("osub_results_list") {
-            // Placeholder when list is empty
-            let placeholder = gtk::Label::builder()
-                .label("Search OpenSubtitles to find subtitles\nfor the current video")
-                .justify(gtk::Justification::Center)
-                .vexpand(true)
-                .valign(gtk::Align::Center)
-                .margin_top(24)
-                .margin_bottom(24)
-                .css_classes(["dim-label"])
-                .build();
-            list.set_placeholder(Some(&placeholder));
-
+            obj.setup_results_placeholder(&list);
             let window_weak = obj.downgrade();
-            list.connect_row_selected(move |_, row| {
+            list.connect_row_selected(move |_, _| {
                 if let Some(window) = window_weak.upgrade() {
-                    let imp = window.imp();
-                    if let Some(ref btn) = *imp.osub_download_btn.borrow() {
-                        btn.set_sensitive(row.is_some());
-                    }
+                    window.update_online_buttons();
                 }
             });
             self.osub_results_list.replace(Some(list));

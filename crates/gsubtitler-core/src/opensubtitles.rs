@@ -187,10 +187,14 @@ pub fn search(api_key: &str, params: &SearchParams) -> Result<Vec<SubtitleResult
     let mut results: Vec<SubtitleResult> = Vec::new();
     let mut page = 1u32;
     loop {
+        if crate::http::stopped() {
+            return Err(anyhow!("cancelled"));
+        }
         let url = build_search_url(params, page);
         app_log!("[OpenSub] GET {}", url);
         let resp = crate::http::agent()
             .get(&url)
+            .timeout(crate::http::SEARCH_TIMEOUT)
             .set("Api-Key", api_key)
             .set("User-Agent", USER_AGENT)
             .set("Accept", "application/json")
@@ -253,7 +257,7 @@ fn api_error(e: ureq::Error) -> String {
                 format!("HTTP {code}: {}{hint}", msg.trim())
             }
         }
-        other => other.to_string(),
+        ureq::Error::Transport(t) => crate::http::transport_error(&t),
     }
 }
 

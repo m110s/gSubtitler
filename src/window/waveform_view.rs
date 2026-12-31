@@ -172,6 +172,7 @@ impl GSubtitlerWindow {
                 message("Reading the sound…", w * 0.75, amp_h / 2.0 + 4.0);
             }
             // Beside the playhead
+            None if imp.analysis_error.borrow().is_some() => message("The sound could not be read", w * 0.75, amp_h / 2.0 + 4.0),
             None => message("The sound is shown here after the analysis", w * 0.75, amp_h / 2.0 + 4.0),
         }
 

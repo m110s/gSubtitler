@@ -4,7 +4,9 @@ mod encoding_menu;
 mod files;
 mod film_map;
 mod imp;
+mod online;
 mod qc_actions;
+mod shift;
 mod undo;
 mod waveform_view;
 
@@ -16,6 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use crate::utils;
+use online::OnlineKind;
 
 /// Wrap content_box in a ScrolledWindow inside the popover when there are many children.
 /// If already wrapped, re-wraps cleanly. Threshold: > 8 items.
@@ -612,6 +615,7 @@ impl GSubtitlerWindow {
         *imp.vad_segments.lock().unwrap() = None;
         self.update_speech_map();
         imp.auto_analyzed.replace(None);
+        imp.analysis_error.replace(None);
         imp.waveform_loading.store(false, Ordering::Relaxed);
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
@@ -622,7 +626,8 @@ impl GSubtitlerWindow {
         }
     }
 
-    pub(crate) fn start_waveform_extraction(&self, video_path: PathBuf) {
+    /// `again`: do not take the result of an earlier analysis from the cache.
+    pub(crate) fn start_waveform_extraction(&self, video_path: PathBuf, again: bool) {
         use std::sync::atomic::Ordering;
         let imp = self.imp();
 
@@ -636,6 +641,7 @@ impl GSubtitlerWindow {
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
         imp.analysis_progress.store(0, Ordering::Relaxed);
+        imp.analysis_error.replace(None);
         imp.waveform_loading.store(true, Ordering::Relaxed);
 
         let data_arc = imp.waveform_data.clone();
@@ -661,14 +667,18 @@ impl GSubtitlerWindow {
             use gsubtitler_core::analysis_cache as cache;
             let use_rnnoise = crate::settings::SETTINGS.lock().unwrap().use_rnnoise;
             let key = cache::Key::new(&video_path, audio_stream, use_rnnoise);
-            let result = match key.as_ref().and_then(cache::load) {
+            let result = match key.as_ref().filter(|_| !again).and_then(cache::load) {
                 Some(known) => {
                     app_log!("[waveform] analysis #{} from the cache", generation);
                     Ok(known)
                 }
                 None => {
-                    let r =
-                        crate::waveform::run_analysis_with(&video_path, audio_stream, generation, &is_current, &on_step);
+                    // A panic must not leave the window waiting for ever
+                    let run = || {
+                        crate::waveform::run_analysis_with(&video_path, audio_stream, generation, &is_current, &on_step)
+                    };
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("something went wrong, details are in Logs")));
                     if let (Ok((waveform, speech)), Some(key)) = (&r, &key) {
                         cache::store(key, waveform, speech);
                     }
@@ -3193,25 +3203,17 @@ impl GSubtitlerWindow {
 
     /// Clear results list and reset download button.
     pub fn osub_clear_results(&self) {
-        let imp = self.imp();
-        *imp.osub_results.borrow_mut() = Vec::new();
-        *imp.titlovi_results.borrow_mut() = Vec::new();
-        if let Some(ref list) = *imp.osub_results_list.borrow() {
-            while let Some(child) = list.first_child() {
-                list.remove(&child);
-            }
-        }
-        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-        if let Some(ref label) = *imp.osub_status_label.borrow() {
-            label.set_text("Press Search button to get results.");
-        }
+        self.cancel_online();
+        self.clear_online_results();
+        self.show_online_idle();
     }
 
     /// Search — dispatches to OpenSubtitles or Titlovi.com based on selected source.
     pub fn osub_search(&self) {
         let imp = self.imp();
+        if self.cancel_online() {
+            return;
+        }
         if imp.sub_source.get() == 1 {
             self.titlovi_search();
             return;
@@ -3219,10 +3221,10 @@ impl GSubtitlerWindow {
 
         let api_key = crate::settings::SETTINGS.lock().unwrap().opensubtitles_api_key.clone();
         if api_key.is_empty() {
-            self.show_toast("API key required. Register at opensubtitles.com → API consumers → Under dev");
-            if let Some(ref label) = *imp.osub_status_label.borrow() {
-                label.set_text("API key not set. Get one at opensubtitles.com, then add it in Preferences → Subtitles.");
-            }
+            self.show_online_setup(
+                "API key needed",
+                "Get one at opensubtitles.com (API consumers → Under dev), then add it in Preferences › Subtitle",
+            );
             return;
         }
 
@@ -3261,69 +3263,30 @@ impl GSubtitlerWindow {
             .and_then(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()))
             .unwrap_or_else(|| query.clone());
 
-        // Update UI
-        if let Some(ref label) = *imp.osub_status_label.borrow() {
-            label.set_text("Searching…");
-        }
-        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-
         let params = crate::opensubtitles::SearchParams::from_input(&query, &moviehash, &languages);
         app_log!("[OpenSub] Search: {:?}", params);
-        let search_result: Arc<Mutex<Option<Result<Vec<crate::opensubtitles::SubtitleResult>, String>>>> = Arc::new(Mutex::new(None));
-        let search_result2 = search_result.clone();
-        std::thread::spawn(move || {
-            let result = crate::opensubtitles::search(&api_key, &params)
-                .map(|r| {
-                    let mut r = crate::opensubtitles::filter_results(r, &params, by_title);
-                    crate::opensubtitles::rank_results(&mut r, &params, &video_name, group_by_lang);
-                    r
-                })
-                .map_err(|e| e.to_string());
-            *search_result2.lock().unwrap() = Some(result);
-        });
-        let window_weak = self.downgrade();
-        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-            let ready = search_result.lock().unwrap().is_some();
-            if !ready { return glib::ControlFlow::Continue; }
-            let result = search_result.lock().unwrap().take().unwrap();
-            if let Some(window) = window_weak.upgrade() {
-                window.osub_on_search_result(result.map_err(|e| anyhow::anyhow!(e)));
-            }
-            glib::ControlFlow::Break
-        });
-    }
-
-    fn osub_on_search_result(&self, result: Result<Vec<crate::opensubtitles::SubtitleResult>, anyhow::Error>) {
-        let imp = self.imp();
-
-        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
-            btn.set_sensitive(true);
-        }
-
-        match result {
-            Ok(results) => {
-                let exact = results.iter().filter(|r| r.hash_match).count();
-                if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    label.set_text(&if exact > 0 {
+        self.run_online(
+            OnlineKind::Search,
+            move || {
+                let found = crate::opensubtitles::search(&api_key, &params).map_err(|e| e.to_string())?;
+                let mut found = crate::opensubtitles::filter_results(found, &params, by_title);
+                crate::opensubtitles::rank_results(&mut found, &params, &video_name, group_by_lang);
+                Ok(found)
+            },
+            |win, result| match result {
+                Ok(results) => {
+                    let exact = results.iter().filter(|r| r.hash_match).count();
+                    win.show_search_results(results.len(), &if exact > 0 {
                         format!("{} results found, {} made for this exact video file", results.len(), exact)
                     } else {
                         format!("{} results found", results.len())
                     });
+                    win.osub_populate_results(&results);
+                    *win.imp().osub_results.borrow_mut() = results;
                 }
-                self.osub_populate_results(&results);
-                *imp.osub_results.borrow_mut() = results;
-            }
-            Err(e) => {
-                app_log!("[OpenSub] Search error: {}", e);
-                if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    let err_text = format!("Error: {}", e);
-                    label.set_text(&err_text);
-                    label.set_tooltip_text(Some(&err_text));
-                }
-            }
-        }
+                Err(e) => win.show_search_error(&e),
+            },
+        );
     }
 
     fn osub_populate_results(&self, results: &[crate::opensubtitles::SubtitleResult]) {
@@ -3334,9 +3297,7 @@ impl GSubtitlerWindow {
         };
 
         // Clear existing rows
-        while let Some(child) = list.first_child() {
-            list.remove(&child);
-        }
+        self.clear_online_results();
 
         // Disable download button (no selection yet)
         if let Some(ref btn) = *imp.osub_download_btn.borrow() {
@@ -3418,6 +3379,9 @@ impl GSubtitlerWindow {
     /// Download — dispatches to OpenSubtitles or Titlovi.com based on selected source.
     pub fn osub_download(&self) {
         let imp = self.imp();
+        if self.cancel_online() {
+            return;
+        }
         if imp.sub_source.get() == 1 {
             self.titlovi_download();
             return;
@@ -3452,40 +3416,16 @@ impl GSubtitlerWindow {
         };
         drop(results);
 
-        if let Some(ref label) = *imp.osub_status_label.borrow() {
-            label.set_text("Downloading…");
-        }
-        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-
         let file_id = sub.file_id;
-        let dl_result: Arc<Mutex<Option<Result<crate::opensubtitles::Downloaded, String>>>> = Arc::new(Mutex::new(None));
-        let dl_result2 = dl_result.clone();
-        std::thread::spawn(move || {
-            let result = crate::opensubtitles::download(&api_key, file_id)
-                .map_err(|e| e.to_string());
-            *dl_result2.lock().unwrap() = Some(result);
-        });
-        let window_weak = self.downgrade();
-        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-            let ready = dl_result.lock().unwrap().is_some();
-            if !ready { return glib::ControlFlow::Continue; }
-            let result = dl_result.lock().unwrap().take().unwrap();
-            if let Some(window) = window_weak.upgrade() {
-                window.osub_on_download_result(result.map_err(|e| anyhow::anyhow!(e)));
-            }
-            glib::ControlFlow::Break
-        });
+        self.run_online(
+            OnlineKind::Download,
+            move || crate::opensubtitles::download(&api_key, file_id).map_err(|e| e.to_string()),
+            |win, result| win.osub_on_download_result(result),
+        );
     }
 
-    fn osub_on_download_result(&self, result: Result<crate::opensubtitles::Downloaded, anyhow::Error>) {
+    fn osub_on_download_result(&self, result: Result<crate::opensubtitles::Downloaded, String>) {
         let imp = self.imp();
-
-        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
-            btn.set_sensitive(true);
-        }
-
         match result {
             Ok(crate::opensubtitles::Downloaded { content, file_name: filename, remaining }) => {
                 let left = remaining.map_or(String::new(), |n| format!(" ({n} downloads left today)"));
@@ -3508,7 +3448,6 @@ impl GSubtitlerWindow {
                     true,
                     self.upcast_ref(),
                     move |window, saved| {
-                        let imp = window.imp();
                         let status = match saved.as_deref() {
                             None => {
                                 window.show_toast("Download not saved");
@@ -3525,22 +3464,11 @@ impl GSubtitlerWindow {
                                 format!("Downloaded: {}{}", filename, left)
                             }
                         };
-                        if let Some(ref label) = *imp.osub_status_label.borrow() {
-                            label.set_text(&status);
-                            label.set_tooltip_text(Some(&status));
-                        }
+                        window.set_online_status(&status);
                     },
                 );
             }
-            Err(e) => {
-                app_log!("[OpenSub] Download error: {}", e);
-                if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    let err_text = format!("Error: {}", e);
-                    label.set_text(&err_text);
-                    label.set_tooltip_text(Some(&err_text));
-                }
-                self.show_toast("Download failed");
-            }
+            Err(e) => self.show_download_error(&e),
         }
     }
 
@@ -3554,10 +3482,10 @@ impl GSubtitlerWindow {
             (s.titlovi_username.clone(), s.titlovi_password.clone())
         };
         if username.is_empty() || password.is_empty() {
-            self.show_toast("Titlovi.com username and password required — add them in Preferences → Subtitles");
-            if let Some(ref label) = *imp.osub_status_label.borrow() {
-                label.set_text("Add Titlovi.com username and password in Preferences → Subtitles.");
-            }
+            self.show_online_setup(
+                "Titlovi.com account needed",
+                "Add your username and password in Preferences › Subtitle",
+            );
             return;
         }
 
@@ -3584,12 +3512,11 @@ impl GSubtitlerWindow {
             crate::catalog::titlovi_names_for(&s.languages).join("|")
         };
         if languages.is_empty() {
-            if let Some(ref label) = *imp.osub_status_label.borrow() {
-                label.set_text(
-                    "Titlovi.com has none of your languages. Add Serbian, Croatian, Bosnian, \
-                     Montenegrin, Slovenian, Macedonian or English in Preferences › Languages.",
-                );
-            }
+            self.show_online_setup(
+                "Titlovi.com has none of your languages",
+                "Add Serbian, Croatian, Bosnian, Montenegrin, Slovenian, Macedonian or English in \
+                 Preferences › Languages",
+            );
             return;
         }
 
@@ -3598,20 +3525,10 @@ impl GSubtitlerWindow {
         app_log!("[Titlovi] Cleaned query: {} (show={:?} S={:?} E={:?})",
                  cleaned, show_query, season, episode);
 
-        if let Some(ref label) = *imp.osub_status_label.borrow() {
-            label.set_text("Searching Titlovi.com…");
-        }
-        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-
         let is_series = season.is_some() && episode.is_some();
         // Ok((results, warning)): warning = a query that failed while another succeeded.
-        type SearchOutcome = Result<(Vec<crate::titlovi::TitloviResult>, Option<String>), String>;
-        let result_slot: Arc<Mutex<Option<SearchOutcome>>> = Arc::new(Mutex::new(None));
-        let result_slot2 = result_slot.clone();
-        std::thread::spawn(move || {
-            let r = if is_series {
+        let work = move || {
+            if is_series {
                 let req_season = season.unwrap() as i64;
                 let req_episode = episode.unwrap() as i64;
                 // Two queries: series-wide (no season) and season N. The API ignores
@@ -3672,63 +3589,22 @@ impl GSubtitlerWindow {
                     query: cleaned, languages, season, episode,
                 };
                 crate::titlovi::search(&params).map(|r| (r, None)).map_err(|e| e.to_string())
-            };
-            *result_slot2.lock().unwrap() = Some(r);
-        });
-
-        let window_weak = self.downgrade();
-        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-            if result_slot.lock().unwrap().is_none() {
-                return glib::ControlFlow::Continue;
             }
-            let result = result_slot.lock().unwrap().take().unwrap();
-            if let Some(window) = window_weak.upgrade() {
-                window.titlovi_on_search_result(result.map_err(|e| anyhow::anyhow!(e)), season, episode);
-            }
-            glib::ControlFlow::Break
-        });
-    }
-
-    fn titlovi_on_search_result(&self, result: Result<(Vec<crate::titlovi::TitloviResult>, Option<String>), anyhow::Error>, season: Option<u32>, episode: Option<u32>) {
-        let imp = self.imp();
-        if let Some(ref btn) = *imp.osub_search_btn.borrow() {
-            btn.set_sensitive(true);
-        }
-        match result {
+        };
+        self.run_online(OnlineKind::Search, work, move |win, result| match result {
             Ok((mut results, warning)) => {
-                if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    match &warning {
-                        Some(w) => {
-                            app_log!("[Titlovi] Part of the search failed: {}", w);
-                            label.set_text(&format!(
-                                "{} results found — part of the search failed, results may be incomplete",
-                                results.len()
-                            ));
-                            label.set_tooltip_text(Some(w));
-                        }
-                        None => {
-                            label.set_text(&format!("{} results found", results.len()));
-                            label.set_tooltip_text(None);
-                        }
-                    }
+                let mut status = format!("{} results found", results.len());
+                if let Some(w) = &warning {
+                    app_log!("[Titlovi] Part of the search failed: {}", w);
+                    status += &format!(", maybe not all of them: part of the search failed ({w})");
                 }
-                let ctx = match (season, episode) {
-                    (Some(s), Some(e)) => Some((s, e)),
-                    _ => None,
-                };
-                crate::titlovi::sort_results(&mut results, ctx);
-                self.titlovi_populate_results(&results);
-                *imp.titlovi_results.borrow_mut() = results;
+                win.show_search_results(results.len(), &status);
+                crate::titlovi::sort_results(&mut results, season.zip(episode));
+                win.titlovi_populate_results(&results);
+                *win.imp().titlovi_results.borrow_mut() = results;
             }
-            Err(e) => {
-                app_log!("[Titlovi] Search error: {}", e);
-                if let Some(ref label) = *imp.osub_status_label.borrow() {
-                    let err_text = format!("Error: {}", e);
-                    label.set_text(&err_text);
-                    label.set_tooltip_text(Some(&err_text));
-                }
-            }
-        }
+            Err(e) => win.show_search_error(&e),
+        });
     }
 
     fn titlovi_populate_results(&self, results: &[crate::titlovi::TitloviResult]) {
@@ -3737,12 +3613,7 @@ impl GSubtitlerWindow {
             Some(ref l) => l.clone(),
             None => return,
         };
-        while let Some(child) = list.first_child() {
-            list.remove(&child);
-        }
-        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
-            btn.set_sensitive(false);
-        }
+        self.clear_online_results();
         for (i, sub) in results.iter().enumerate() {
             let row = adw::ActionRow::new();
             // AdwActionRow titles parse Pango markup — escape & < > so release strings
@@ -3794,44 +3665,17 @@ impl GSubtitlerWindow {
         };
         drop(results);
 
-        if let Some(ref label) = *imp.osub_status_label.borrow() {
-            label.set_text("Downloading…");
-        }
-        if let Some(ref btn) = *imp.osub_download_btn.borrow() {
-            btn.set_sensitive(false);
-        }
-
-        let result_slot: Arc<Mutex<Option<Result<Vec<(String, Vec<u8>)>, String>>>> =
-            Arc::new(Mutex::new(None));
-        let result_slot2 = result_slot.clone();
-        std::thread::spawn(move || {
-            let r = crate::titlovi::download_zip(&sub).map_err(|e| e.to_string());
-            *result_slot2.lock().unwrap() = Some(r);
-        });
-
-        let window_weak = self.downgrade();
-        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-            if result_slot.lock().unwrap().is_none() {
-                return glib::ControlFlow::Continue;
-            }
-            let result = result_slot.lock().unwrap().take().unwrap();
-            if let Some(window) = window_weak.upgrade() {
-                if let Some(ref btn) = *window.imp().osub_download_btn.borrow() {
-                    btn.set_sensitive(true);
+        self.run_online(
+            OnlineKind::Download,
+            move || crate::titlovi::download_zip(&sub).map_err(|e| e.to_string()),
+            |win, result| match result {
+                Ok(files) => {
+                    win.set_online_status("Downloaded");
+                    win.show_zip_picker_dialog(files);
                 }
-                match result {
-                    Ok(files) => window.show_zip_picker_dialog(files),
-                    Err(e) => {
-                        app_log!("[Titlovi] Download error: {}", e);
-                        if let Some(ref label) = *window.imp().osub_status_label.borrow() {
-                            label.set_text(&format!("Error: {}", e));
-                        }
-                        window.show_toast("Download failed");
-                    }
-                }
-            }
-            glib::ControlFlow::Break
-        });
+                Err(e) => win.show_download_error(&e),
+            },
+        );
     }
 
     fn show_zip_picker_dialog(&self, files: Vec<(String, Vec<u8>)>) {
@@ -4282,9 +4126,7 @@ impl GSubtitlerWindow {
                                 window.load_subtitle(&open);
                             }
                             window.show_toast(&format!("Extracted {} subtitles to folder", saved.len()));
-                            if let Some(ref label) = *window.imp().osub_status_label.borrow() {
-                                label.set_text(&format!("Extracted {} subtitles", saved.len()));
-                            }
+                            window.set_online_status(&format!("Extracted {} subtitles", saved.len()));
                         }
                     }
                 });

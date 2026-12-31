@@ -29,7 +29,8 @@ and OpenSubtitles.
   - *Piecewise* — subtitles that drift at ad breaks or cuts (e.g. HDTV subtitles on a WEB release).
 - **Film map** — the whole video at a glance: green where the text fits the speech, red where it does
   not, with six spots to play and check.
-- **Manual sync** — set one line to the video position to move everything, or more to fix a drift.
+- **Manual sync** — shift all lines in steps of 0.1 or 1 second, or set one line to the video position
+  to move everything, or more to fix a drift.
 - **Undo and redo** for every change: sync, quality fixes, edited and deleted lines.
 - **Quality checks** with one-click fixes (one by one or all at once): overlaps and gaps shorter than 80 ms, characters per line,
   more than two lines, minimum and maximum duration. Rebalancing keeps dialogue lines together.

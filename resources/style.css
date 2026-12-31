@@ -378,3 +378,16 @@ button.soft.suggested-action:hover {
 button.soft.suggested-action:active {
     background-color: alpha(@accent_bg_color, 0.36);
 }
+
+/* Blue only when it can be pressed: a disabled one is plain, so a grey button is never
+   the active one next to pale blue disabled ones */
+button.soft.suggested-action:disabled {
+    background-color: alpha(currentColor, 0.1);
+    color: inherit;
+}
+
+/* Four in a row in the narrow sidebar */
+.shift-buttons > button {
+    padding-left: 4px;
+    padding-right: 4px;
+}

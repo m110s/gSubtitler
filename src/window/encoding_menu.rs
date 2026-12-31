@@ -1,5 +1,5 @@
-//! Encoding of the loaded subtitle: the button in the footer of the subtitle panel.
-//! Choosing another one reads the file again with it.
+//! Encoding of the loaded subtitle: Files › Encoding in the sidebar, and the button in
+//! the footer of the subtitle panel. Choosing another one reads the file again with it.
 
 use adw::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
@@ -91,13 +91,68 @@ impl GSubtitlerWindow {
     /// found, for the tooltip); hidden without a file.
     pub(super) fn update_encoding_button(&self, detected: &str) {
         let imp = self.imp();
-        let Some(ref button) = *imp.encoding_button.borrow() else { return };
         let loaded = imp.subtitle_path.borrow().is_some();
-        button.set_visible(loaded);
-        if loaded {
-            let id = imp.subtitle_encoding.borrow().clone();
-            button.set_label(&catalog::encoding_short_label(&id));
-            button.set_tooltip_text(Some(&format!("{detected}\n\nChoose another one if letters look wrong")));
+        let label = catalog::encoding_short_label(&imp.subtitle_encoding.borrow());
+        let tooltip = format!("{detected}\n\nChoose another one if letters look wrong");
+        if let Some(ref button) = *imp.encoding_button.borrow() {
+            button.set_visible(loaded);
+            button.set_label(&label);
+            button.set_tooltip_text(Some(&tooltip));
         }
+        if let Some(ref button) = *imp.encoding_row_button.borrow() {
+            button.set_sensitive(loaded);
+            button.set_label(if loaded { &label } else { "–" });
+            button.set_tooltip_text(loaded.then_some(&tooltip));
+        }
+        if let Some(ref row) = *imp.encoding_row.borrow() {
+            let sample = letters_sample(imp.subtitle_entries.borrow().iter().map(|e| e.text.as_str()));
+            row.set_subtitle(&match sample {
+                _ if !loaded => "No subtitle open".to_string(),
+                Some(words) => words,
+                None => "Only plain letters".to_string(),
+            });
+            row.set_tooltip_text(loaded.then_some(
+                "Words from this subtitle with letters that depend on the encoding. If they look wrong, choose another one.",
+            ));
+        }
+    }
+}
+
+/// Two short words with letters outside ASCII (the row has little room): whether the
+/// encoding is right shows in them at a glance.
+fn letters_sample<'a>(texts: impl Iterator<Item = &'a str>) -> Option<String> {
+    const SIGNS: &str = "…“”„’‘–—♪";
+    let mut short: Vec<String> = Vec::new();
+    let mut long = None;
+    for text in texts {
+        let text = crate::utils::strip_html_tags(text);
+        for word in text.split_whitespace() {
+            let word = word.trim_matches(|c: char| c.is_ascii_punctuation() || SIGNS.contains(c));
+            if !word.chars().any(|c| !c.is_ascii() && !SIGNS.contains(c)) {
+                continue;
+            }
+            if word.chars().count() > 9 {
+                long.get_or_insert_with(|| word.to_string());
+            } else if !short.iter().any(|w| w.to_lowercase() == word.to_lowercase()) {
+                short.push(word.to_string());
+                if short.len() == 2 {
+                    return Some(short.join(", "));
+                }
+            }
+        }
+    }
+    short.pop().or(long)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::letters_sample;
+
+    #[test]
+    fn sample_takes_words_with_special_letters() {
+        let texts = ["Ko je to?", "Odlučujuća bitka", "<i>Teško</i> je – ali…", "teško, čovek!", "\"Žena\" i kuća"];
+        assert_eq!(letters_sample(texts.into_iter()).as_deref(), Some("Teško, čovek"));
+        assert_eq!(letters_sample(["Odlučujuća bitka"].into_iter()).as_deref(), Some("Odlučujuća"));
+        assert_eq!(letters_sample(["Wait… “what”?"].into_iter()), None);
     }
 }

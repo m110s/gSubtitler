@@ -36,6 +36,7 @@ impl GSubtitlerWindow {
         self.update_line_fit();
         self.reset_auto_sync();
         self.update_check_spots();
+        self.update_shift_ui();
     }
 
     /// The lines were changed by `label` ("Auto Sync", "Edit Line"…): adds the undo
@@ -61,6 +62,7 @@ impl GSubtitlerWindow {
         self.update_line_fit();
         self.auto_sync_lines_changed();
         self.update_check_spots();
+        self.update_shift_ui();
     }
 
     /// After another change its button would undo that one, not the one it talks about.
