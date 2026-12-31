@@ -1044,6 +1044,10 @@
               <object class="AdwNavigationPage">
                 <property name="title">Video</property>
                 <property name="child">
+              <!-- Messages come in the footer, not over the video or the tools (.footer-toasts) -->
+              <object class="AdwToastOverlay" id="toast_overlay">
+                <style><class name="footer-toasts" /></style>
+                <child>
               <object class="AdwToolbarView" id="video_toolbar">
 
                 <!-- Video Header Bar (no window buttons — they go on the rightmost panel) -->
@@ -1092,10 +1096,6 @@
 
                     <!-- Overlay wraps GLArea so we can show volume OSD on top -->
                     <child>
-                      <!-- Messages stay over the video, not over the waveform and its tools -->
-                      <object class="AdwToastOverlay" id="toast_overlay">
-                        <property name="vexpand">true</property>
-                        <child>
                           <object class="GtkOverlay" id="video_overlay">
                             <property name="vexpand">true</property>
                             <property name="hexpand">true</property>
@@ -1112,8 +1112,6 @@
                               </object>
                             </child>
                           </object>
-                        </child>
-                      </object>
                     </child>
 
                     <!-- Playback controls (right below GLArea) -->
@@ -1543,6 +1541,8 @@
                 </child>
 
               </object> <!-- /AdwToolbarView video_toolbar -->
+                </child>
+              </object>
                 </property>
               </object> <!-- /AdwNavigationPage Video -->
             </property>
