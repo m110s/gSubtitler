@@ -34,7 +34,6 @@ impl GSubtitlerWindow {
         if utils::shift_all(&mut imp.subtitle_entries.borrow_mut(), ms) == 0 {
             return;
         }
-        imp.waveform_sub_drag_ms.set(0.0);
         self.write_temp_and_reload_mpv();
         // Redraws every row and runs the quality checks
         self.compute_vad_scores();

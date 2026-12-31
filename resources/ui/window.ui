@@ -277,7 +277,8 @@
                     <child>
                       <object class="AdwActionRow" id="manual_sync_row">
                         <property name="title">No sync points</property>
-                        <property name="subtitle">Double-click a line, find where it is spoken, then press +. More points also fix a drift.</property>
+                        <property name="subtitle">Drag a line on the waveform to where it is spoken. One moves all lines, two also fix a drift.</property>
+                        <property name="tooltip-text">Or double-click a line in the list, find the place in the video where it is spoken, and press + in the list.</property>
                       </object>
                     </child>
                     <child>

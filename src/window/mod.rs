@@ -4,6 +4,7 @@ mod encoding_menu;
 mod files;
 mod film_map;
 mod imp;
+mod line_drag;
 mod online;
 mod qc_actions;
 mod shift;
@@ -280,7 +281,6 @@ impl GSubtitlerWindow {
             imp.subtitle_path.replace(None);
             imp.subtitle_modified.set(false);
             imp.sync_points.borrow_mut().clear();
-            *imp.waveform_subtitles.borrow_mut() = Vec::new();
             imp.ext_sub_track_id.set(None);
             if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
                 while let Some(child) = content_box.first_child() {
@@ -538,7 +538,6 @@ impl GSubtitlerWindow {
         imp.subtitle_path.replace(None);
         imp.subtitle_modified.set(false);
         imp.sync_points.borrow_mut().clear();
-        *imp.waveform_subtitles.borrow_mut() = Vec::new();
 
         // Clear subtitle content box and restore empty state widget
         if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
@@ -955,10 +954,8 @@ impl GSubtitlerWindow {
             // Track selected subtitle for waveform marker highlighting
             {
                 let selected_idx = Rc::clone(&imp.waveform_selected_idx);
-                let drag_ms = Rc::clone(&imp.waveform_sub_drag_ms);
                 list_box.connect_row_selected(move |_, row| {
                     selected_idx.set(row.map(|r| r.index()).unwrap_or(-1));
-                    drag_ms.set(0.0);
                 });
             }
 
@@ -968,17 +965,11 @@ impl GSubtitlerWindow {
         // Store entries for editing
         imp.subtitle_entries.replace(entries.clone());
 
-        // Sync waveform subtitle markers
-        *imp.waveform_subtitles.borrow_mut() = entries
-            .iter()
-            .map(|e| (e.start_ms, e.end_ms))
-            .collect();
         // The first row is selected before `connect_row_selected` is attached, so read
         // the real selection here. Setting -1 while row 0 looked selected meant that
         // double-clicking row 0 (no selection change → no signal) left the waveform
         // marker untracked.
         self.sync_waveform_selection();
-        imp.waveform_sub_drag_ms.set(0.0);
 
         // Clear subtitle header title when subtitle is loaded
         if let Some(ref label) = *imp.subtitle_title_label.borrow() {
@@ -1305,7 +1296,6 @@ impl GSubtitlerWindow {
         // selected-marker index follows the row selected above. It used to be forced
         // to -1 while that row still looked selected, so a double-click on it never
         // re-armed the marker tracking.
-        imp.waveform_sub_drag_ms.set(0.0);
         self.sync_waveform_selection();
 
         self.write_temp_and_reload_mpv();
@@ -1694,19 +1684,6 @@ impl GSubtitlerWindow {
         gsubtitler_core::subfile::find_matching_video(subtitle_path)
     }
 
-    /// Rebuild the waveform's copy of subtitle times from `subtitle_entries`.
-    /// The waveform tick computes the marker offset as `position − waveform start`,
-    /// so a stale copy (after Edit, QC fixes, split/merge…) used to shift sync
-    /// point targets by the difference. Cheap (O(n)), called on every modification.
-    fn refresh_waveform_subtitles(&self) {
-        let imp = self.imp();
-        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
-            .borrow()
-            .iter()
-            .map(|e| (e.start_ms, e.end_ms))
-            .collect();
-    }
-
     /// Point the waveform's selected marker at the row actually selected in the list.
     fn sync_waveform_selection(&self) {
         let imp = self.imp();
@@ -1739,26 +1716,18 @@ impl GSubtitlerWindow {
             return;
         }
 
-        // Get original time from subtitle entry
-        let original_ms = {
-            let entries = imp.subtitle_entries.borrow();
-            match entries.get(idx) {
-                Some(entry) => entry.start_ms,
-                None => { self.show_toast("Invalid subtitle index"); return; }
-            }
-        };
-
         // Target = the video position, i.e. the frame the user is looking at.
-        // Dragging the orange marker on the waveform seeks the video too, so this
-        // covers that case as well. (It used to take `original + waveform drag
-        // offset` instead, but that offset belongs to the *selected* row, is
-        // measured against the waveform's own copy of subtitle times and is only
-        // refreshed while the waveform tick runs — any mismatch gave a wrong
-        // target for one of the points.)
         let target_ms = match imp.player.try_borrow() {
             Ok(p) => (p.get_time_pos() * 1000.0).round().max(0.0) as u64,
             Err(_) => { self.show_toast("Cannot read video position"); return; }
         };
+        self.set_sync_point(idx, target_ms);
+    }
+
+    /// "This line is spoken at `target_ms`": from the + button or dropped on the waveform.
+    fn set_sync_point(&self, idx: usize, target_ms: u64) {
+        let imp = self.imp();
+        let Some(original_ms) = imp.subtitle_entries.borrow().get(idx).map(|e| e.start_ms) else { return };
         app_log!("[sync] point set: row {} {} → {}", idx + 1,
             utils::format_srt_time(original_ms), utils::format_srt_time(target_ms));
 
@@ -1773,11 +1742,17 @@ impl GSubtitlerWindow {
 
         imp.sync_points.borrow_mut().push(point);
 
-        // Clear double-clicked state (now has sync point, shows − instead of +)
-        imp.double_clicked_row.set(None);
-
+        // The line has its point: − instead of +
+        self.clear_add_button();
         self.refresh_subtitle_row(idx);
         self.update_sync_ui();
+    }
+
+    /// Removes the + of the double-clicked line.
+    pub(super) fn clear_add_button(&self) {
+        if let Some(old) = self.imp().double_clicked_row.take() {
+            self.refresh_subtitle_row(old);
+        }
     }
 
     fn remove_sync_point_at(&self, idx: usize) {
@@ -1794,7 +1769,6 @@ impl GSubtitlerWindow {
             .collect();
         imp.sync_points.borrow_mut().clear();
         imp.double_clicked_row.set(None);
-        imp.waveform_sub_drag_ms.set(0.0);
         for idx in indices {
             self.refresh_subtitle_row(idx);
         }
@@ -1816,7 +1790,11 @@ impl GSubtitlerWindow {
         if let Some(ref row) = *imp.manual_sync_row.borrow() {
             row.set_title(&match count {
                 0 => "No sync points".to_string(),
-                1 => "1 sync point: moves all lines".to_string(),
+                // One point is a plain shift
+                1 => {
+                    let by = self.current_sync_points().first().map_or(0, |p| p.target_ms as i64 - p.original_ms as i64);
+                    format!("1 sync point: all lines {}", waveform_view::offset_label(by as f64))
+                }
                 n => format!("{n} sync points"),
             });
         }
@@ -1905,14 +1883,6 @@ impl GSubtitlerWindow {
                 }
             }
         }
-
-        // Update waveform markers to reflect new subtitle positions
-        *imp.waveform_subtitles.borrow_mut() = imp.subtitle_entries
-            .borrow()
-            .iter()
-            .map(|e| (e.start_ms, e.end_ms))
-            .collect();
-        imp.waveform_sub_drag_ms.set(0.0);
 
         // Clear sync points before refreshing rows so indicators are removed
         imp.sync_points.borrow_mut().clear();

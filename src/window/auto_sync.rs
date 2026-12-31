@@ -430,7 +430,6 @@ impl GSubtitlerWindow {
         // Sync points belong to the old times
         imp.sync_points.borrow_mut().clear();
         imp.double_clicked_row.set(None);
-        imp.waveform_sub_drag_ms.set(0.0);
         let selected = imp.waveform_selected_idx.get();
         let old_len = imp.subtitle_entries.replace(lines).len();
         let new_len = imp.subtitle_entries.borrow().len();

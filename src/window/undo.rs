@@ -51,7 +51,6 @@ impl GSubtitlerWindow {
 
     fn after_lines_changed(&self) {
         let imp = self.imp();
-        self.refresh_waveform_subtitles();
         let modified = imp.history.borrow().is_modified();
         imp.subtitle_modified.set(modified);
         if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
@@ -83,7 +82,6 @@ impl GSubtitlerWindow {
 
         let old = imp.subtitle_entries.replace(r.entries.to_vec());
         imp.char_fix_applied.set(r.char_fix_applied);
-        imp.waveform_sub_drag_ms.set(0.0);
         self.rescore_lines();
         if old.len() == r.entries.len() {
             for (i, (a, b)) in old.iter().zip(r.entries.iter()).enumerate() {

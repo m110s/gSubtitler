@@ -167,11 +167,8 @@ pub struct GSubtitlerWindow {
     /// close). A running analysis compares it to its own and, if stale, kills its
     /// ffmpeg, skips VAD and discards its result.
     pub waveform_generation: Arc<std::sync::atomic::AtomicU64>,
-    pub waveform_subtitles: Rc<RefCell<Vec<(u64, u64)>>>, // (start_ms, end_ms)
     pub waveform_selected_idx: Rc<Cell<i32>>,             // -1 = none
-    pub waveform_sub_drag_ms: Rc<Cell<f64>>,              // drag offset for selected sub marker
-    pub waveform_drag_start_offset: Rc<Cell<f64>>,        // drag_offset at drag begin
-    pub waveform_dragging: Rc<Cell<bool>>,                // true while DnD gesture is active
+    pub line_drag: Rc<Cell<Option<super::line_drag::LineDrag>>>,
     pub vad_segments: Arc<Mutex<Option<Vec<crate::waveform::VadSegment>>>>,
     // VAD alignment scores per subtitle: 0=none, 1=good, 2=partial, 3=miss, 4=unknown
     pub vad_scores: Rc<RefCell<Vec<u8>>>,
@@ -374,11 +371,8 @@ impl Default for GSubtitlerWindow {
             waveform_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             analysis_progress: Arc::default(),
             waveform_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            waveform_subtitles: Rc::new(RefCell::new(Vec::new())),
             waveform_selected_idx: Rc::new(Cell::new(-1)),
-            waveform_sub_drag_ms: Rc::new(Cell::new(0.0)),
-            waveform_drag_start_offset: Rc::new(Cell::new(0.0)),
-            waveform_dragging: Rc::new(Cell::new(false)),
+            line_drag: Rc::new(Cell::new(None)),
             vad_segments: Arc::new(Mutex::new(None)),
             vad_scores: Rc::new(RefCell::new(Vec::new())),
             ext_sub_track_id: Cell::new(None),
@@ -1685,10 +1679,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
                 let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
                 let has_video = self.has_video.clone();
-                let drag_ms_tick = Rc::clone(&self.waveform_sub_drag_ms);
-                let dragging_tick = Rc::clone(&self.waveform_dragging);
-                let selected_tick = Rc::clone(&self.waveform_selected_idx);
-                let subs_tick = Rc::clone(&self.waveform_subtitles);
+                let dragging_tick = Rc::clone(&self.line_drag);
                 let active = Rc::new(Cell::new(false));
                 let idle_ticks = Rc::new(Cell::new(0u32));
                 let da_weak = da.downgrade();
@@ -1703,10 +1694,7 @@ impl ObjectImpl for GSubtitlerWindow {
                     let scroll_cell = scroll_cell.clone();
                     let zoom_cell = zoom_cell.clone();
                     let has_video = has_video.clone();
-                    let drag_ms_tick = drag_ms_tick.clone();
                     let dragging_tick = dragging_tick.clone();
-                    let selected_tick = selected_tick.clone();
-                    let subs_tick = subs_tick.clone();
                     let active = active.clone();
                     let idle_ticks = idle_ticks.clone();
                     let last_pos = Cell::new(f64::NAN);
@@ -1726,17 +1714,9 @@ impl ObjectImpl for GSubtitlerWindow {
                         drop(p);
 
                         let window_ms = zoom_cell.get();
-                        scroll_cell.set(pos_ms - window_ms / 2.0);
-
-                        // Keep orange box synced with playhead when not actively dragging
-                        if !dragging_tick.get() {
-                            let idx = selected_tick.get();
-                            if idx >= 0 {
-                                let subs = subs_tick.borrow();
-                                if let Some(&(sub_start, _)) = subs.get(idx as usize) {
-                                    drag_ms_tick.set(pos_ms - sub_start as f64);
-                                }
-                            }
+                        // Still while a line is dragged over it
+                        if dragging_tick.get().is_none() {
+                            scroll_cell.set(pos_ms - window_ms / 2.0);
                         }
 
                         da.queue_draw();
@@ -1749,7 +1729,7 @@ impl ObjectImpl for GSubtitlerWindow {
                         }
 
                         let moved = last_pos.replace(pos_ms) != pos_ms;
-                        if !paused || moved || dragging_tick.get() {
+                        if !paused || moved || dragging_tick.get().is_some() {
                             idle_ticks.set(0);
                         } else {
                             idle_ticks.set(idle_ticks.get() + 1);
@@ -1764,85 +1744,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 self.waveform_tick_start.replace(Some(WaveformTickStart(start)));
             }
 
-            // Drag gesture to reposition selected subtitle marker
-            {
-                let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
-                let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
-                let subs_cell = Rc::clone(&self.waveform_subtitles);
-                let selected_cell = Rc::clone(&self.waveform_selected_idx);
-                let drag_ms = Rc::clone(&self.waveform_sub_drag_ms);
-                let drag_start = Rc::clone(&self.waveform_drag_start_offset);
-                let dragging = Rc::clone(&self.waveform_dragging);
-
-                let gesture = gtk::GestureDrag::new();
-                gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
-
-                let scroll_c = Rc::clone(&scroll_cell);
-                let zoom_c = Rc::clone(&zoom_cell);
-                let subs_c = Rc::clone(&subs_cell);
-                let selected_c = Rc::clone(&selected_cell);
-                let drag_ms_c = Rc::clone(&drag_ms);
-                let drag_start_c = Rc::clone(&drag_start);
-                let dragging_begin = Rc::clone(&dragging);
-                gesture.connect_drag_begin(move |gesture, start_x, _start_y| {
-                    let idx = selected_c.get();
-                    if idx < 0 {
-                        gesture.set_state(gtk::EventSequenceState::Denied);
-                        return;
-                    }
-                    let subs = subs_c.borrow();
-                    let Some(&(sub_start, sub_end)) = subs.get(idx as usize) else {
-                        gesture.set_state(gtk::EventSequenceState::Denied);
-                        return;
-                    };
-                    let scroll = scroll_c.get();
-                    let window_ms = zoom_c.get();
-                    let Some(widget) = gesture.widget() else { return; };
-                    let width = widget.width() as f64;
-                    let drag_offset = drag_ms_c.get();
-                    let x0 = ((sub_start as f64 + drag_offset - scroll) / window_ms * width) - 8.0;
-                    let x1 = ((sub_end as f64 + drag_offset - scroll) / window_ms * width) + 8.0;
-                    if start_x < x0 || start_x > x1 {
-                        gesture.set_state(gtk::EventSequenceState::Denied);
-                        return;
-                    }
-                    drag_start_c.set(drag_ms_c.get());
-                    dragging_begin.set(true);
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                });
-
-                let zoom_c2 = Rc::clone(&zoom_cell);
-                let drag_ms_c2 = Rc::clone(&drag_ms);
-                let drag_start_c2 = Rc::clone(&drag_start);
-                let subs_c2 = Rc::clone(&subs_cell);
-                let selected_c2 = Rc::clone(&selected_cell);
-                let player_c2 = self.player.clone();
-                gesture.connect_drag_update(move |gesture, dx, _dy| {
-                    let Some(widget) = gesture.widget() else { return; };
-                    let width = widget.width() as f64;
-                    if width <= 0.0 { return; }
-                    let ms_per_px = zoom_c2.get() / width;
-                    let new_offset = drag_start_c2.get() + dx * ms_per_px;
-                    drag_ms_c2.set(new_offset);
-
-                    // Seek video to subtitle start + drag offset
-                    let idx = selected_c2.get();
-                    if idx >= 0 {
-                        let subs = subs_c2.borrow();
-                        if let Some(&(sub_start, _)) = subs.get(idx as usize) {
-                            let seek_ms = (sub_start as f64 + new_offset).max(0.0);
-                            let _ = player_c2.borrow_mut().seek_absolute(seek_ms / 1000.0);
-                        }
-                    }
-                });
-
-                let dragging_end = Rc::clone(&dragging);
-                gesture.connect_drag_end(move |_gesture, _dx, _dy| {
-                    dragging_end.set(false);
-                });
-
-                da.add_controller(gesture);
-            }
+            obj.setup_line_drag(&da);
 
             let window_weak = obj.downgrade();
             da.set_draw_func(move |da, cr, width, height| {

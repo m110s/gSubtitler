@@ -40,7 +40,7 @@ fn set_font(cr: &cairo::Context, size: f64) {
     cr.set_font_size(size);
 }
 
-fn offset_label(ms: f64) -> String {
+pub(super) fn offset_label(ms: f64) -> String {
     let sign = if ms >= 0.0 { "+" } else { "−" };
     let abs = ms.abs();
     if abs < 1000.0 {
@@ -137,7 +137,7 @@ impl GSubtitlerWindow {
         let x_of = |ms: f64| (ms - scroll) / window_ms * w;
 
         // Zones: sound, speech, lines (the lines need room for their text)
-        let sub_h = (h * 0.18).max(24.0).floor();
+        let sub_h = super::line_drag::strip_height(h);
         let vad_h = (h * 0.12).floor();
         let amp_h = h - sub_h - vad_h;
         let sub_y = amp_h + vad_h;
@@ -197,24 +197,34 @@ impl GSubtitlerWindow {
 
         self.draw_ruler(cr, w, &ink);
 
-        // Lines
-        let selected = imp.waveform_selected_idx.get();
-        let drag = imp.waveform_sub_drag_ms.get();
+        // Lines, each at its own time; the marked one is the line being spoken while the
+        // video plays, else the selected one
+        let selected = usize::try_from(imp.waveform_selected_idx.get()).ok();
+        let (position, paused) = self.player_position();
+        let accent = adw::StyleManager::default().accent_color().to_rgba();
+        let mut labels = Vec::new();
         let entries = imp.subtitle_entries.borrow();
         let fit = imp.line_fit.borrow();
         set_font(cr, 11.0);
-        for (i, e) in entries.iter().enumerate() {
-            let by = if selected == i as i32 { drag } else { 0.0 };
+        let shifted = entries.iter().enumerate().map(|(i, e)| (i, e, self.line_shift(i, e.start_ms, position, paused)));
+        // Those being synced on top
+        let (synced, others): (Vec<_>, Vec<_>) = shifted.partition(|(_, _, shift)| shift.is_some());
+        for (i, e, shift) in others.into_iter().chain(synced) {
+            let by = shift.unwrap_or(0.0);
             let (x0, x1) = (x_of(e.start_ms as f64 + by), x_of(e.end_ms as f64 + by));
             if x1 < 0.0 || x0 > w {
                 continue;
             }
             let block = (x1 - x0).max(2.0);
-            if selected == i as i32 {
-                cr.set_source_rgba(0.93, 0.52, 0.05, 0.95);
+            let spoken = (e.start_ms as f64..e.end_ms as f64).contains(&position);
+            if shift.is_some() || if paused { selected == Some(i) } else { spoken } {
+                cr.set_source_rgb(0.93, 0.52, 0.05);
             } else {
                 let (r, g, b) = fit_color(fit.get(i).copied());
                 cr.set_source_rgba(r, g, b, 0.90);
+            }
+            if let Some(by) = shift.filter(|by| by.abs() > 1.0) {
+                labels.push((x0, by));
             }
             // A hairline between lines that touch
             cr.rectangle(x0, sub_y + 2.0, (block - 1.0).max(1.5), sub_h - 3.0);
@@ -232,8 +242,8 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Playhead with the distance of the selected line
-        let x = (w / 2.0).floor() + 0.5;
+        // Playhead: in the middle, except while a line is dragged
+        let x = if imp.line_drag.get().is_some() { x_of(position) } else { w / 2.0 }.floor() + 0.5;
         cr.set_source_rgb(1.0, 0.55, 0.0);
         cr.move_to(x - 8.0, 0.0);
         cr.line_to(x + 8.0, 0.0);
@@ -244,13 +254,17 @@ impl GSubtitlerWindow {
         cr.move_to(x, 12.0);
         cr.line_to(x, h);
         let _ = cr.stroke();
-        if drag.abs() > 1.0 && usize::try_from(selected).is_ok_and(|i| i < entries.len()) {
-            let label = offset_label(drag);
-            set_font(cr, 12.0);
-            let accent = adw::StyleManager::default().accent_color().to_rgba();
+        // How far the lines being synced are from their own time
+        set_font(cr, 12.0);
+        for (x, by) in labels {
+            let label = offset_label(by);
+            let text_w = cr.text_extents(&label).map_or(0.0, |t| t.width()).ceil();
+            let left = (if by >= 0.0 { x + 8.0 } else { x - text_w - 20.0 }).round();
             cr.set_source_rgb(accent.red() as f64, accent.green() as f64, accent.blue() as f64);
-            let text_w = cr.text_extents(&label).map_or(0.0, |t| t.width());
-            cr.move_to(if drag >= 0.0 { x + 8.0 } else { x - text_w - 8.0 }, 30.0);
+            cr.rectangle(left, 17.0, text_w + 12.0, 19.0);
+            let _ = cr.fill();
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.move_to(left + 6.0, 31.0);
             let _ = cr.show_text(&label);
         }
     }
