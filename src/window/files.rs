@@ -86,6 +86,12 @@ impl GSubtitlerWindow {
         dialog.present(Some(parent));
     }
 
+    /// What to open again after a restart: the subtitle finds its video, a video alone itself.
+    pub(crate) fn open_file(&self) -> Option<PathBuf> {
+        let subtitle = self.imp().subtitle_path.borrow().clone();
+        subtitle.or_else(|| self.imp().current_video_path_thumb.borrow().clone().map(PathBuf::from))
+    }
+
     /// Before the app quits: what a normal close of the window does.
     pub(crate) fn clean_up(&self) {
         self.cleanup_temp_subtitle();

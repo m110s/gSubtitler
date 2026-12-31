@@ -72,6 +72,7 @@ impl GSubtitlerWindow {
                 if let Some(row) = list.selected_row() {
                     row.grab_focus();
                 }
+                self.scroll_to_selected();
             }
         }
     }

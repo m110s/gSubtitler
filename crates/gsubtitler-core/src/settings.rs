@@ -12,6 +12,14 @@ pub enum ColorScheme {
     Dark,
 }
 
+/// Preferences › General › Window layout (Linux); used from the next start of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WindowLayout {
+    #[default]
+    VideoCenter,
+    SubtitlesCenter,
+}
+
 /// Missing fields (older settings.json) get the value from `Default` — see also
 /// `AppSettings::from_json_lenient` for invalid fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,6 +27,7 @@ pub enum ColorScheme {
 pub struct AppSettings {
     // General
     pub color_scheme: ColorScheme,
+    pub window_layout: WindowLayout,
     pub video_area_draggable: bool,
     pub show_subtitle_colors: bool,
     pub stats_font_size: u32,
@@ -140,6 +149,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             color_scheme: ColorScheme::Auto,
+            window_layout: WindowLayout::VideoCenter,
             video_area_draggable: false,
             show_subtitle_colors: true,
             stats_font_size: 20,

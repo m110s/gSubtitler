@@ -12,6 +12,8 @@ mod imp {
     #[derive(Debug, Default)]
     pub struct GSubtitlerApplication {
         pub window: RefCell<Option<GSubtitlerWindow>>,
+        /// Files for the new process after "Restart Now"
+        pub restart: RefCell<Option<Vec<std::path::PathBuf>>>,
     }
 
     impl GSubtitlerApplication {
@@ -113,6 +115,17 @@ impl GSubtitlerApplication {
             .build()
     }
 
+    /// Called once the main loop ended: the same process becomes a new gSubtitler.
+    pub fn start_again_if_asked(&self) {
+        use std::os::unix::process::CommandExt;
+        let Some(files) = self.imp().restart.take() else { return };
+        let Ok(exe) = std::env::current_exe() else { return };
+        // Installed over while running: Linux adds " (deleted)" to the old path
+        let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").to_string();
+        let error = std::process::Command::new(exe).args(files).exec();
+        eprintln!("Restart failed: {error}");
+    }
+
     fn setup_gactions(&self) {
         let preferences_action = gio::ActionEntry::builder("preferences")
             .activate(move |app: &Self, _, _| {
@@ -137,13 +150,26 @@ impl GSubtitlerApplication {
             })
             .build();
 
+        // Preferences › Window layout › Restart Now
+        let restart_action = gio::ActionEntry::builder("restart")
+            .activate(move |app: &Self, _, _| {
+                let Some(window) = app.imp().window.borrow().clone() else { return };
+                let app = app.clone();
+                window.after_unsaved_changes(move |win| {
+                    app.imp().restart.replace(Some(win.open_file().into_iter().collect()));
+                    win.clean_up();
+                    app.quit();
+                });
+            })
+            .build();
+
         let shortcuts_action = gio::ActionEntry::builder("shortcuts")
             .activate(move |app: &Self, _, _| {
                 app.show_shortcuts();
             })
             .build();
 
-        self.add_action_entries([preferences_action, about_action, quit_action, shortcuts_action]);
+        self.add_action_entries([preferences_action, about_action, quit_action, restart_action, shortcuts_action]);
     }
 
     fn setup_accels(&self) {
@@ -155,6 +181,7 @@ impl GSubtitlerApplication {
         self.set_accels_for_action("win.open-subtitle", &["<primary><shift>o"]);
         self.set_accels_for_action("win.save", &["<primary>s"]);
         self.set_accels_for_action("win.save-as", &["<primary><shift>s"]);
+        self.set_accels_for_action("win.find-subtitles", &["<primary>f"]);
         self.set_accels_for_action("win.close-video", &["<primary>w"]);
         self.set_accels_for_action("win.rename-subtitles", &["<primary><shift>r"]);
         self.set_accels_for_action("win.toggle-logs", &["<primary>l"]);
@@ -209,12 +236,14 @@ impl GSubtitlerApplication {
             ("Audio Track", "a"),
             ("Subtitle Track", "s"),
             ("Video Stats", "<Shift>i"),
-            ("Toggle Sidebar", "F9"),
+            (if window.has_large_video() { "Enlarge Video" } else { "Toggle Sidebar" }, "F9"),
         ]));
+        let find = [("Find Subtitles", "<Control>f")];
         dialog.add(section("Tools", &[
-            ("Rename Subtitle Files", "<Shift><Control>r"),
-            ("Logs", "<Control>l"),
-        ]));
+            if window.has_large_video() { &find[..] } else { &[] },
+            &[("Rename Subtitle Files", "<Shift><Control>r"),
+            ("Logs", "<Control>l")],
+        ].concat()));
         // Undo / Redo as well (an accel would take Ctrl+Z from the text fields)
         dialog.add(section("Subtitle List", &[
             ("Undo", "<Control>z"),

@@ -108,6 +108,23 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Puts the selected line in the middle once the list has its new layout.
+    pub(super) fn scroll_to_selected(&self) {
+        let weak = self.downgrade();
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+            let Some(win) = weak.upgrade() else { return };
+            let imp = win.imp();
+            let (list, scrolled) = (imp.subtitle_list_box.borrow().clone(), imp.subtitle_scrolled.borrow().clone());
+            let (Some(list), Some(scrolled)) = (list, scrolled) else { return };
+            let Some(bounds) = list.selected_row().and_then(|r| r.compute_bounds(&list)) else { return };
+            let adj = scrolled.vadjustment();
+            let (top, height) = (f64::from(bounds.y()), f64::from(bounds.height()));
+            if top < adj.value() || top + height > adj.value() + adj.page_size() {
+                adj.set_value(top + height / 2.0 - adj.page_size() / 2.0);
+            }
+        });
+    }
+
     fn update_undo_ui(&self) {
         let imp = self.imp();
         let history = imp.history.borrow();

@@ -26,6 +26,8 @@ pub struct GSubtitlerWindow {
     pub rename_split_view: RefCell<Option<adw::OverlaySplitView>>,
     pub rename_panel: RefCell<Option<crate::rename_panel::RenamePanel>>,
     pub log_text_view: RefCell<Option<gtk::TextView>>,
+    /// The "Subtitles in the center" layout, `None` in the classic one
+    pub wide: std::cell::OnceCell<super::layout::Wide>,
     pub overlay_split_view: RefCell<Option<adw::OverlaySplitView>>,
     pub inner_split_view: RefCell<Option<adw::NavigationSplitView>>,
     pub toast_overlay: RefCell<Option<adw::ToastOverlay>>,
@@ -272,6 +274,7 @@ impl Default for GSubtitlerWindow {
             rename_split_view: RefCell::new(None),
             rename_panel: RefCell::new(None),
             log_text_view: RefCell::new(None),
+            wide: std::cell::OnceCell::new(),
             overlay_split_view: RefCell::new(None),
             inner_split_view: RefCell::new(None),
             toast_overlay: RefCell::new(None),
@@ -448,6 +451,9 @@ impl ObjectImpl for GSubtitlerWindow {
         // Load UI from resource
         let builder = gtk::Builder::from_resource("/io/github/m110s/gSubtitler/ui/window.ui");
 
+        let wide = crate::settings::SETTINGS.lock().unwrap().window_layout
+            == crate::settings::WindowLayout::SubtitlesCenter;
+
         // Build log panel
         let (log_panel, log_tv) = crate::log_window::build_log_panel();
         crate::log_window::start_log_polling(&log_tv);
@@ -455,6 +461,7 @@ impl ObjectImpl for GSubtitlerWindow {
 
         // Wrap existing UI in OverlaySplitViews: log + rename panels
         if let Some(split) = builder.object::<adw::OverlaySplitView>("overlay_split_view") {
+            let content: gtk::Widget = if wide { obj.build_wide_layout(&builder) } else { split.clone().upcast() };
             let log_split = adw::OverlaySplitView::builder()
                 .sidebar_position(gtk::PackType::End)
                 .show_sidebar(false)
@@ -462,7 +469,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 .min_sidebar_width(400.0)
                 .max_sidebar_width(500.0)
                 .sidebar(&log_panel)
-                .content(&split)
+                .content(&content)
                 .build();
 
             // Build rename panel and wrap log_split in rename_split
@@ -487,12 +494,15 @@ impl ObjectImpl for GSubtitlerWindow {
             self.rename_split_view.replace(Some(rename_split));
             self.rename_panel.replace(Some(rename_panel));
             self.log_split_view.replace(Some(log_split));
-            self.overlay_split_view.replace(Some(split));
+            // Without a sidebar F9 and its button enlarge the video (layout.rs)
+            if !wide {
+                self.overlay_split_view.replace(Some(split));
+            }
         }
 
         // --- Layout widgets ---
 
-        if let Some(split) = builder.object::<adw::NavigationSplitView>("inner_split_view") {
+        if let Some(split) = builder.object::<adw::NavigationSplitView>("inner_split_view").filter(|_| !wide) {
             // Desni panel (titlovi) fiksne širine, nezavisne od levog sidebar-a.
             // Ranije: širina = sidebar-width-fraction × unutrašnji prostor, pa se pri
             // otvaranju/zatvaranju levog sidebar-a menjala na SVAKOM frejmu animacije

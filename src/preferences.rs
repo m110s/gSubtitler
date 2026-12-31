@@ -21,7 +21,7 @@ pub fn show_preferences(
 
     let settings = SETTINGS.lock().unwrap().clone();
 
-    dialog.add(&build_general_page(&settings));
+    dialog.add(&build_general_page(&settings, &dialog));
     dialog.add(&build_video_page(&settings, player.clone()));
     let (subtitle_page, saveas_enc_row) = build_subtitle_page(&settings, player.clone());
     dialog.add(&subtitle_page);
@@ -74,7 +74,7 @@ fn build_languages_page(dialog: &adw::PreferencesDialog) -> adw::PreferencesPage
 
 // ─── General ────────────────────────────────────────────────────────────────
 
-fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
+fn build_general_page(settings: &AppSettings, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .name("general")
         .title("General")
@@ -105,6 +105,16 @@ fn build_general_page(settings: &AppSettings) -> adw::PreferencesPage {
         }
     }));
     page.add(&appearance_group);
+
+    let prefs = dialog.downgrade();
+    page.add(&crate::layout_picker::layout_group(move || {
+        if let Some(prefs) = prefs.upgrade() {
+            prefs.close();
+        }
+        if let Some(app) = gio::Application::default() {
+            app.activate_action("restart", None);
+        }
+    }));
 
     // ── Interface ───────────────────────────────────────────────────────────
     let interface_group = adw::PreferencesGroup::builder()

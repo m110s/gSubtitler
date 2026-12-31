@@ -398,3 +398,58 @@ button.soft.suggested-action:disabled {
 .footer-toasts > toast button.circular {
     min-width: 24px;
 }
+
+/* ========== "Subtitles in the center" layout (src/window/layout.rs) ========== */
+/* Column with the video and the panel: the tone of a sidebar */
+.wide-column {
+    background-color: var(--sidebar-bg-color);
+    color: var(--sidebar-fg-color);
+    border-left: 1px solid var(--border-color);
+}
+
+.wide-bottom {
+    border-top: 1px solid var(--border-color);
+}
+
+.wide-header {
+    min-height: 48px;
+}
+
+.line-shift,
+.qc-issue-row label.line-shift {
+    color: var(--accent-color);
+}
+
+/* All checks are seen without scrolling */
+.qc-checks > row > box.header {
+    min-height: 32px;
+}
+
+.qc-checks > row > box.header > .title {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.qc-checks > row > box.header > .suffixes > button {
+    min-height: 0;
+    margin-top: 1px;
+    margin-bottom: 1px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.osub-search-box.one-line {
+    min-height: 40px;
+}
+
+.osub-search-box.one-line > label,
+.osub-search-box.one-line > entry {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.footer-button {
+    min-height: 0;
+    padding: 1px 10px;
+    font-size: 0.82em;
+}

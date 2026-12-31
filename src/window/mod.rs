@@ -9,6 +9,8 @@ mod online;
 mod qc_actions;
 mod shift;
 mod undo;
+mod layout;
+mod wide_area;
 mod waveform_view;
 
 use adw::prelude::*;
@@ -82,13 +84,14 @@ impl GSubtitlerWindow {
         let settings = crate::settings::SETTINGS.lock().unwrap();
         let w = settings.window_width;
         let h = settings.window_height;
+        let min_size = layout::min_size(settings.window_layout);
         drop(settings);
         glib::Object::builder()
             .property("application", app)
             .property("default-width", w)
             .property("default-height", h)
-            .property("width-request", 1500)
-            .property("height-request", 900)
+            .property("width-request", min_size.0)
+            .property("height-request", min_size.1)
             .build()
     }
 
@@ -444,6 +447,7 @@ impl GSubtitlerWindow {
             return;
         }
         imp.video_file_loaded.set(true);
+        self.apply_sub_scale();
         // `loadfile replace` dropped all external tracks of the previous file
         imp.ext_sub_track_id.set(None);
         let path = imp.subtitle_path.borrow().clone();
@@ -895,66 +899,9 @@ impl GSubtitlerWindow {
 
             content_box.insert_action_group("subtitle", Some(&action_group));
 
-            for entry in &entries {
-                let clean_text = utils::strip_html_tags(&entry.text);
-                let duration_ms = entry.end_ms.saturating_sub(entry.start_ms);
-
-                let row_box = gtk::Box::builder()
-                    .orientation(gtk::Orientation::Horizontal)
-                    .spacing(8)
-                    .margin_top(8)
-                    .margin_bottom(8)
-                    .margin_start(12)
-                    .margin_end(12)
-                    .build();
-
-                // Coloured once the list is complete (matches refresh_subtitle_row)
-                let fit_bar = gtk::Box::builder()
-                    .width_request(4)
-                    .css_classes(["fit-bar"])
-                    .valign(gtk::Align::Fill)
-                    .build();
-                row_box.append(&fit_bar);
-
-                // Index
-                let index_label = gtk::Label::builder()
-                    .label(&entry.index.to_string())
-                    .css_classes(["dim-label", "caption", "monospace"])
-                    .width_chars(4)
-                    .valign(gtk::Align::Center)
-                    .build();
-                row_box.append(&index_label);
-
-                // Content: text + time
-                let content_box = gtk::Box::builder()
-                    .orientation(gtk::Orientation::Vertical)
-                    .spacing(2)
-                    .hexpand(true)
-                    .build();
-
-                let text_label = gtk::Label::builder()
-                    .label(&clean_text)
-                    .wrap(true)
-                    .wrap_mode(gtk::pango::WrapMode::WordChar)
-                    .xalign(0.0)
-                    .css_classes(Vec::<String>::new())
-                    .build();
-                content_box.append(&text_label);
-
-                let time_label = gtk::Label::builder()
-                    .label(&format!(
-                        "{} → {}  ({})",
-                        utils::format_srt_time(entry.start_ms),
-                        utils::format_srt_time(entry.end_ms),
-                        utils::format_duration_short(duration_ms),
-                    ))
-                    .css_classes(["dim-label"])
-                    .xalign(0.0)
-                    .build();
-                content_box.append(&time_label);
-
-                row_box.append(&content_box);
-                list_box.append(&row_box);
+            for entry in entries.iter() {
+                // Coloured once the list is complete
+                list_box.append(&self.line_box(entry, None, None, None));
             }
 
             content_box.append(&list_box);
@@ -975,6 +922,7 @@ impl GSubtitlerWindow {
 
             imp.subtitle_list_box.replace(Some(list_box));
         }
+        self.show_lines();
 
         // Store entries for editing
         imp.subtitle_entries.replace(entries.clone());
@@ -1385,6 +1333,136 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// "+" for the double-clicked line, "−" for a line with a sync point.
+    fn sync_point_button(&self, idx: usize, has_sync: bool) -> gtk::Button {
+        let (icon, tip) =
+            if has_sync { ("list-remove-symbolic", "Remove sync point") } else { ("list-add-symbolic", "Add sync point") };
+        let btn = gtk::Button::builder()
+            .icon_name(icon)
+            .tooltip_text(tip)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat", "circular"])
+            .build();
+        let window_weak = self.downgrade();
+        btn.connect_clicked(move |_| {
+            let Some(window) = window_weak.upgrade() else { return };
+            if has_sync {
+                window.remove_sync_point_at(idx);
+            } else {
+                window.add_sync_point_at(idx);
+            }
+        });
+        btn
+    }
+
+    /// Content of one row of the list: bar, number, text and times. In the wide list
+    /// the times are a column before the text, so most lines take one row of text.
+    fn line_box(
+        &self,
+        entry: &utils::SubtitleEntry,
+        fit: Option<crate::autosync::Fit>,
+        sync_point: Option<&utils::SyncPoint>,
+        button: Option<&gtk::Button>,
+    ) -> gtk::Box {
+        let wide = self.wide().is_some();
+        let margin = if wide { 6 } else { 8 };
+        let row_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(8)
+            .margin_top(margin)
+            .margin_bottom(margin)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+
+        // How the subtitle fits the speech around this line; no colour before the
+        // analysis. First child: update_fit_bars() looks for it there.
+        let fit_bar = gtk::Box::builder()
+            .width_request(4)
+            .css_classes(["fit-bar"])
+            .valign(gtk::Align::Fill)
+            .build();
+        set_fit_class(&fit_bar, fit);
+        row_box.append(&fit_bar);
+
+        let index_label = gtk::Label::builder()
+            .label(entry.index.to_string())
+            .css_classes(["dim-label", "caption", "monospace"])
+            .width_chars(4)
+            .valign(gtk::Align::Center)
+            .build();
+        row_box.append(&index_label);
+
+        let duration = utils::format_duration_short(entry.end_ms.saturating_sub(entry.start_ms));
+        let times = format!("{} → {}", utils::format_srt_time(entry.start_ms), utils::format_srt_time(entry.end_ms));
+        let text_label = gtk::Label::builder()
+            .label(utils::strip_html_tags(&entry.text))
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .xalign(0.0)
+            .build();
+        // The new time of a line with a sync point (bold)
+        let sync_label = sync_point.map(|sp| {
+            gtk::Label::builder()
+                .label(format!("{} → {}", utils::format_srt_time(sp.original_ms), utils::format_srt_time(sp.target_ms)))
+                .xalign(0.0)
+                .css_classes(["sync-target-time", "body"])
+                .build()
+        });
+
+        let content_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .valign(if wide { gtk::Align::Center } else { gtk::Align::Fill })
+            .build();
+        if wide {
+            // End and duration give their place to the text while the video is large
+            let large = self.has_enlarged_video();
+            let start = utils::format_srt_time(entry.start_ms);
+            let end = format!("→ {}", utils::format_srt_time(entry.end_ms));
+            for (label, chars, always) in [(start, 11, true), (end, 13, false), (duration, 7, false)] {
+                let label = gtk::Label::builder()
+                    .label(label)
+                    .css_classes(["dim-label", "numeric"])
+                    .width_chars(chars)
+                    .xalign(0.0)
+                    .valign(gtk::Align::Center)
+                    .visible(always || !large)
+                    .build();
+                if !always {
+                    label.add_css_class(layout::SMALL_VIDEO_ONLY);
+                }
+                row_box.append(&label);
+            }
+            content_box.append(&text_label);
+        } else {
+            content_box.append(&text_label);
+            let time_label = gtk::Label::builder()
+                .label(format!("{times}  ({duration})"))
+                .css_classes(["dim-label"])
+                .xalign(0.0)
+                .build();
+            content_box.append(&time_label);
+        }
+        if let Some(label) = sync_label {
+            content_box.append(&label);
+        }
+        row_box.append(&content_box);
+        if wide {
+            // How far the line is from the saved file (update_line_shifts)
+            let shift = gtk::Label::builder()
+                .css_classes(["line-shift", "numeric"])
+                .valign(gtk::Align::Center)
+                .build();
+            row_box.append(&shift);
+        }
+        if let Some(button) = button {
+            row_box.append(button);
+        }
+        row_box
+    }
+
     fn refresh_subtitle_row(&self, idx: usize) {
         let imp = self.imp();
         let entries = imp.subtitle_entries.borrow();
@@ -1412,106 +1490,10 @@ impl GSubtitlerWindow {
         let is_double_clicked = imp.double_clicked_row.get() == Some(idx);
         let has_sync = sync_point.is_some();
 
-        // Rebuild the row content
-        let clean_text = utils::strip_html_tags(&entry.text);
-        let duration_ms = entry.end_ms.saturating_sub(entry.start_ms);
-
-        let row_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(8)
-            .margin_top(8)
-            .margin_bottom(8)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-
-        // How the subtitle fits the speech around this line; no colour before the analysis
-        let fit_bar = gtk::Box::builder()
-            .width_request(4)
-            .css_classes(["fit-bar"])
-            .valign(gtk::Align::Fill)
-            .build();
         let show = crate::settings::SETTINGS.lock().unwrap().show_subtitle_colors;
-        set_fit_class(&fit_bar, imp.line_fit.borrow().get(idx).copied().filter(|_| show));
-        row_box.append(&fit_bar);
-
-        let index_label = gtk::Label::builder()
-            .label(&entry.index.to_string())
-            .css_classes(["dim-label", "caption", "monospace"])
-            .width_chars(4)
-            .valign(gtk::Align::Center)
-            .build();
-        row_box.append(&index_label);
-
-        let content_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
-            .hexpand(true)
-            .build();
-
-        let text_label = gtk::Label::builder()
-            .label(&clean_text)
-            .wrap(true)
-            .wrap_mode(gtk::pango::WrapMode::WordChar)
-            .xalign(0.0)
-            .build();
-        content_box.append(&text_label);
-
-        let time_label = gtk::Label::builder()
-            .label(&format!(
-                "{} → {}  ({})",
-                utils::format_srt_time(entry.start_ms),
-                utils::format_srt_time(entry.end_ms),
-                utils::format_duration_short(duration_ms),
-            ))
-            .css_classes(["dim-label"])
-            .xalign(0.0)
-            .build();
-        content_box.append(&time_label);
-
-        // Show sync target time if this row has a sync point (bold)
-        if let Some(ref sp) = sync_point {
-            let sync_label = gtk::Label::builder()
-                .label(&format!("{} → {}", utils::format_srt_time(sp.original_ms), utils::format_srt_time(sp.target_ms)))
-                .xalign(0.0)
-                .css_classes(["sync-target-time", "body"])
-                .build();
-            content_box.append(&sync_label);
-        }
-
-        row_box.append(&content_box);
-
-        // Show [+] button on double-clicked row (if no sync point yet)
-        // Show [−] button on rows that have a sync point
-        if has_sync {
-            let remove_btn = gtk::Button::builder()
-                .icon_name("list-remove-symbolic")
-                .tooltip_text("Remove sync point")
-                .valign(gtk::Align::Center)
-                .css_classes(["flat", "circular"])
-                .build();
-            let window_weak = self.downgrade();
-            remove_btn.connect_clicked(move |_| {
-                if let Some(window) = window_weak.upgrade() {
-                    window.remove_sync_point_at(idx);
-                }
-            });
-            row_box.append(&remove_btn);
-        } else if is_double_clicked {
-            let add_btn = gtk::Button::builder()
-                .icon_name("list-add-symbolic")
-                .tooltip_text("Add sync point")
-                .valign(gtk::Align::Center)
-                .css_classes(["flat", "circular"])
-                .build();
-            let window_weak = self.downgrade();
-            add_btn.connect_clicked(move |_| {
-                if let Some(window) = window_weak.upgrade() {
-                    window.add_sync_point_at(idx);
-                }
-            });
-            row_box.append(&add_btn);
-        }
+        let fit = imp.line_fit.borrow().get(idx).copied().filter(|_| show);
+        let button = (has_sync || is_double_clicked).then(|| self.sync_point_button(idx, has_sync));
+        let row_box = self.line_box(&entry, fit, sync_point.as_ref(), button.as_ref());
 
         // Apply sync point styling to the row
         if has_sync {
@@ -1522,6 +1504,7 @@ impl GSubtitlerWindow {
 
         // Replace row child
         row.set_child(Some(&row_box));
+        self.update_line_shifts(Some(idx));
     }
 
 
@@ -2041,6 +2024,7 @@ impl GSubtitlerWindow {
                 ));
                 // Reset modified state and clean up temp file
                 imp.history.borrow_mut().mark_saved();
+                self.update_shift_ui();
                 imp.subtitle_modified.set(false);
                 if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
                     btn.set_sensitive(false);
@@ -2684,6 +2668,7 @@ impl GSubtitlerWindow {
         self.update_fit_bars();
         self.show_encoding_in_row();
         self.update_languages_label();
+        self.apply_sub_scale();
     }
 
     pub fn update_subtitle_title(&self) {
