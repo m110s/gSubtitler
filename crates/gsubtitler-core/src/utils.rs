@@ -734,12 +734,12 @@ pub struct SyncPoint {
 }
 
 /// Apply piecewise linear sync to subtitle entries using N sync points (minimum 2).
-/// Points are sorted by original_ms. Segments:
+/// Points are sorted by original_ms; a single one moves everything. Segments:
 /// - Before first point: pure shift (same offset as first point)
 /// - Between points[i] and points[i+1]: linear interpolation
 /// - After last point: pure shift (same offset as last point)
 pub fn apply_piecewise_sync(entries: &mut Vec<SubtitleEntry>, points: &[SyncPoint]) {
-    if points.len() < 2 {
+    if points.is_empty() {
         return;
     }
 

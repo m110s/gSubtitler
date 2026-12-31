@@ -105,7 +105,8 @@
                 <property name="margin-start">12</property>
                 <property name="margin-end">12</property>
 
-                <!-- Auto sync: one button; status and the other results (src/window/auto_sync.rs) -->
+                <!-- Auto sync: one button, what it did and the three results; all of it is always
+                     there with the same height (src/window/auto_sync.rs) -->
                 <child>
                   <object class="GtkLabel">
                     <property name="label">Auto sync</property>
@@ -129,6 +130,9 @@
                     <child>
                       <object class="AdwActionRow" id="auto_sync_status_row">
                         <property name="title">Not ready yet</property>
+                        <property name="subtitle">Open a video and a subtitle</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
                         <child type="suffix">
                           <object class="AdwSpinner" id="auto_sync_spinner">
                             <property name="visible">false</property>
@@ -144,87 +148,62 @@
                       </object>
                     </child>
                     <child>
-                      <object class="AdwExpanderRow" id="auto_sync_other_row">
-                        <property name="title">Other results</property>
-                        <property name="visible">false</property>
-                        <child>
-                          <object class="AdwActionRow" id="auto_sync_offset_row">
-                            <property name="activatable-widget">auto_sync_offset_radio</property>
-                            <property name="title">Offset only</property>
-                            <property name="tooltip-text">The whole subtitle moves by the same time</property>
-                            <child type="prefix">
-                              <object class="GtkCheckButton" id="auto_sync_offset_radio">
-                                <property name="valign">center</property>
-                              </object>
-                            </child>
-                            <child type="suffix">
-                              <object class="GtkLabel" id="auto_sync_offset_value">
-                                <style><class name="numeric" /></style>
-                              </object>
-                            </child>
+                      <object class="AdwActionRow" id="auto_sync_offset_row">
+                        <property name="activatable-widget">auto_sync_offset_radio</property>
+                        <property name="title">Offset</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
+                        <property name="tooltip-text">The whole subtitle moves by the same time</property>
+                        <child type="prefix">
+                          <object class="GtkCheckButton" id="auto_sync_offset_radio">
+                            <property name="valign">center</property>
                           </object>
                         </child>
-                        <child>
-                          <object class="AdwActionRow" id="auto_sync_fps_row">
-                            <property name="activatable-widget">auto_sync_fps_radio</property>
-                            <property name="title">Offset + FPS</property>
-                            <property name="tooltip-text">The subtitle was made for another frame rate and drifts more and more</property>
-                            <child type="prefix">
-                              <object class="GtkCheckButton" id="auto_sync_fps_radio">
-                                <property name="valign">center</property>
-                                <property name="group">auto_sync_offset_radio</property>
-                              </object>
-                            </child>
-                            <child type="suffix">
-                              <object class="GtkLabel" id="auto_sync_fps_value">
-                                <style><class name="numeric" /></style>
-                              </object>
-                            </child>
-                          </object>
-                        </child>
-                        <child>
-                          <object class="AdwActionRow" id="auto_sync_piecewise_row">
-                            <property name="activatable-widget">auto_sync_piecewise_radio</property>
-                            <property name="title">Piecewise</property>
-                            <property name="tooltip-text">Every part has its own shift, for example around ad breaks or cut scenes</property>
-                            <child type="prefix">
-                              <object class="GtkCheckButton" id="auto_sync_piecewise_radio">
-                                <property name="valign">center</property>
-                                <property name="group">auto_sync_offset_radio</property>
-                              </object>
-                            </child>
-                            <child type="suffix">
-                              <object class="GtkLabel" id="auto_sync_piecewise_value">
-                                <style><class name="numeric" /></style>
-                              </object>
-                            </child>
+                        <child type="suffix">
+                          <object class="GtkLabel" id="auto_sync_offset_value">
+                            <style><class name="numeric" /></style>
                           </object>
                         </child>
                       </object>
                     </child>
-                  </object>
-                </child>
-
-                <!-- Check: plays the seconds around a few lines (src/window/check.rs) -->
-                <child>
-                  <object class="GtkBox" id="check_section">
-                    <property name="orientation">vertical</property>
-                    <property name="spacing">12</property>
-                    <property name="margin-top">16</property>
-                    <property name="visible">false</property>
                     <child>
-                      <object class="GtkLabel">
-                        <property name="label">Check</property>
-                        <property name="xalign">0</property>
-                        <property name="tooltip-text">Plays a few seconds around lines in different parts of the video. Listen whether the text comes on time.</property>
-                        <style><class name="heading" /></style>
+                      <object class="AdwActionRow" id="auto_sync_fps_row">
+                        <property name="activatable-widget">auto_sync_fps_radio</property>
+                        <property name="title">Offset + FPS</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
+                        <property name="tooltip-text">The subtitle was made for another frame rate and drifts more and more</property>
+                        <child type="prefix">
+                          <object class="GtkCheckButton" id="auto_sync_fps_radio">
+                            <property name="valign">center</property>
+                            <property name="group">auto_sync_offset_radio</property>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkLabel" id="auto_sync_fps_value">
+                            <style><class name="numeric" /></style>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <child>
-                      <object class="GtkGrid" id="check_grid">
-                        <property name="column-spacing">6</property>
-                        <property name="row-spacing">6</property>
-                        <property name="column-homogeneous">true</property>
+                      <object class="AdwActionRow" id="auto_sync_piecewise_row">
+                        <property name="activatable-widget">auto_sync_piecewise_radio</property>
+                        <property name="title">Piecewise</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
+                        <property name="tooltip-text">Every part has its own shift, for example around ad breaks or cut scenes</property>
+                        <child type="prefix">
+                          <object class="GtkCheckButton" id="auto_sync_piecewise_radio">
+                            <property name="valign">center</property>
+                            <property name="group">auto_sync_offset_radio</property>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkLabel" id="auto_sync_piecewise_value">
+                            <style><class name="numeric" /></style>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>
@@ -246,7 +225,7 @@
                     <child>
                       <object class="AdwActionRow" id="manual_sync_row">
                         <property name="title">No sync points</property>
-                        <property name="subtitle">Double-click a line, find the moment it is spoken, then press +. Set at least two.</property>
+                        <property name="subtitle">Double-click a line, find the moment it is spoken, then press +. One point moves all lines, more also fix a drift.</property>
                       </object>
                     </child>
                     <child>
@@ -975,8 +954,6 @@
               <object class="AdwNavigationPage">
                 <property name="title">Video</property>
                 <property name="child">
-              <object class="AdwToastOverlay" id="toast_overlay">
-                <child>
               <object class="AdwToolbarView" id="video_toolbar">
 
                 <!-- Video Header Bar (no window buttons — they go on the rightmost panel) -->
@@ -1014,24 +991,6 @@
                                                         >Video Stats (Shift+I)</property>
                       </object>
                     </child>
-                    <child type="end">
-                      <object class="GtkImage" id="waveform_done_icon">
-                        <property name="icon-name">gsubtitler-check-symbolic</property>
-                        <property name="tooltip-text">Waveform ready</property>
-                        <property name="visible">false</property>
-                        <style>
-                          <class name="waveform-done" />
-                        </style>
-                      </object>
-                    </child>
-                    <child type="end">
-                      <object class="AdwSpinner" id="waveform_spinner">
-                        <property name="visible">false</property>
-                        <property
-                                                            name="tooltip-text"
-                                                        >Extracting waveform…</property>
-                      </object>
-                    </child>
                   </object>
                 </child>
 
@@ -1043,19 +1002,25 @@
 
                     <!-- Overlay wraps GLArea so we can show volume OSD on top -->
                     <child>
-                      <object class="GtkOverlay" id="video_overlay">
+                      <!-- Messages stay over the video, not over the waveform and its tools -->
+                      <object class="AdwToastOverlay" id="toast_overlay">
                         <property name="vexpand">true</property>
-                        <property name="hexpand">true</property>
                         <child>
-                          <object class="GtkGLArea" id="gl_area">
+                          <object class="GtkOverlay" id="video_overlay">
                             <property name="vexpand">true</property>
                             <property name="hexpand">true</property>
-                            <property name="auto-render">false</property>
-                            <property name="has-depth-buffer">false</property>
-                            <property name="has-stencil-buffer">false</property>
-                            <style>
-                              <class name="video-drop-area" />
-                            </style>
+                            <child>
+                              <object class="GtkGLArea" id="gl_area">
+                                <property name="vexpand">true</property>
+                                <property name="hexpand">true</property>
+                                <property name="auto-render">false</property>
+                                <property name="has-depth-buffer">false</property>
+                                <property name="has-stencil-buffer">false</property>
+                                <style>
+                                  <class name="video-drop-area" />
+                                </style>
+                              </object>
+                            </child>
                           </object>
                         </child>
                       </object>
@@ -1327,6 +1292,23 @@
                           </object>
                         </child>
 
+                        <!-- Film map: the whole video, how the lines fit, spots to check (src/window/film_map.rs) -->
+                        <child>
+                          <object class="GtkFrame">
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="margin-top">4</property>
+                            <property name="margin-bottom">8</property>
+                            <style><class name="card" /></style>
+                            <child>
+                              <object class="GtkDrawingArea" id="film_map">
+                                <property name="content-height">50</property>
+                                <property name="hexpand">true</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
                         <!-- Waveform area -->
                         <child>
                           <object class="GtkFrame" id="waveform_area">
@@ -1335,8 +1317,7 @@
                             <property name="vexpand">false</property>
                             <property name="margin-start">12</property>
                             <property name="margin-end">12</property>
-                            <property name="margin-top">4</property>
-                            <property name="margin-bottom">8</property>
+                            <property name="margin-bottom">4</property>
                             <style>
                               <class name="card" />
                             </style>
@@ -1354,76 +1335,74 @@
                                     <property name="vexpand">true</property>
                                   </object>
                                 </child>
-                                <!-- Overlay: waveform loading spinner (centered) -->
-                                <child type="overlay">
-                                  <object
-                                                                        class="AdwSpinner"
-                                                                        id="waveform_area_spinner"
-                                                                    >
-                                    <property name="halign">center</property>
-                                    <property name="valign">center</property>
-                                    <property name="visible">false</property>
-                                    <style><class
-                                                                                name="waveform-spinner-large"
-                                                                            /></style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
+                        <!-- Waveform tools (src/window/waveform_view.rs) -->
+                        <child>
+                          <object class="GtkBox">
+                            <property name="spacing">8</property>
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="margin-bottom">6</property>
+                            <style><class name="waveform-tools" /></style>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">Zoom</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkScale" id="waveform_zoom_scale">
+                                <property name="width-request">170</property>
+                                <property name="valign">center</property>
+                                <property name="draw-value">false</property>
+                                <property name="round-digits">0</property>
+                                <property name="tooltip-text">How much of the video the waveform shows (also with the mouse wheel over it)</property>
+                                <property name="adjustment">
+                                  <object class="GtkAdjustment">
+                                    <property name="upper">7</property>
+                                    <property name="step-increment">1</property>
+                                    <property name="page-increment">1</property>
                                   </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel" id="waveform_zoom_label">
+                                <property name="width-chars">6</property>
+                                <property name="xalign">0</property>
+                                <style><class name="dim-label" /><class name="numeric" /></style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="next_mismatch_btn">
+                                <property name="label">Next Mismatch</property>
+                                <property name="hexpand">true</property>
+                                <property name="halign">center</property>
+                                <property name="valign">center</property>
+                                <property name="sensitive">false</property>
+                                <property name="tooltip-text">Go to the next part where the text does not fit the speech (red on the map)</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">Height</property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="AdwToggleGroup" id="waveform_height_group">
+                                <property name="valign">center</property>
+                                <property name="homogeneous">true</property>
+                                <child>
+                                  <object class="AdwToggle"><property name="label">S</property><property name="tooltip">Low waveform</property></object>
                                 </child>
-                                <!-- Overlay: zoom (the mouse wheel does the same) -->
-                                <child type="overlay">
-                                  <object class="GtkBox" id="waveform_zoom_box">
-                                    <property name="halign">end</property>
-                                    <property name="valign">start</property>
-                                    <property name="margin-top">4</property>
-                                    <property name="margin-end">4</property>
-                                    <property name="visible">false</property>
-                                    <style><class name="waveform-zoom" /></style>
-                                    <child>
-                                      <object class="GtkButton" id="waveform_zoom_out">
-                                        <property name="icon-name">zoom-out-symbolic</property>
-                                        <property name="tooltip-text">Show more time (mouse wheel)</property>
-                                        <property name="focus-on-click">false</property>
-                                        <style><class name="flat" /></style>
-                                      </object>
-                                    </child>
-                                    <child>
-                                      <object class="GtkLabel" id="waveform_zoom_label">
-                                        <property name="label">10s</property>
-                                        <property name="width-chars">4</property>
-                                        <style><class name="caption" /><class name="dim-label" /></style>
-                                      </object>
-                                    </child>
-                                    <child>
-                                      <object class="GtkButton" id="waveform_zoom_in">
-                                        <property name="icon-name">zoom-in-symbolic</property>
-                                        <property name="tooltip-text">Show less time (mouse wheel)</property>
-                                        <property name="focus-on-click">false</property>
-                                        <style><class name="flat" /></style>
-                                      </object>
-                                    </child>
-                                  </object>
+                                <child>
+                                  <object class="AdwToggle"><property name="label">M</property><property name="tooltip">Medium waveform</property></object>
                                 </child>
-                                <!-- Overlay: analyze button (shown before analysis) -->
-                                <child type="overlay">
-                                  <object
-                                                                        class="GtkButton"
-                                                                        id="waveform_analyze_btn"
-                                                                    >
-                                    <property
-                                                                            name="label"
-                                                                        >Analyze Audio</property>
-                                    <property name="halign">center</property>
-                                    <property name="valign">center</property>
-                                    <property name="visible">false</property>
-                                    <property
-                                                                            name="width-request"
-                                                                        >220</property>
-                                    <property
-                                                                            name="height-request"
-                                                                        >40</property>
-                                    <style><class
-                                                                                name="analyze-audio-btn"
-                                                                            /></style>
-                                  </object>
+                                <child>
+                                  <object class="AdwToggle"><property name="label">L</property><property name="tooltip">High waveform</property></object>
                                 </child>
                               </object>
                             </child>
@@ -1474,8 +1453,6 @@
                 </child>
 
               </object> <!-- /AdwToolbarView video_toolbar -->
-                </child>
-              </object> <!-- /AdwToastOverlay -->
                 </property>
               </object> <!-- /AdwNavigationPage Video -->
             </property>

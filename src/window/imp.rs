@@ -149,21 +149,19 @@ pub struct GSubtitlerWindow {
     pub waveform_playhead_ms: Rc<Cell<f64>>,
     pub waveform_zoom_ms: Rc<Cell<f64>>, // visible window in ms (20_000–120_000)
     pub waveform_loading: Arc<std::sync::atomic::AtomicBool>,
+    /// Speech detection of the running analysis in percent, 0 = still reading the sound.
+    pub analysis_progress: Arc<std::sync::atomic::AtomicU8>,
     /// Why the last analysis failed (shown once).
     pub waveform_error: Arc<Mutex<Option<String>>>,
     /// Audio analysis generation: bumped by every start and every reset (new video,
     /// close). A running analysis compares it to its own and, if stale, kills its
     /// ffmpeg, skips VAD and discards its result.
     pub waveform_generation: Arc<std::sync::atomic::AtomicU64>,
-    pub waveform_spinner: RefCell<Option<adw::Spinner>>,
-    pub waveform_done_icon: RefCell<Option<gtk::Image>>,
-    pub waveform_area_spinner: RefCell<Option<adw::Spinner>>,
     pub waveform_subtitles: Rc<RefCell<Vec<(u64, u64)>>>, // (start_ms, end_ms)
     pub waveform_selected_idx: Rc<Cell<i32>>,             // -1 = none
     pub waveform_sub_drag_ms: Rc<Cell<f64>>,              // drag offset for selected sub marker
     pub waveform_drag_start_offset: Rc<Cell<f64>>,        // drag_offset at drag begin
     pub waveform_dragging: Rc<Cell<bool>>,                // true while DnD gesture is active
-    pub waveform_analyze_btn: RefCell<Option<gtk::Button>>,
     pub vad_segments: Arc<Mutex<Option<Vec<crate::waveform::VadSegment>>>>,
     // VAD alignment scores per subtitle: 0=none, 1=good, 2=partial, 3=miss, 4=unknown
     pub vad_scores: Rc<RefCell<Vec<u8>>>,
@@ -176,7 +174,6 @@ pub struct GSubtitlerWindow {
     pub auto_sync_status_row: RefCell<Option<adw::ActionRow>>,
     pub auto_sync_status_icon: RefCell<Option<gtk::Image>>,
     pub auto_sync_spinner: RefCell<Option<adw::Spinner>>,
-    pub auto_sync_other_row: RefCell<Option<adw::ExpanderRow>>,
     /// Rows of "Other results": (result, row, radio, value).
     pub auto_sync_rows: RefCell<Vec<(crate::autosync::Choice, adw::ActionRow, gtk::CheckButton, gtk::Label)>>,
     /// true while the radio buttons are set by the code.
@@ -188,9 +185,12 @@ pub struct GSubtitlerWindow {
     /// Bumped by reset_auto_sync(); a running search drops its result when it changed.
     pub auto_sync_generation: Cell<u64>,
 
-    // Check spots (check.rs)
-    pub check_section: RefCell<Option<gtk::Box>>,
-    pub check_grid: RefCell<Option<gtk::Grid>>,
+    // Film map and check spots (film_map.rs, check.rs)
+    pub film_map: RefCell<Option<gtk::DrawingArea>>,
+    pub next_mismatch_btn: RefCell<Option<gtk::Button>>,
+    pub speech_map: RefCell<Option<Rc<crate::autosync::SpeechMap>>>,
+    /// How the subtitle fits around each line; empty before the analysis.
+    pub line_fit: RefCell<Vec<crate::autosync::Fit>>,
     pub check_spots: RefCell<Vec<super::check::Spot>>,
     pub check_playing: Cell<Option<super::check::Playing>>,
     pub check_run: Cell<u32>,
@@ -349,16 +349,13 @@ impl Default for GSubtitlerWindow {
             waveform_zoom_ms: Rc::new(Cell::new(10_000.0)),
             waveform_error: Arc::default(),
             waveform_loading: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            analysis_progress: Arc::default(),
             waveform_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            waveform_spinner: RefCell::new(None),
-            waveform_done_icon: RefCell::new(None),
-            waveform_area_spinner: RefCell::new(None),
             waveform_subtitles: Rc::new(RefCell::new(Vec::new())),
             waveform_selected_idx: Rc::new(Cell::new(-1)),
             waveform_sub_drag_ms: Rc::new(Cell::new(0.0)),
             waveform_drag_start_offset: Rc::new(Cell::new(0.0)),
             waveform_dragging: Rc::new(Cell::new(false)),
-            waveform_analyze_btn: RefCell::new(None),
             vad_segments: Arc::new(Mutex::new(None)),
             vad_scores: Rc::new(RefCell::new(Vec::new())),
             ext_sub_track_id: Cell::new(None),
@@ -367,15 +364,16 @@ impl Default for GSubtitlerWindow {
             auto_sync_status_row: RefCell::new(None),
             auto_sync_status_icon: RefCell::new(None),
             auto_sync_spinner: RefCell::new(None),
-            auto_sync_other_row: RefCell::new(None),
             auto_sync_rows: RefCell::default(),
             auto_sync_updating: Cell::new(false),
             auto_sync_stage: Cell::default(),
             auto_sync_results: RefCell::new(None),
             auto_analyzed: RefCell::new(None),
             auto_sync_generation: Cell::new(0),
-            check_section: RefCell::new(None),
-            check_grid: RefCell::new(None),
+            film_map: RefCell::new(None),
+            next_mismatch_btn: RefCell::new(None),
+            speech_map: RefCell::default(),
+            line_fit: RefCell::default(),
             check_spots: RefCell::default(),
             check_playing: Cell::new(None),
             check_run: Cell::new(0),
@@ -1661,75 +1659,12 @@ impl ObjectImpl for GSubtitlerWindow {
             self.video_overlay.replace(Some(overlay));
         }
 
-        // --- Waveform zoom: mouse wheel over the waveform, or the buttons on it ---
-        {
-            const ZOOM_LEVELS: [(f64, &str); 8] = [
-                (5_000.0, "5s"),
-                (10_000.0, "10s"),
-                (20_000.0, "20s"),
-                (60_000.0, "1m"),
-                (300_000.0, "5m"),
-                (900_000.0, "15m"),
-                (1_800_000.0, "30m"),
-                (3_600_000.0, "1h"),
-            ];
-            let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
-            let label = builder.object::<gtk::Label>("waveform_zoom_label");
-            let out_btn = builder.object::<gtk::Button>("waveform_zoom_out");
-            let in_btn = builder.object::<gtk::Button>("waveform_zoom_in");
-            let level = Rc::new(Cell::new(1usize)); // 10s, as waveform_zoom_ms starts
-            let step: Rc<dyn Fn(i32)> = {
-                let (label, out_btn, in_btn) = (label.clone(), out_btn.clone(), in_btn.clone());
-                Rc::new(move |by: i32| {
-                    let i = (level.get() as i32 + by).clamp(0, ZOOM_LEVELS.len() as i32 - 1) as usize;
-                    level.set(i);
-                    zoom_cell.set(ZOOM_LEVELS[i].0);
-                    if let Some(ref l) = label {
-                        l.set_text(ZOOM_LEVELS[i].1);
-                    }
-                    if let Some(ref b) = out_btn {
-                        b.set_sensitive(i + 1 < ZOOM_LEVELS.len());
-                    }
-                    if let Some(ref b) = in_btn {
-                        b.set_sensitive(i > 0);
-                    }
-                })
-            };
-            for (btn, by) in [(&out_btn, 1), (&in_btn, -1)] {
-                if let Some(btn) = btn {
-                    let step = step.clone();
-                    btn.connect_clicked(move |_| step(by));
-                }
-            }
-            if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
-                let wheel = gtk::EventControllerScroll::new(
-                    gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
-                );
-                wheel.connect_scroll(move |_, _, dy| {
-                    if dy != 0.0 {
-                        step(if dy > 0.0 { 1 } else { -1 });
-                    }
-                    glib::Propagation::Stop
-                });
-                da.add_controller(wheel);
-            }
-        }
-
         obj.setup_auto_sync(&builder);
-        self.check_section.replace(builder.object("check_section"));
-        self.check_grid.replace(builder.object("check_grid"));
+        obj.setup_film_map(&builder);
         self.manual_sync_row.replace(builder.object("manual_sync_row"));
 
         // --- Waveform drawing area ---
         if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
-            let data_arc = self.waveform_data.clone();
-            let vad_arc = self.vad_segments.clone();
-            let scroll_cell = Rc::clone(&self.waveform_scroll_ms);
-            let zoom_cell = Rc::clone(&self.waveform_zoom_ms);
-            let subs_cell = Rc::clone(&self.waveform_subtitles);
-            let selected_cell = Rc::clone(&self.waveform_selected_idx);
-            let drag_ms_cell = Rc::clone(&self.waveform_sub_drag_ms);
-
             // Tick callback: every frame while active — scroll follows the player
             // position, waveform redraws. Active only while needed: it stops itself
             // when there's no video, or the video is paused and nothing changed for
@@ -1750,6 +1685,7 @@ impl ObjectImpl for GSubtitlerWindow {
                 let active = Rc::new(Cell::new(false));
                 let idle_ticks = Rc::new(Cell::new(0u32));
                 let da_weak = da.downgrade();
+                let map_weak = self.film_map.borrow().as_ref().map(|m| m.downgrade()).unwrap_or_default();
                 let start: Rc<dyn Fn()> = Rc::new(move || {
                     idle_ticks.set(0);
                     if active.replace(true) {
@@ -1767,6 +1703,8 @@ impl ObjectImpl for GSubtitlerWindow {
                     let active = active.clone();
                     let idle_ticks = idle_ticks.clone();
                     let last_pos = Cell::new(f64::NAN);
+                    let map_weak = map_weak.clone();
+                    let last_map_x = Cell::new(f64::NAN);
                     da.add_tick_callback(move |da, _clock| {
                         if !has_video.get() {
                             da.queue_draw();
@@ -1795,6 +1733,13 @@ impl ObjectImpl for GSubtitlerWindow {
                         }
 
                         da.queue_draw();
+                        // The map moves a pixel in seconds, not in frames
+                        if let Some(map) = map_weak.upgrade() {
+                            let x = (pos_ms / 500.0).floor() + window_ms;
+                            if last_map_x.replace(x) != x {
+                                map.queue_draw();
+                            }
+                        }
 
                         let moved = last_pos.replace(pos_ms) != pos_ms;
                         if !paused || moved || dragging_tick.get() {
@@ -1892,242 +1837,17 @@ impl ObjectImpl for GSubtitlerWindow {
                 da.add_controller(gesture);
             }
 
-            da.set_draw_func(move |_da, cr, width, height| {
-                let guard = data_arc.lock().unwrap();
-                let Some(ref data) = *guard else { return };
-                let vad_guard = vad_arc.lock().unwrap();
-                let vad: &[crate::waveform::VadSegment] = vad_guard.as_deref().unwrap_or(&[]);
-
-                let window_ms = zoom_cell.get();
-                let scroll = scroll_cell.get();
-                let w = width as f64;
-                let h = height as f64;
-
-                // Zone layout: amplitude (70%), speech (15%), subtitles (15%)
-                let amp_h = (h * 0.70).floor();
-                let vad_h = (h * 0.15).floor();
-                let (sub_y, sub_h) = (amp_h + vad_h, h - amp_h - vad_h);
-
-                // Thin separator lines between zones
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
-                cr.set_line_width(1.0);
-                cr.move_to(0.0, amp_h + 0.5);
-                cr.line_to(w, amp_h + 0.5);
-                let _ = cr.stroke();
-                cr.move_to(0.0, sub_y + 0.5);
-                cr.line_to(w, sub_y + 0.5);
-                let _ = cr.stroke();
-
-                let start_ms = scroll;
-                let end_ms = scroll + window_ms;
-                let peaks = data.peaks_for_range(start_ms, end_ms, width as usize);
-
-                // --- Zone 1: Amplitude (top 60%) ---
-                let amp_mid = amp_h / 2.0;
-                let scale = amp_mid * 0.92 / data.max_peak as f64;
-                cr.set_source_rgb(0.35, 0.35, 0.45);
-                for (x, (lo, hi)) in peaks.iter().enumerate() {
-                    let y_top = (amp_mid - *hi as f64 * scale).max(0.0);
-                    let y_bot = (amp_mid - *lo as f64 * scale).min(amp_h);
-                    cr.rectangle(x as f64, y_top, 1.0, (y_bot - y_top).max(1.0));
-                }
-                let _ = cr.fill();
-
-                // --- Zone 2: VAD segments (middle 20%) ---
-                // Three shades of blue by confidence:
-                //   > 0.80 → dark blue  (high confidence)
-                //   > 0.55 → mid blue   (moderate)
-                //   else   → light blue (low)
-                for seg in vad.iter() {
-                    if (seg.end_ms as f64) < start_ms || (seg.start_ms as f64) > end_ms {
-                        continue;
-                    }
-                    let x0 = ((seg.start_ms as f64 - scroll) / window_ms * w).max(-1.0);
-                    let x1 = ((seg.end_ms   as f64 - scroll) / window_ms * w).min(w + 1.0);
-                    let rect_w = (x1 - x0).max(2.0);
-                    if seg.confidence > 0.80 {
-                        cr.set_source_rgba(0.08, 0.25, 0.82, 0.90); // dark blue
-                    } else if seg.confidence > 0.55 {
-                        cr.set_source_rgba(0.18, 0.45, 0.90, 0.80); // mid blue
-                    } else {
-                        cr.set_source_rgba(0.35, 0.65, 1.00, 0.65); // light blue
-                    }
-                    cr.rectangle(x0, amp_h, rect_w, sub_y - amp_h);
-                    let _ = cr.fill();
-                }
-
-                // --- Zone 3: Subtitle blocks (bottom 20%) ---
-                {
-                    let subs = subs_cell.borrow();
-                    let selected = selected_cell.get();
-                    let playhead_ms = scroll + window_ms / 2.0;
-
-                    for (i, &(sub_start, sub_end)) in subs.iter().enumerate() {
-                        let is_selected = selected == i as i32;
-                        let effective_start = if is_selected {
-                            sub_start as f64 + drag_ms_cell.get()
-                        } else {
-                            sub_start as f64
-                        };
-                        let effective_end = if is_selected {
-                            sub_end as f64 + drag_ms_cell.get()
-                        } else {
-                            sub_end as f64
-                        };
-                        let x0 = ((effective_start - scroll) / window_ms * w).max(-1.0);
-                        let x1 = ((effective_end - scroll) / window_ms * w).min(w + 1.0);
-                        if x1 < 0.0 || x0 > w {
-                            continue;
-                        }
-                        let rect_w = (x1 - x0).max(2.0);
-
-                        let is_active = playhead_ms >= sub_start as f64
-                            && playhead_ms <= sub_end as f64;
-
-                        if is_selected {
-                            cr.set_source_rgba(1.0, 0.60, 0.10, 0.85); // amber
-                        } else if is_active {
-                            cr.set_source_rgba(0.35, 0.80, 0.35, 0.85); // bright green (playing)
-                        } else if !vad.is_empty() {
-                            // Color by alignment with nearest VAD segment start.
-                            // offset = sub_start - nearest_vad_start  (negative = subtitle is early)
-                            let nearest = vad
-                                .iter()
-                                .filter(|s| s.confidence > 0.55)
-                                .min_by_key(|s| {
-                                    (s.start_ms as i64 - sub_start as i64).unsigned_abs()
-                                });
-                            match nearest {
-                                None => cr.set_source_rgba(0.35, 0.60, 1.0, 0.60),
-                                Some(seg) => {
-                                    let offset =
-                                        sub_start as i64 - seg.start_ms as i64;
-                                    match offset {
-                                        -200..=150 =>
-                                            cr.set_source_rgba(0.25, 0.78, 0.32, 0.85), // green
-                                        -300..=-201 | 151..=400 =>
-                                            cr.set_source_rgba(0.92, 0.78, 0.18, 0.85), // yellow
-                                        _ =>
-                                            cr.set_source_rgba(0.88, 0.28, 0.22, 0.85), // red
-                                    }
-                                }
-                            }
-                        } else {
-                            cr.set_source_rgba(0.35, 0.60, 1.0, 0.60); // blue (no VAD yet)
-                        }
-                        cr.rectangle(x0, sub_y, rect_w, sub_h);
-                        let _ = cr.fill();
-
-                        // Show subtitle index if block is wide enough
-                        if rect_w > 20.0 {
-                            cr.set_source_rgba(1.0, 1.0, 1.0, 0.85);
-                            cr.select_font_face(
-                                "Sans",
-                                gtk::cairo::FontSlant::Normal,
-                                gtk::cairo::FontWeight::Normal,
-                            );
-                            cr.set_font_size(9.0);
-                            let _ = cr.move_to(
-                                (x0 + 3.0).min(w - 4.0),
-                                sub_y + sub_h * 0.72,
-                            );
-                            let _ = cr.show_text(&format!("{}", i + 1));
-                        }
-                    }
-
-                    // Drag offset label
-                    let drag_offset = drag_ms_cell.get();
-                    if drag_offset.abs() > 1.0 {
-                        if let Some(&(sub_start, _)) =
-                            subs.get(selected as usize).filter(|_| selected >= 0)
-                        {
-                            let marker_x =
-                                ((sub_start as f64 + drag_offset - scroll) / window_ms * w)
-                                    .clamp(0.0, w);
-
-                            let sign = if drag_offset >= 0.0 { "+" } else { "-" };
-                            let abs = drag_offset.abs();
-                            let label = if abs < 1000.0 {
-                                format!("{}{:.0}ms", sign, abs)
-                            } else if abs < 60_000.0 {
-                                format!("{}{:.1}s", sign, abs / 1000.0)
-                            } else {
-                                let m = (abs / 60_000.0).floor() as u32;
-                                let s = (abs % 60_000.0) / 1000.0;
-                                format!("{}{}m{:.0}s", sign, m, s)
-                            };
-
-                            cr.select_font_face("Sans",
-                                gtk::cairo::FontSlant::Normal,
-                                gtk::cairo::FontWeight::Normal);
-                            cr.set_font_size(12.0);
-
-                            let Ok(extents) = cr.text_extents(&label) else { return };
-                            let text_w = extents.width();
-                            let text_h = extents.height();
-                            let text_y = text_h + 8.0; // near top with offset
-
-                            // + → desno od markera, - → levo
-                            let text_x = if drag_offset >= 0.0 {
-                                (marker_x + 6.0).min(w - text_w - 2.0)
-                            } else {
-                                (marker_x - text_w - 6.0).max(2.0)
-                            };
-
-                            // Accent color from libadwaita StyleManager
-                            let accent_rgba = adw::StyleManager::default().accent_color().to_rgba();
-                            let (ar, ag, ab) = (accent_rgba.red() as f64, accent_rgba.green() as f64, accent_rgba.blue() as f64);
-                            cr.set_source_rgba(ar, ag, ab, 1.0);
-                            let _ = cr.move_to(text_x, text_y);
-                            let _ = cr.show_text(&label);
-                        }
-                    }
-                }
-
-                // --- Playhead — spans all zones ---
-                {
-                    let x = (w / 2.0).floor() + 0.5;
-                    let tri_w = 8.0;
-                    let tri_h = 12.0;
-
-                    cr.set_source_rgb(1.0, 0.55, 0.0); // orange
-
-                    // Downward triangle at top
-                    cr.move_to(x - tri_w, 0.0);
-                    cr.line_to(x + tri_w, 0.0);
-                    cr.line_to(x, tri_h);
-                    cr.close_path();
-                    let _ = cr.fill();
-
-                    // Vertical line through all zones
-                    cr.set_line_width(1.5);
-                    cr.move_to(x, tri_h);
-                    cr.line_to(x, h);
-                    let _ = cr.stroke();
+            let window_weak = obj.downgrade();
+            da.set_draw_func(move |da, cr, width, height| {
+                if let Some(win) = window_weak.upgrade() {
+                    win.draw_waveform(da, cr, width, height);
                 }
             });
 
             self.waveform_drawing_area.replace(Some(da));
         }
 
-        if let Some(spinner) = builder.object::<adw::Spinner>("waveform_spinner") {
-            self.waveform_spinner.replace(Some(spinner));
-        }
-        if let Some(icon) = builder.object::<gtk::Image>("waveform_done_icon") {
-            self.waveform_done_icon.replace(Some(icon));
-        }
-        if let Some(spinner) = builder.object::<adw::Spinner>("waveform_area_spinner") {
-            self.waveform_area_spinner.replace(Some(spinner));
-        }
-        if let Some(btn) = builder.object::<gtk::Button>("waveform_analyze_btn") {
-            let window_weak = obj.downgrade();
-            btn.connect_clicked(move |_| {
-                if let Some(window) = window_weak.upgrade() {
-                    window.start_audio_analysis();
-                }
-            });
-            self.waveform_analyze_btn.replace(Some(btn));
-        }
+        obj.setup_waveform_tools(&builder);
 
         // --- 250ms UI update timer (position, time labels, play/pause icon, track list) ---
         {
@@ -2140,30 +1860,13 @@ impl ObjectImpl for GSubtitlerWindow {
             let seek_buttons = self.seek_buttons.borrow().clone();
             let controls_enabled = self.playback_controls_enabled.clone();
             let window_weak = obj.downgrade();
-            let waveform_data = self.waveform_data.clone();
+            let vad_segments = self.vad_segments.clone();
             let waveform_loading = self.waveform_loading.clone();
-            let waveform_spinner = self.waveform_spinner.borrow().clone();
-            let waveform_done_icon = self.waveform_done_icon.borrow().clone();
-            let waveform_area_spinner = self.waveform_area_spinner.borrow().clone();
-            let waveform_analyze_btn = self.waveform_analyze_btn.borrow().clone();
             let waveform_indicator_state = Rc::new(Cell::new(255u8)); // 255=uninit, 0=idle, 1=loading, 2=done
-            let waveform_zoom_box = builder.object::<gtk::Box>("waveform_zoom_box");
 
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
                 if !has_video.get() {
-                    // The video was closed: nothing to show about its sound
-                    if waveform_indicator_state.replace(255) != 255 {
-                        let widgets: [Option<gtk::Widget>; 5] = [
-                            waveform_spinner.clone().map(|w| w.upcast()),
-                            waveform_done_icon.clone().map(|w| w.upcast()),
-                            waveform_area_spinner.clone().map(|w| w.upcast()),
-                            waveform_analyze_btn.clone().map(|w| w.upcast()),
-                            waveform_zoom_box.clone().map(|w| w.upcast()),
-                        ];
-                        for w in widgets.iter().flatten() {
-                            w.set_visible(false);
-                        }
-                    }
+                    waveform_indicator_state.set(255);
                     return glib::ControlFlow::Continue;
                 }
 
@@ -2226,35 +1929,23 @@ impl ObjectImpl for GSubtitlerWindow {
                     btn.set_icon_name(icon);
                 }
 
-                // Update waveform spinner/done indicator
+                // Follow the audio analysis
                 {
                     use std::sync::atomic::Ordering;
                     let loading = waveform_loading.load(Ordering::Relaxed);
-                    let has_data = waveform_data.lock().unwrap().is_some();
+                    let has_data = vad_segments.lock().unwrap().is_some();
                     let new_state: u8 = if loading { 1 } else if has_data { 2 } else { 0 };
                     let old_state = waveform_indicator_state.replace(new_state);
-                    if new_state != old_state {
-                        if let Some(ref s) = waveform_spinner {
-                            s.set_visible(new_state == 1);
-                        }
-                        if let Some(ref icon) = waveform_done_icon {
-                            icon.set_visible(new_state == 2);
-                        }
-                        if let Some(ref s) = waveform_area_spinner {
-                            s.set_visible(new_state == 1);
-                        }
-                        if let Some(ref btn) = waveform_analyze_btn {
-                            btn.set_visible(new_state == 0);
-                        }
-                        if let Some(ref b) = waveform_zoom_box {
-                            b.set_visible(new_state == 2);
-                        }
-                    }
                     if let Some(w) = window_weak.upgrade() {
                         // An analysis can fail before the timer sees it running
                         let waiting = w.imp().auto_sync_stage.get() == super::auto_sync::AutoSyncStage::Analyzing;
                         if (new_state != old_state || waiting) && new_state != 1 {
                             w.on_audio_analysis_ended(new_state == 2);
+                        }
+                        if new_state == 1 {
+                            // Progress, and the sound as soon as it is read
+                            w.update_auto_sync_ui();
+                            w.queue_waveform_draw();
                         }
                         if new_state == 0 && duration > 0.0 {
                             w.auto_analyze_if_wanted();

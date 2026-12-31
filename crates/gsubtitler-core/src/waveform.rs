@@ -59,12 +59,22 @@ pub struct VadSegment {
 // VAD pipeline: WebRTC VAD → RNNoise → Silero
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// What the analysis reports while it runs.
+pub enum Step {
+    /// The waveform is ready (the speech takes several times longer).
+    Waveform(WaveformData),
+    /// Part of the speech detection that is done, 0–1.
+    Speech(f32),
+}
+
 /// Combined analysis: reads WAV once, computes waveform peaks AND runs VAD pipeline.
 /// Avoids double file read that the old separate calls required.
 pub fn analyze(
     wav_path: &PathBuf,
     use_rnnoise: bool,
     n_threads: usize,
+    is_current: &dyn Fn() -> bool,
+    on_step: &dyn Fn(Step),
 ) -> anyhow::Result<(WaveformData, Vec<VadSegment>)> {
     use voice_activity_detector::VoiceActivityDetector;
 
@@ -84,6 +94,7 @@ pub fn analyze(
     let t_peaks = std::time::Instant::now();
     let waveform = compute_peaks_from_samples(&samples_i16, rate);
     app_log!("[timing]   compute_peaks:   {:.2}s", t_peaks.elapsed().as_secs_f64());
+    on_step(Step::Waveform(waveform.clone()));
 
     // ── Stage 1: WebRTC VAD gate ─────────────────────────────────────────────
     let t1 = std::time::Instant::now();
@@ -116,6 +127,12 @@ pub fn analyze(
 
     let mut confidences = Vec::with_capacity(n_chunks);
     for chunk_i in 0..n_chunks {
+        if chunk_i % 512 == 0 {
+            if !is_current() {
+                anyhow::bail!("cancelled");
+            }
+            on_step(Step::Speech(chunk_i as f32 / n_chunks as f32));
+        }
         let mask_i = (chunk_i as f64 * 32.0 / 30.0) as usize;
         if !gate.get(mask_i).copied().unwrap_or(true) {
             confidences.push(0.0f32);
@@ -506,7 +523,7 @@ mod vad_dump {
         }
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         let rnnoise = std::env::var("GSUB_VAD_NO_RNNOISE").is_err();
-        let (_, vad) = super::analyze(&wav, rnnoise, threads).unwrap();
+        let (_, vad) = super::analyze(&wav, rnnoise, threads, &|| true, &|_| {}).unwrap();
         let _ = std::fs::remove_file(&wav);
         let rows: Vec<(u64, u64, f32)> = vad.iter().map(|s| (s.start_ms, s.end_ms, s.confidence)).collect();
         std::fs::write(&out, serde_json::to_string(&rows).unwrap()).unwrap();
@@ -587,6 +604,17 @@ pub fn run_analysis(
     generation: u64,
     is_current: &dyn Fn() -> bool,
 ) -> anyhow::Result<(WaveformData, Vec<VadSegment>)> {
+    run_analysis_with(video_path, audio_stream, generation, is_current, &|_| {})
+}
+
+/// `run_analysis` that also reports its steps (from the calling thread).
+pub fn run_analysis_with(
+    video_path: &PathBuf,
+    audio_stream: usize,
+    generation: u64,
+    is_current: &dyn Fn() -> bool,
+    on_step: &dyn Fn(Step),
+) -> anyhow::Result<(WaveformData, Vec<VadSegment>)> {
     let mut wav = analysis_wav_path(&std::env::temp_dir(), generation);
     let result = (|| {
         let n_threads = crate::settings::effective_threads();
@@ -605,7 +633,7 @@ pub fn run_analysis(
             anyhow::bail!("cancelled");
         }
         let t1 = std::time::Instant::now();
-        let out = analyze(&wav, use_rnnoise, n_threads)?;
+        let out = analyze(&wav, use_rnnoise, n_threads, is_current, on_step)?;
         app_log!("[timing] analyze total:   {:.2}s", t1.elapsed().as_secs_f64());
         app_log!("[timing] TOTAL:            {:.2}s", t0.elapsed().as_secs_f64());
         Ok(out)

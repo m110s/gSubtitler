@@ -1,15 +1,14 @@
-//! "Check": a few lines spread over the video (`autosync::check_spots`), each a button
-//! that plays the seconds around its line and stops. After a sync in parts every part
-//! has its own spot. Also works before a sync, to hear whether one is needed.
+//! "Check": six lines spread over the video (`autosync::check_spots`), marks on the film
+//! map (film_map.rs) that play the seconds around their line and stop. After a sync in
+//! parts every part has its own spot. Also works before a sync, to hear whether one is
+//! needed.
 
-use adw::prelude::*;
+use glib::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
 use gtk::glib;
 
 use super::GSubtitlerWindow;
 
-/// Buttons in one row.
-const COLUMNS: i32 = 3;
 /// Seconds played before the line starts and after it ends.
 const LEAD_IN: f64 = 1.5;
 const LEAD_OUT: f64 = 1.0;
@@ -19,15 +18,17 @@ const MIN_PLAY: f64 = 4.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
     /// Index of the line.
-    line: usize,
-    start_ms: u64,
+    pub line: usize,
+    pub start_ms: u64,
     end_ms: u64,
+    /// Already played.
+    pub checked: bool,
 }
 
 /// A spot being played.
 #[derive(Clone, Copy, Debug)]
 pub struct Playing {
-    spot: usize,
+    pub spot: usize,
     /// Tells a new run from the one an old timer still follows.
     run: u32,
     from: f64,
@@ -36,7 +37,7 @@ pub struct Playing {
     started: bool,
 }
 
-fn clock(ms: u64) -> String {
+pub(super) fn clock(ms: u64) -> String {
     let s = ms / 1000;
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
@@ -49,48 +50,32 @@ impl GSubtitlerWindow {
     /// New lines or times → new spots. Unchanged spots keep their "checked" mark.
     pub(super) fn update_check_spots(&self) {
         let imp = self.imp();
+        let old = imp.check_spots.borrow().clone();
         let spots: Vec<Spot> = if imp.has_video.get() {
             let entries = imp.subtitle_entries.borrow();
             crate::autosync::check_spots(&entries, &self.synced_part_starts())
                 .into_iter()
-                .map(|line| Spot { line, start_ms: entries[line].start_ms, end_ms: entries[line].end_ms })
+                .map(|line| {
+                    let spot = Spot {
+                        line,
+                        start_ms: entries[line].start_ms,
+                        end_ms: entries[line].end_ms,
+                        checked: true,
+                    };
+                    Spot { checked: old.contains(&spot), ..spot }
+                })
                 .collect()
         } else {
             Vec::new()
         };
-        if let Some(ref section) = *imp.check_section.borrow() {
-            section.set_visible(!spots.is_empty());
+        if old != spots {
+            imp.check_playing.set(None);
+            imp.check_spots.replace(spots);
         }
-        if *imp.check_spots.borrow() == spots {
-            return;
-        }
-        imp.check_playing.set(None);
-        let Some(ref grid) = *imp.check_grid.borrow() else { return };
-        while let Some(child) = grid.first_child() {
-            grid.remove(&child);
-        }
-        for (i, spot) in spots.iter().enumerate() {
-            let content = adw::ButtonContent::builder()
-                .label(clock(spot.start_ms))
-                .icon_name("gsubtitler-play-symbolic")
-                .build();
-            let btn = gtk::Button::builder()
-                .child(&content)
-                .css_classes(["check-spot"])
-                .tooltip_text(format!("Play line {}", spot.line + 1))
-                .build();
-            let weak = self.downgrade();
-            btn.connect_clicked(move |_| {
-                if let Some(win) = weak.upgrade() {
-                    win.play_check_spot(i);
-                }
-            });
-            grid.attach(&btn, i as i32 % COLUMNS, i as i32 / COLUMNS, 1, 1);
-        }
-        imp.check_spots.replace(spots);
+        self.queue_waveform_draw();
     }
 
-    fn play_check_spot(&self, i: usize) {
+    pub(super) fn play_check_spot(&self, i: usize) {
         let imp = self.imp();
         if imp.check_playing.get().is_some_and(|p| p.spot == i) {
             self.stop_check(true);
@@ -109,7 +94,7 @@ impl GSubtitlerWindow {
         let run = imp.check_run.get().wrapping_add(1);
         imp.check_run.set(run);
         imp.check_playing.set(Some(Playing { spot: i, run, from, until, started: false }));
-        self.set_spot_icon(i, "gsubtitler-pause-symbolic");
+        self.queue_waveform_draw();
         self.follow_check(run);
     }
 
@@ -150,7 +135,7 @@ impl GSubtitlerWindow {
     }
 
     /// Ends the running spot; `pause` stops the video too.
-    fn stop_check(&self, pause: bool) {
+    pub(super) fn stop_check(&self, pause: bool) {
         let imp = self.imp();
         let Some(playing) = imp.check_playing.take() else { return };
         if pause {
@@ -158,18 +143,9 @@ impl GSubtitlerWindow {
                 let _ = p.pause();
             }
         }
-        self.set_spot_icon(playing.spot, "gsubtitler-check-symbolic");
-    }
-
-    fn set_spot_icon(&self, i: usize, icon: &str) {
-        let Some(grid) = self.imp().check_grid.borrow().clone() else { return };
-        if let Some(content) = grid
-            .child_at(i as i32 % COLUMNS, i as i32 / COLUMNS)
-            .and_downcast::<gtk::Button>()
-            .and_then(|b| b.child())
-            .and_downcast::<adw::ButtonContent>()
-        {
-            content.set_icon_name(icon);
+        if let Some(spot) = imp.check_spots.borrow_mut().get_mut(playing.spot) {
+            spot.checked = true;
         }
+        self.queue_waveform_draw();
     }
 }

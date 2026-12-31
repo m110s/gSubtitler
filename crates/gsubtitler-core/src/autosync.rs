@@ -70,6 +70,7 @@ pub const FPS_PAIRS: &[(f64, f64, &str)] = &[
 ];
 
 /// Speech signal prepared for fast interval sums.
+#[derive(Debug)]
 pub struct SpeechMap {
     /// Prefix sums of (speech − mean) at RES_MS, with `pad` zero bins on both sides.
     cs: Vec<f64>,
@@ -864,48 +865,154 @@ pub fn part_starts(base: &[crate::utils::SubtitleEntry], result: &PiecewiseResul
         .collect()
 }
 
-/// Lines worth a look to judge a sync: spread over the video, at least one in every
-/// part (`parts` = start times from `part_starts`, empty = one part). Lines after a
-/// pause are preferred, there it is easy to hear whether the text comes on time.
-/// Returns line indices in order.
+/// How many spots `check_spots` gives.
+pub const CHECK_SPOTS: usize = 6;
+
+/// Lines worth a look to judge a sync: always `CHECK_SPOTS` of them (fewer only for a
+/// shorter subtitle, more only when it has more parts), spread over the video, at least
+/// one in every part (`parts` = start times from `part_starts`, empty = one part).
+/// Lines after a pause are preferred, there it is easy to hear whether the text comes
+/// on time. Returns line indices in order of time.
 pub fn check_spots(entries: &[crate::utils::SubtitleEntry], parts: &[u64]) -> Vec<usize> {
-    /// Spots for the whole video; each part gets its share, but never none.
-    const SPOTS: f64 = 5.0;
     const PAUSE_MS: u64 = 1500;
-    let valid = |e: &crate::utils::SubtitleEntry| e.end_ms > e.start_ms;
-    let Some(first) = entries.iter().filter(|e| valid(e)).map(|e| e.start_ms).min() else {
-        return Vec::new();
-    };
-    let last = entries.iter().map(|e| e.start_ms).max().unwrap_or(first);
-    let total = (last - first).max(1) as f64;
+    let mut lines: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].end_ms > entries[i].start_ms).collect();
+    lines.sort_by_key(|&i| entries[i].start_ms);
+    let start = |k: usize| entries[lines[k]].start_ms;
+    let Some(last) = lines.len().checked_sub(1) else { return Vec::new() };
+    let (first, last) = (start(0), start(last));
     let mut bounds: Vec<u64> = parts.iter().copied().filter(|&p| p > first && p <= last).collect();
     bounds.insert(0, first);
     bounds.push(last + 1);
     bounds.sort_unstable();
     bounds.dedup();
 
-    let mut spots = Vec::new();
-    for w in bounds.windows(2) {
-        let n = ((w[1] - w[0]) as f64 / total * SPOTS).round().max(1.0);
-        let step = (w[1] - w[0]) as f64 / n;
-        for k in 0..n as u64 {
-            let (a, b) = (w[0] as f64 + step * k as f64, w[0] as f64 + step * (k + 1) as f64);
-            let middle = (a + b) / 2.0;
-            let best = entries
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| valid(e) && e.start_ms as f64 >= a && (e.start_ms as f64) < b)
-                .min_by_key(|(i, e)| {
-                    let pause = i.checked_sub(1).map_or(true, |p| entries[p].end_ms + PAUSE_MS <= e.start_ms);
-                    (!pause, (e.start_ms as f64 - middle).abs() as u64)
-                })
-                .map(|(i, _)| i);
+    // One spot per part, the rest where the most time is left for each
+    let lengths: Vec<f64> = bounds.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let mut counts = vec![1usize; lengths.len()];
+    for _ in lengths.len()..CHECK_SPOTS {
+        let share = |i: usize| lengths[i] / counts[i] as f64;
+        let widest = (0..lengths.len()).max_by(|&a, &b| share(a).total_cmp(&share(b))).unwrap_or(0);
+        counts[widest] += 1;
+    }
+
+    let mut spots: Vec<usize> = Vec::new();
+    for (i, &n) in counts.iter().enumerate() {
+        let step = lengths[i] / n as f64;
+        for k in 0..n {
+            let a = bounds[i] as f64 + step * k as f64;
+            let middle = a + step / 2.0;
+            let best = (0..lines.len())
+                .filter(|&l| start(l) as f64 >= a && (start(l) as f64) < a + step)
+                .min_by_key(|&l| {
+                    let pause = l == 0 || entries[lines[l - 1]].end_ms + PAUSE_MS <= start(l);
+                    (!pause, (start(l) as f64 - middle).abs() as u64)
+                });
             spots.extend(best);
         }
     }
+    // A long stretch without lines leaves its spot empty: use the line farthest from
+    // the others instead
+    while spots.len() < CHECK_SPOTS.min(lines.len()) {
+        let distance = |l: usize| spots.iter().map(|&s| start(s).abs_diff(start(l))).min().unwrap_or(0);
+        let Some(far) = (0..lines.len()).filter(|l| !spots.contains(l)).max_by_key(|&l| distance(l)) else { break };
+        spots.push(far);
+    }
     spots.sort_unstable();
-    spots.dedup();
-    spots
+    spots.into_iter().map(|l| lines[l]).collect()
+}
+
+/// How the lines around a line fit the speech, see `local_fit`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// Not enough speech (or too much noise) to tell.
+    Unsure,
+    Good,
+    Off,
+}
+
+/// Whether the subtitle fits the speech, separately for each line: the same score as the
+/// search, over the lines within a minute. A single line says nothing (its start is often
+/// a second away from detected speech in a perfect subtitle), a minute of them does.
+///
+/// Measured on a well-synced film (Unforgiven, 1067 lines): 0 % marked `Off`; with lines
+/// 400–700 moved by ±2 s or 5 s, 95 % of those and none of the others.
+pub fn local_fit(subs: &SubTimes, sp: &SpeechMap) -> Vec<Fit> {
+    const HALF_WINDOW_MS: u64 = 60_000;
+    const RANGE_MS: i64 = 10_000;
+    const STEP_MS: i64 = 200;
+    /// Shifts that count as "in place": the score prefers lines ≈ 0.6 s early.
+    const IN_PLACE_MS: std::ops::RangeInclusive<i64> = -1000..=400;
+    /// Another shift must be better by this much (seconds of coverage).
+    const MARGIN: f64 = 3.0;
+    /// Weakest best score that says anything.
+    const MIN_SCORE: f64 = 4.0;
+    /// Score in place per second of text: below the first the lines fit nowhere near
+    /// here, below the second it is not clear.
+    const BAD_QUALITY: f64 = 0.05;
+    const GOOD_QUALITY: f64 = 0.12;
+    /// Shorter runs of `Off` are noise.
+    const MIN_RUN: usize = 3;
+
+    let mut order: Vec<usize> = (0..subs.len()).collect();
+    order.sort_by_key(|&i| subs[i].0);
+    let sorted: Vec<(u64, u64)> = order.iter().map(|&i| (subs[i].0, subs[i].1.max(subs[i].0))).collect();
+    let n = sorted.len();
+    let scorer = Scorer::new(&sorted, sp, 1.0);
+
+    // Best score of every line's window, in place and anywhere
+    let mut windows = Vec::with_capacity(n);
+    let (mut a, mut b) = (0, 0);
+    for &(start, _) in &sorted {
+        while sorted[a].0 + HALF_WINDOW_MS < start {
+            a += 1;
+        }
+        while b < n && sorted[b].0 <= start + HALF_WINDOW_MS {
+            b += 1;
+        }
+        windows.push((a, b));
+    }
+    let mut in_place = vec![f64::MIN; n];
+    let mut anywhere = vec![f64::MIN; n];
+    let mut sums = vec![0.0; n + 1];
+    for off in (-RANGE_MS..=RANGE_MS).step_by(STEP_MS as usize) {
+        for i in 0..n {
+            sums[i + 1] = sums[i] + scorer.score(i, off as f64);
+        }
+        for (i, &(a, b)) in windows.iter().enumerate() {
+            let score = sums[b] - sums[a];
+            anywhere[i] = anywhere[i].max(score);
+            if IN_PLACE_MS.contains(&off) {
+                in_place[i] = in_place[i].max(score);
+            }
+        }
+    }
+    let mut text = vec![0.0; n + 1];
+    for (i, &(start, end)) in sorted.iter().enumerate() {
+        text[i + 1] = text[i] + (end - start) as f64 / 1000.0;
+    }
+    let mut fit: Vec<Fit> = (0..n)
+        .map(|i| {
+            let (a, b) = windows[i];
+            let quality = in_place[i] / (text[b] - text[a]).max(0.001);
+            if anywhere[i] >= MIN_SCORE && anywhere[i] - in_place[i] > MARGIN || quality < BAD_QUALITY {
+                Fit::Off
+            } else if quality < GOOD_QUALITY {
+                Fit::Unsure
+            } else {
+                Fit::Good
+            }
+        })
+        .collect();
+    for run in fit.chunk_by_mut(|a, b| a == b) {
+        if run[0] == Fit::Off && run.len() < MIN_RUN {
+            run.fill(Fit::Unsure);
+        }
+    }
+    let mut out = vec![Fit::Unsure; n];
+    for (k, &i) in order.iter().enumerate() {
+        out[i] = fit[k];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -962,7 +1069,7 @@ mod tests {
     fn check_spots_cover_every_part() {
         let entries = entries_of(&make_subs(500));
         let spots = check_spots(&entries, &[]);
-        assert_eq!(spots.len(), 5, "{spots:?}");
+        assert_eq!(spots.len(), CHECK_SPOTS, "{spots:?}");
         // After a pause, wherever the window has such a line
         for &i in &spots {
             assert!(entries[i].start_ms - entries[i - 1].end_ms >= 1500, "line {i}");
@@ -970,11 +1077,38 @@ mod tests {
         // A short last part still gets its own spot
         let last_part = entries[490].start_ms;
         let spots = check_spots(&entries, &[entries[0].start_ms, last_part]);
-        assert!(spots.iter().any(|&i| i >= 490) && spots.len() >= 5, "{spots:?}");
+        assert!(spots.iter().any(|&i| i >= 490) && spots.len() == CHECK_SPOTS, "{spots:?}");
+        // More parts than spots: one in each
+        let starts: Vec<u64> = (0..8).map(|k| entries[k * 60].start_ms).collect();
+        assert_eq!(check_spots(&entries, &starts).len(), 8);
+        // A stretch without lines does not cost a spot
+        let mut gap = make_subs(60);
+        for l in &mut gap[30..] {
+            l.0 += 1_800_000;
+            l.1 += 1_800_000;
+        }
+        assert_eq!(check_spots(&entries_of(&gap), &[]).len(), CHECK_SPOTS);
         // Nothing to check, or only lines without a time
         assert!(check_spots(&[], &[]).is_empty());
         assert!(check_spots(&entries_of(&[(0, 0), (0, 0)]), &[]).is_empty());
         assert_eq!(check_spots(&entries_of(&[(1000, 2000)]), &[]), vec![0]);
+    }
+
+    #[test]
+    fn local_fit_finds_the_wrong_part() {
+        let subs = make_subs(600);
+        let sp = SpeechMap::new(&speech(&subs, 1.0, |_| 0)).unwrap();
+        assert!(local_fit(&subs, &sp).iter().all(|&f| f == Fit::Good));
+        let mut moved = subs.clone();
+        for l in &mut moved[200..400] {
+            l.0 += 3000;
+            l.1 += 3000;
+        }
+        let fit = local_fit(&moved, &sp);
+        let off = |r: std::ops::Range<usize>| fit[r].iter().filter(|&&f| f == Fit::Off).count();
+        assert!(off(230..370) == 140, "{}", off(230..370));
+        assert_eq!(off(0..170) + off(430..600), 0);
+        assert!(local_fit(&[], &sp).is_empty());
     }
 
     #[test]
@@ -1182,6 +1316,11 @@ mod real_file {
         let subs: Vec<(u64, u64)> = entries.iter().map(|e| (e.start_ms, e.end_ms)).collect();
         let t = std::time::Instant::now();
         let sp = SpeechMap::new(&vad).unwrap();
+        let t_fit = std::time::Instant::now();
+        let fit = local_fit(&subs, &sp);
+        let share = |f: Fit| fit.iter().filter(|&&x| x == f).count() * 100 / fit.len().max(1);
+        println!("fit as it is: good {}%, off {}%, unsure {}% ({:.0} ms)", share(Fit::Good), share(Fit::Off),
+            share(Fit::Unsure), t_fit.elapsed().as_secs_f64() * 1000.0);
         let off = find_offset(&subs, &sp).unwrap();
         let fps = find_fps(&subs, &sp).unwrap();
         let pw = find_piecewise(&subs, &sp, &off, Some(&fps));

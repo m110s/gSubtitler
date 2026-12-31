@@ -28,8 +28,12 @@ pub struct AppSettings {
 
     // VAD
     pub use_rnnoise: bool,
-    /// Analyze the audio as soon as a video and its subtitle are open.
-    pub auto_analyze: bool,
+    /// Analyze the audio as soon as a video is open (otherwise on "Sync to Audio").
+    pub analyze_on_open: bool,
+    /// Height of the waveform: 0 = small, 1 = medium, 2 = large.
+    pub waveform_height: u8,
+    /// Position of the waveform's zoom slider (0 = 5 s … 7 = 1 h).
+    pub waveform_zoom: u8,
     /// 0 = auto (use detected CPU thread count), >0 = manual override
     pub vad_threads: u32,
 
@@ -143,7 +147,9 @@ impl Default for AppSettings {
             window_width: 1430,
             window_height: 900,
             use_rnnoise: false,
-            auto_analyze: false,
+            analyze_on_open: true,
+            waveform_height: 1,
+            waveform_zoom: 1,
             vad_threads: 0,
             opensubtitles_api_key: String::new(),
             download_ask_overwrite: false,

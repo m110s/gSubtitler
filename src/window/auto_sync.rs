@@ -1,6 +1,7 @@
 //! Auto sync: one button ("Sync to Audio") that analyzes the sound when needed, finds
-//! the shift (`crate::autosync`) and applies the best result. The other results stay
-//! in "Other results"; choosing one applies it to the ORIGINAL lines instead.
+//! the shift (`crate::autosync`) and applies the best result. The three results are
+//! always there below it; choosing another one applies it to the ORIGINAL lines instead.
+//! Nothing in the card appears, disappears or changes its height: only the texts do.
 //!
 //! State of the card = `AutoSyncStage` (what is running) + `AutoSyncResults` (the last
 //! search). Whether a result is applied is read from the lines themselves, so undo,
@@ -58,6 +59,9 @@ enum Lines {
 }
 
 fn seconds(ms: i64) -> String {
+    if ms.abs() < 50 {
+        return "0.0 s".into();
+    }
     format!("{}{:.1} s", if ms >= 0 { "+" } else { "−" }, ms.abs() as f64 / 1000.0)
 }
 
@@ -88,16 +92,17 @@ impl AutoSyncResults {
     fn summary(&self, choice: Choice) -> (String, String) {
         match (choice, &self.fps, &self.piecewise) {
             (Choice::Piecewise, _, Some(p)) => {
-                let shift = |s: Option<&utils::PiecewiseSegment>| seconds(s.map_or(0, |s| s.offset_ms));
                 let segments = &p.result.segments;
+                let shifts: Vec<i64> = segments.iter().map(|s| s.offset_ms).collect();
+                let shifts = if shifts.len() <= 3 {
+                    shifts.iter().map(|&ms| seconds(ms)).collect::<Vec<_>>().join(" / ").replacen(" s /", " /", 2)
+                } else {
+                    let (min, max) = (shifts.iter().min().copied().unwrap_or(0), shifts.iter().max().copied().unwrap_or(0));
+                    format!("{} to {}", seconds(min), seconds(max))
+                };
                 (
                     format!("Synced in {} parts", segments.len()),
-                    format!(
-                        "{} → {} · {}% match",
-                        shift(segments.first()),
-                        shift(segments.last()),
-                        percent(p.result.match_ratio)
-                    ),
+                    format!("{shifts} · {}% match", percent(p.result.match_ratio)),
                 )
             }
             (Choice::Fps, Some(f), _) => (
@@ -127,7 +132,6 @@ impl GSubtitlerWindow {
         imp.auto_sync_status_row.replace(builder.object("auto_sync_status_row"));
         imp.auto_sync_status_icon.replace(builder.object("auto_sync_status_icon"));
         imp.auto_sync_spinner.replace(builder.object("auto_sync_spinner"));
-        imp.auto_sync_other_row.replace(builder.object("auto_sync_other_row"));
         for (choice, row, radio, value, slot) in [
             (Choice::Offset, "auto_sync_offset_row", "auto_sync_offset_radio", "auto_sync_offset_value", 0),
             (Choice::Fps, "auto_sync_fps_row", "auto_sync_fps_radio", "auto_sync_fps_value", 1),
@@ -158,7 +162,12 @@ impl GSubtitlerWindow {
         match imp.auto_sync_stage.get() {
             AutoSyncStage::Analyzing => {
                 app_log!("[auto-sync] cancelled");
-                self.reset_waveform();
+                if crate::settings::SETTINGS.lock().unwrap().analyze_on_open {
+                    // It was running anyway, for the waveform and the map
+                    self.stop_auto_sync();
+                } else {
+                    self.reset_waveform();
+                }
             }
             AutoSyncStage::Searching => self.stop_auto_sync(),
             AutoSyncStage::Idle => {
@@ -193,6 +202,7 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         if done {
             imp.vad_analysis_done.set(true);
+            self.update_speech_map();
             self.compute_vad_scores();
             self.wake_waveform();
         } else if let Some(error) = imp.waveform_error.lock().unwrap().take() {
@@ -208,10 +218,10 @@ impl GSubtitlerWindow {
     }
 
     /// Preferences › Audio › "Analyze audio automatically": once per video and audio
-    /// track, when both files are open (called from the UI timer while idle).
+    /// track, as soon as the video is open (called from the UI timer while idle).
     pub(crate) fn auto_analyze_if_wanted(&self) {
         let imp = self.imp();
-        if !crate::settings::SETTINGS.lock().unwrap().auto_analyze || imp.subtitle_entries.borrow().is_empty() {
+        if !imp.video_file_loaded.get() || !crate::settings::SETTINGS.lock().unwrap().analyze_on_open {
             return;
         }
         let key = imp
@@ -420,70 +430,91 @@ impl GSubtitlerWindow {
             }
         }
 
-        let (title, subtitle) = match (stage, &*results, lines) {
-            (AutoSyncStage::Analyzing, ..) => ("Analyzing the audio…".into(), "Needed once per video".into()),
+        // The analysis also runs on its own when a video is opened
+        let analyzing = imp.waveform_loading.load(std::sync::atomic::Ordering::Relaxed);
+        let (title, subtitle): (String, String) = match (stage, &*results, lines) {
             (AutoSyncStage::Searching, ..) => ("Finding the best shift…".into(), "Compares the lines with the speech".into()),
+            _ if analyzing || stage == AutoSyncStage::Analyzing => (
+                match imp.analysis_progress.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => "Reading the sound…".into(),
+                    percent => format!("Finding the speech… {percent}%"),
+                },
+                if stage == AutoSyncStage::Analyzing { "Then the best result is applied" } else { "Needed once per video" }.into(),
+            ),
             (_, Some(r), Some(Lines::Synced(c) | Lines::Changed(c))) => r.summary(c),
             (_, Some(r), Some(Lines::Original))
                 if r.recommended == Choice::Offset && r.offset.offset_ms.abs() < ALREADY_IN_SYNC_MS =>
             {
-                ("Already in sync".into(), format!("{}% match", percent(r.offset.match_ratio)))
+                ("Already in sync".into(), format!("No change needed · {}% match", percent(r.offset.match_ratio)))
             }
             (_, Some(_), Some(Lines::Original)) => ("Not applied".into(), "Choose one of the results".into()),
             _ if !has_files => ("Not ready yet".into(), "Open a video and a subtitle".into()),
-            _ => ("Fits the lines to the speech".into(), "Finds the shift and applies it".to_string()),
+            _ => match self.fit_share() {
+                Some(f) if f.off * 20 < f.all && f.good * 2 > f.all => {
+                    ("Fits the audio".into(), "No sync needed".into())
+                }
+                Some(f) if f.off * 2 > f.all => ("Does not fit the audio".into(), "Press Sync to Audio".into()),
+                Some(f) if f.good * 2 > f.all => {
+                    ("Fits in most places".into(), "Red parts of the map do not".into())
+                }
+                Some(_) => ("Not clear whether it fits".into(), "Try Sync to Audio, or listen".into()),
+                None => ("Ready".into(), "Finds the shift and applies it".into()),
+            },
         };
         if let Some(ref row) = *imp.auto_sync_status_row.borrow() {
             row.set_title(&title);
             row.set_subtitle(&subtitle);
-            row.set_tooltip_text(lines.filter(|l| !busy && *l != Lines::Other).map(|_| MATCH_TIP));
+            let has_match = !busy && !analyzing && lines.is_some_and(|l| l != Lines::Other);
+            row.set_tooltip_text(has_match.then_some(MATCH_TIP));
         }
         if let Some(ref spinner) = *imp.auto_sync_spinner.borrow() {
-            spinner.set_visible(busy);
+            spinner.set_visible(busy || analyzing);
         }
         if let Some(ref icon) = *imp.auto_sync_status_icon.borrow() {
-            icon.set_visible(!busy && matches!(lines, Some(Lines::Synced(_) | Lines::Changed(_))));
+            let fits = match lines {
+                Some(Lines::Synced(_) | Lines::Changed(_)) => true,
+                Some(Lines::Original) => title == "Already in sync",
+                _ => title == "Fits the audio",
+            };
+            icon.set_visible(!busy && !analyzing && fits);
         }
 
-        // Other results: only while the lines still are what a result can replace
+        // Only while the lines still are what a result can replace
         let choosable = !busy && matches!(lines, Some(Lines::Original | Lines::Synced(_)));
-        if let Some(ref row) = *imp.auto_sync_other_row.borrow() {
-            row.set_visible(choosable);
-            row.set_title(if lines == Some(Lines::Original) { "Results" } else { "Other results" });
-            if lines == Some(Lines::Original) && choosable {
-                row.set_expanded(true);
-            } else if !choosable {
-                row.set_expanded(false);
-            }
-        }
-        let Some(r) = results.as_ref() else { return };
         imp.auto_sync_updating.set(true);
         for (choice, row, radio, value) in imp.auto_sync_rows.borrow().iter() {
-            let (available, text, subtitle) = match choice {
-                Choice::Offset => (
+            let (found, text, subtitle) = match (choice, &*results) {
+                (Choice::Offset, None) => (false, None, "One shift for all lines".into()),
+                (Choice::Fps, None) => (false, None, "Made for another frame rate".into()),
+                (Choice::Piecewise, None) => (false, None, "Jumps at ads or cut scenes".into()),
+                (Choice::Offset, Some(r)) => (
                     true,
-                    seconds(r.offset.offset_ms),
-                    format!("One shift · {}% match", percent(r.offset.match_ratio)),
+                    Some(seconds(r.offset.offset_ms)),
+                    format!("{}% match", percent(r.offset.match_ratio)),
                 ),
-                Choice::Fps => match &r.fps {
-                    Some(f) => (true, seconds(f.offset_ms), format!("{} · {}% match", f.fps_label, percent(f.match_ratio))),
-                    None => (false, String::new(), "No frame rate fits".into()),
+                (Choice::Fps, Some(r)) => match &r.fps {
+                    Some(f) => (
+                        true,
+                        Some(seconds(f.offset_ms)),
+                        format!("{} · {}% match", f.fps_label, percent(f.match_ratio)),
+                    ),
+                    None => (false, None, "No frame rate fits".into()),
                 },
-                Choice::Piecewise => match &r.piecewise {
+                (Choice::Piecewise, Some(r)) => match &r.piecewise {
                     Some(p) => {
                         let left_out: usize = p.result.dropped.iter().map(|d| d.1 - d.0).sum();
                         let mut s = format!("{}% match", percent(p.result.match_ratio));
                         if left_out > 0 {
                             s += &format!(" · {left_out} line{} don’t fit", plural(left_out));
                         }
-                        (true, format!("{} parts", p.result.segments.len()), s)
+                        (true, Some(format!("{} parts", p.result.segments.len())), s)
                     }
-                    None => (false, String::new(), "No time jumps found".into()),
+                    None => (false, None, "No time jumps found".into()),
                 },
             };
-            row.set_sensitive(available);
+            row.set_sensitive(found && choosable);
             row.set_subtitle(&subtitle);
-            value.set_label(&text);
+            value.set_label(text.as_deref().unwrap_or("–"));
             radio.set_active(lines == Some(Lines::Synced(*choice)));
         }
         imp.auto_sync_updating.set(false);

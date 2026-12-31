@@ -1,9 +1,11 @@
 mod auto_sync;
 mod check;
 mod encoding_menu;
+mod film_map;
 mod imp;
 mod qc_actions;
 mod undo;
+mod waveform_view;
 
 use adw::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
@@ -604,6 +606,8 @@ impl GSubtitlerWindow {
         imp.waveform_generation.fetch_add(1, Ordering::AcqRel);
         *imp.waveform_data.lock().unwrap() = None;
         *imp.vad_segments.lock().unwrap() = None;
+        self.update_speech_map();
+        imp.auto_analyzed.replace(None);
         imp.waveform_loading.store(false, Ordering::Relaxed);
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
@@ -624,8 +628,10 @@ impl GSubtitlerWindow {
         // Reset old data
         *imp.waveform_data.lock().unwrap() = None;
         *imp.vad_segments.lock().unwrap() = None;
+        self.update_speech_map();
         imp.waveform_scroll_ms.set(0.0);
         imp.waveform_playhead_ms.set(0.0);
+        imp.analysis_progress.store(0, Ordering::Relaxed);
         imp.waveform_loading.store(true, Ordering::Relaxed);
 
         let data_arc = imp.waveform_data.clone();
@@ -634,10 +640,22 @@ impl GSubtitlerWindow {
         let loading_flag = imp.waveform_loading.clone();
         let generation_arc = imp.waveform_generation.clone();
         let audio_stream = imp.selected_audio_stream.get();
+        let progress = imp.analysis_progress.clone();
 
         std::thread::spawn(move || {
+            use crate::waveform::Step;
             let is_current = || generation_arc.load(Ordering::Acquire) == generation;
-            let result = crate::waveform::run_analysis(&video_path, audio_stream, generation, &is_current);
+            let on_step = |step: Step| {
+                if !is_current() {
+                    return;
+                }
+                match step {
+                    Step::Waveform(data) => *data_arc.lock().unwrap() = Some(data),
+                    Step::Speech(part) => progress.store(((part * 100.0) as u8).clamp(1, 99), Ordering::Relaxed),
+                }
+            };
+            let result =
+                crate::waveform::run_analysis_with(&video_path, audio_stream, generation, &is_current, &on_step);
             if !is_current() {
                 // A newer analysis or a reset (other video / close) took over:
                 // don't touch its loading flag or data.
@@ -1767,13 +1785,13 @@ impl GSubtitlerWindow {
             btn.set_sensitive(count > 0);
         }
         if let Some(ref btn) = *imp.apply_sync_btn.borrow() {
-            btn.set_sensitive(count >= 2);
+            btn.set_sensitive(count > 0);
         }
 
         if let Some(ref row) = *imp.manual_sync_row.borrow() {
             row.set_title(&match count {
                 0 => "No sync points".to_string(),
-                1 => "1 sync point".to_string(),
+                1 => "1 sync point: moves all lines".to_string(),
                 n => format!("{n} sync points"),
             });
         }
@@ -1807,8 +1825,7 @@ impl GSubtitlerWindow {
         let imp = self.imp();
         let mut points = self.current_sync_points();
 
-        if points.len() < 2 {
-            self.show_toast("Need at least 2 sync points");
+        if points.is_empty() {
             return;
         }
 
@@ -1889,7 +1906,11 @@ impl GSubtitlerWindow {
         self.compute_vad_scores();
         self.mark_subtitle_modified("Manual Sync");
 
-        self.show_undo_toast(&format!("Synced with {} points", points.len()));
+        self.show_undo_toast(&if points.len() == 1 {
+            "All lines moved".to_string()
+        } else {
+            format!("Synced with {} points", points.len())
+        });
     }
 
     /// Write current subtitle entries to a temp file and reload in mpv.

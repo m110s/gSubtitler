@@ -21,13 +21,14 @@ and OpenSubtitles.
   and ISO-8859-2), with the original encoding and line endings kept on save.
 - **Audio waveform and speech detection** (Silero VAD, optional RNNoise denoising); a colored mark
   on each subtitle shows how well its start matches the speech.
-- **Automatic sync** from the speech in the audio — *Sync to Audio* analyzes the sound, picks the best
-  of three results and applies it; the others are one click away, and a few buttons play short parts
-  of the film to check it:
+- **Automatic sync** from the speech in the audio — *Sync to Audio* picks the best of three results
+  and applies it (or tells that no sync is needed); the others are one click away:
   - *Offset* — the whole subtitle is early or late by the same amount;
   - *Offset + FPS* — subtitles made for a different frame rate (e.g. 25 fps vs 23.976 fps);
   - *Piecewise* — subtitles that drift at ad breaks or cuts (e.g. HDTV subtitles on a WEB release).
-- **Manual sync** — mark two or more lines, set each one to the video position, apply.
+- **Film map** — the whole video at a glance: green where the text fits the speech, red where it does
+  not, with six spots to play and check.
+- **Manual sync** — set one line to the video position to move everything, or more to fix a drift.
 - **Undo and redo** for every change: sync, quality fixes, edited and deleted lines.
 - **Quality checks** with one-click fixes (one by one or all at once): overlaps and gaps shorter than 80 ms, characters per line,
   more than two lines, minimum and maximum duration. Rebalancing keeps dialogue lines together.

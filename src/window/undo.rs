@@ -33,6 +33,7 @@ impl GSubtitlerWindow {
         imp.history.borrow_mut().reset(&imp.subtitle_entries.borrow());
         self.dismiss_undo_toast();
         self.update_undo_ui();
+        self.update_line_fit();
         self.reset_auto_sync();
         self.update_check_spots();
     }
@@ -57,6 +58,7 @@ impl GSubtitlerWindow {
         }
         self.dismiss_undo_toast();
         self.update_undo_ui();
+        self.update_line_fit();
         self.auto_sync_lines_changed();
         self.update_check_spots();
     }
