@@ -202,10 +202,9 @@
                 <child>
                   <object class="GtkButton" id="sync_to_audio_btn">
                     <property name="label">Apply Sync</property>
-                    <property name="height-request">44</property>
                     <property name="sensitive">false</property>
                     <property name="tooltip-text">Applies the chosen result to all lines (undo with Ctrl+Z)</property>
-                    <style><class name="suggested-action" /></style>
+                    <style><class name="suggested-action" /><class name="soft" /></style>
                   </object>
                 </child>
 
@@ -250,7 +249,7 @@
                               <object class="GtkButton" id="apply_sync_btn">
                                 <property name="label">Apply Points</property>
                                 <property name="sensitive">false</property>
-                                <style><class name="suggested-action" /></style>
+                                <style><class name="suggested-action" /><class name="soft" /></style>
                               </object>
                             </child>
                           </object>
@@ -380,9 +379,8 @@
                                                             name="label"
                                                         >Search OpenSubtitles</property>
                             <property name="hexpand">true</property>
-                            <property name="height-request">40</property>
                             <property name="margin-top">20</property>
-                            <style><class name="suggested-action" /></style>
+                            <style><class name="suggested-action" /><class name="soft" /></style>
                           </object>
                         </child>
 
@@ -460,11 +458,10 @@
                             <child>
                               <object class="GtkButton">
                                 <property name="label">Fix All</property>
-                                <property name="height-request">44</property>
                                 <property name="margin-bottom">12</property>
                                 <property name="action-name">win.fix-all</property>
                                 <property name="tooltip-text">Runs every fix below, one after another (undo with Ctrl+Z)</property>
-                                <style><class name="suggested-action" /></style>
+                                <style><class name="suggested-action" /><class name="soft" /></style>
                               </object>
                             </child>
 
@@ -867,19 +864,17 @@
               <object class="GtkButton" id="save_subtitle_btn">
                 <property name="label">Save Subtitle</property>
                 <property name="hexpand">true</property>
-                <property name="height-request">40</property>
                 <property name="sensitive">false</property>
-                <style><class name="suggested-action" /></style>
+                <style><class name="suggested-action" /><class name="soft" /></style>
               </object>
             </child>
             <child>
               <object class="GtkButton" id="osub_download_btn">
                 <property name="label">Download &amp; Load</property>
                 <property name="hexpand">true</property>
-                <property name="height-request">40</property>
                 <property name="sensitive">false</property>
                 <property name="visible">false</property>
-                <style><class name="suggested-action" /></style>
+                <style><class name="suggested-action" /><class name="soft" /></style>
               </object>
             </child>
           </object>
@@ -1694,6 +1689,7 @@
                                                                         >win.open-subtitle</property>
                                 <style>
                                   <class name="suggested-action" />
+                                  <class name="soft" />
                                 </style>
                               </object>
                             </child>
