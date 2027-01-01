@@ -10,10 +10,15 @@ gSubtitler plays the video next to the subtitle list, finds the right timing fro
 audio, checks the subtitles against common quality rules and downloads subtitles from Titlovi.com
 and OpenSubtitles.
 
-![A movie with its subtitles after automatic sync: the waveform with detected speech, and a colored mark on each subtitle for how well it matches the speech](data/screenshots/main.png)
+![A movie with its subtitles after automatic sync: the map of the film and the waveform with detected speech under the video, and a colored mark on each subtitle for how well it matches the speech](data/screenshots/main.png)
 
 ## Features
 
+- **Two window layouts** (*Preferences › General › Window Layout*) — *Classic*, with the video in the
+  center, and *Compact*, with the subtitles in the center and the video at the side, which also fits a
+  much narrower window; there the video can be enlarged (F9 or a double click) and made small again (Esc).
+- **Start page** — drop a video, a subtitle or both anywhere in the window; when one of them is missing,
+  likely files from the same folder are offered.
 - **Video playback** with mpv and hardware decoding (VA-API, NVIDIA), seek preview thumbnails,
   audio and subtitle track selection.
 - **Subtitle editing** — SRT, ASS, SSA, VTT and MicroDVD (SUB); *Save As* converts between them.
@@ -51,12 +56,20 @@ and OpenSubtitles.
 
 <table>
   <tr>
-    <td width="50%"><img src="data/screenshots/auto-sync.png" alt="Automatic sync results"><br><sub><b>Automatic sync</b> — the offset found from the speech in the audio, before it is applied.</sub></td>
-    <td width="50%"><img src="data/screenshots/quality-check.png" alt="Quality check"><br><sub><b>Quality check</b> — overlaps and long lines, with the error filter and one-click fixes.</sub></td>
+    <td width="50%"><img src="data/screenshots/compact.png" alt="The Compact layout"><br><sub><b>Compact layout</b> — subtitles in the center, video at the side, in the narrowest window.</sub></td>
+    <td width="50%"><img src="data/screenshots/compact-video.png" alt="The Compact layout with the video enlarged"><br><sub><b>Enlarged video</b> — the same window while a spot is checked.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — subtitle languages and encodings, in order of preference.</sub></td>
-    <td width="50%"><img src="data/screenshots/main-dark.png" alt="Main window in the dark style"><br><sub><b>Dark style</b>.</sub></td>
+    <td width="50%"><img src="data/screenshots/quality-check.png" alt="Quality check"><br><sub><b>Quality check</b> — the lines with errors, fixed one by one or all at once.</sub></td>
+    <td width="50%"><img src="data/screenshots/compact-dark.png" alt="The Compact layout in the dark style"><br><sub><b>Dark style</b> — follows the system or your choice.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/start.png" alt="The start page"><br><sub><b>Start page</b> — one place for a video, a subtitle or both.</sub></td>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — the two layouts, and the style of the app.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/auto-sync.png" alt="Automatic sync results in the Classic layout"><br><sub><b>Automatic sync</b> — the shift found from the speech, before it is applied (Classic layout).</sub></td>
+    <td width="50%"><img src="data/screenshots/main-dark.png" alt="The Classic layout in the dark style"><br><sub><b>Classic layout</b> — in the dark style.</sub></td>
   </tr>
 </table>
 
@@ -95,9 +108,9 @@ From the [latest release](https://github.com/m110s/gSubtitler/releases/latest) (
   `gsubtitler.exe`.
 
 Both include mpv, FFmpeg and 7-Zip; nothing else needs to be installed. The Windows version
-has the same features with a native Windows look (built with GPUI Kit), see
-[windows/README.md](windows/README.md). Not there yet: Rename Subtitle Files and seek bar
-thumbnails.
+has a native Windows look (built with GPUI Kit), see [windows/README.md](windows/README.md).
+Not there yet: the Compact layout, the start page, the film map, undo and redo, *Fix All*, sync
+that is found on its own (there it is *Analyze Audio*, *Find* and *Apply*), and seek bar thumbnails.
 
 ## Building from source
 
