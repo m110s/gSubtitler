@@ -1238,6 +1238,21 @@ impl ObjectImpl for GSubtitlerWindow {
                 }
             });
             obj.add_controller(keys);
+
+            // Esc, one step at a time. Bubble: a menu, a dialog or a text field that is
+            // open takes its own Esc first.
+            let escape = gtk::EventControllerKey::new();
+            escape.set_propagation_phase(gtk::PropagationPhase::Bubble);
+            let obj_weak = obj.downgrade();
+            escape.connect_key_pressed(move |_, key, _, state| {
+                let plain = !state.intersects(ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK
+                    | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
+                match obj_weak.upgrade() {
+                    Some(win) if key == Key::Escape && plain && win.step_back() => glib::Propagation::Stop,
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+            obj.add_controller(escape);
         }
 
         if let Some(btn) = builder.object::<gtk::MenuButton>("video_recent_btn") {
@@ -1869,6 +1884,18 @@ impl ObjectImpl for GSubtitlerWindow {
             list.connect_row_selected(move |_, _| {
                 if let Some(window) = window_weak.upgrade() {
                     window.update_online_buttons();
+                }
+            });
+            // Double click (or Enter) on a result = Download & Load
+            list.set_activate_on_single_click(false);
+            let window_weak = obj.downgrade();
+            list.connect_row_activated(move |list, row| {
+                if let Some(window) = window_weak.upgrade() {
+                    list.select_row(Some(row));
+                    // While something runs, the same button is Cancel
+                    if window.imp().online_job.borrow().is_none() {
+                        window.osub_download();
+                    }
                 }
             });
             self.osub_results_list.replace(Some(list));

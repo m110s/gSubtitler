@@ -372,6 +372,28 @@ impl GSubtitlerWindow {
         }
     }
 
+    /// Esc: closes what is on top (Rename, Logs), then makes an enlarged video small
+    /// again. False: nothing to do.
+    pub(super) fn step_back(&self) -> bool {
+        // A dialog that cannot be closed now
+        if self.visible_dialog().is_some() {
+            return false;
+        }
+        let imp = self.imp();
+        for panel in [&imp.rename_split_view, &imp.log_split_view] {
+            let panel = panel.borrow().clone();
+            if let Some(panel) = panel.filter(|p| p.shows_sidebar()) {
+                panel.set_show_sidebar(false);
+                return true;
+            }
+        }
+        let large = !self.is_at_start() && self.has_enlarged_video();
+        if large {
+            self.set_large_video(false);
+        }
+        large
+    }
+
     pub(crate) fn set_large_video(&self, on: bool) {
         let Some(wide) = self.wide().filter(|w| w.area.is_enlarged() != on) else { return };
         wide.area.set_enlarged(on);
@@ -391,7 +413,7 @@ impl GSubtitlerWindow {
         // The rows have other heights now
         self.scroll_to_selected();
         let (icon, tip) = if on {
-            ("view-restore-symbolic", "Small Video (F9 or double-click on it)")
+            ("view-restore-symbolic", "Small Video (Esc, F9 or double-click on it)")
         } else {
             ("view-fullscreen-symbolic", ENLARGE_TIP)
         };

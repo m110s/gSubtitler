@@ -3001,7 +3001,7 @@ impl GSubtitlerWindow {
         let (green, orange) = if dark { ("#33d17a", "#ffa348") } else { ("#26a269", "#c64600") };
 
         for (i, sub) in results.iter().enumerate() {
-            let row = adw::ActionRow::new();
+            let row = adw::ActionRow::builder().activatable(true).build();
             // Release can be empty → file name → "Title S01E02"
             let title = if !sub.release.is_empty() {
                 sub.release.clone()
@@ -3303,7 +3303,7 @@ impl GSubtitlerWindow {
         };
         self.clear_online_results();
         for (i, sub) in results.iter().enumerate() {
-            let row = adw::ActionRow::new();
+            let row = adw::ActionRow::builder().activatable(true).build();
             // AdwActionRow titles parse Pango markup — escape & < > so release strings
             // like "HDTV.x264 & x265" don't trigger markup errors.
             row.set_title(&glib::markup_escape_text(&sub.release));

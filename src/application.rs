@@ -215,21 +215,24 @@ impl GSubtitlerApplication {
             ("Close Files", "<Control>w"),
         ]));
         // Tasteri plejera se obrađuju u window/imp.rs (EventControllerKey, capture faza)
+        let small = [("Small Video", "Escape")];
         dialog.add(section("Player", &[
-            ("Play / Pause", "space"),
+            &[("Play / Pause", "space"),
             ("Back / Forward 1 s", "Left Right"),
             ("Back / Forward 5 s", "<Shift>Left <Shift>Right"),
             ("Back / Forward 100 ms", "<Control>Left <Control>Right"),
             ("Audio Track", "a"),
             ("Subtitle Track", "s"),
             ("Video Stats", "<Shift>i"),
-            (if window.has_large_video() { "Enlarge Video" } else { "Toggle Sidebar" }, "F9"),
-        ]));
+            (if window.has_large_video() { "Enlarge Video" } else { "Toggle Sidebar" }, "F9")][..],
+            if window.has_large_video() { &small[..] } else { &[] },
+        ].concat()));
         let find = [("Find Subtitles", "<Control>f")];
         dialog.add(section("Tools", &[
             if window.has_large_video() { &find[..] } else { &[] },
             &[("Rename Subtitle Files", "<Shift><Control>r"),
-            ("Logs", "<Control>l")],
+            ("Logs", "<Control>l"),
+            ("Close Rename or Logs", "Escape")],
         ].concat()));
         // Undo / Redo as well (an accel would take Ctrl+Z from the text fields)
         dialog.add(section("Subtitle List", &[
