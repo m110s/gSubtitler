@@ -105,11 +105,11 @@
                 <property name="margin-start">12</property>
                 <property name="margin-end">12</property>
 
-                <!-- Auto sync: one button, what it did and the three results; all of it is always
+                <!-- Sync: what was done, the three results and Manual, one button; all of it is always
                      there with the same height (src/window/auto_sync.rs) -->
                 <child>
                   <object class="GtkLabel">
-                    <property name="label">Auto sync</property>
+                    <property name="label">Sync</property>
                     <property name="xalign">0</property>
                     <style><class name="heading" /></style>
                   </object>
@@ -197,6 +197,28 @@
                         </child>
                       </object>
                     </child>
+                    <child>
+                      <object class="AdwActionRow" id="manual_sync_row">
+                        <property name="activatable-widget">manual_sync_radio</property>
+                        <property name="title">Manual</property>
+                        <property name="title-lines">1</property>
+                        <property name="subtitle-lines">1</property>
+                        <property name="tooltip-text">Drag a line on the waveform to where it is spoken: all lines move with it. If the subtitle drifts, drag another line later in the film too: both stay in place and the lines between them are spread evenly.
+
+Or double-click a line in the list, find the place in the video where it is spoken, and press + in the list.</property>
+                        <child type="prefix">
+                          <object class="GtkCheckButton" id="manual_sync_radio">
+                            <property name="valign">center</property>
+                            <property name="group">auto_sync_offset_radio</property>
+                          </object>
+                        </child>
+                        <child type="suffix">
+                          <object class="GtkLabel" id="manual_sync_value">
+                            <style><class name="numeric" /></style>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
                   </object>
                 </child>
                 <child>
@@ -208,17 +230,9 @@
                   </object>
                 </child>
 
-                <!-- Manual sync: points set in the list -->
-                <child>
-                  <object class="GtkLabel">
-                    <property name="label">Manual sync</property>
-                    <property name="xalign">0</property>
-                    <property name="margin-top">16</property>
-                    <style><class name="heading" /></style>
-                  </object>
-                </child>
                 <child>
                   <object class="GtkListBox">
+                    <property name="margin-top">6</property>
                     <property name="selection-mode">none</property>
                     <style><class name="boxed-list" /></style>
                     <child>
@@ -268,42 +282,6 @@
                                 <property name="label">+1 s</property>
                                 <property name="tooltip-text">All lines 1 second later</property>
                                 <property name="sensitive">false</property>
-                              </object>
-                            </child>
-                          </object>
-                        </child>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="AdwActionRow" id="manual_sync_row">
-                        <property name="title">No sync points</property>
-                        <property name="subtitle">Drag a line on the waveform to where it is spoken. One moves all lines, two also fix a drift.</property>
-                        <property name="tooltip-text">Or double-click a line in the list, find the place in the video where it is spoken, and press + in the list.</property>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="GtkListBoxRow">
-                        <property name="activatable">false</property>
-                        <property name="selectable">false</property>
-                        <child>
-                          <object class="GtkBox">
-                            <property name="spacing">8</property>
-                            <property name="homogeneous">true</property>
-                            <property name="margin-start">12</property>
-                            <property name="margin-end">12</property>
-                            <property name="margin-top">8</property>
-                            <property name="margin-bottom">8</property>
-                            <child>
-                              <object class="GtkButton" id="remove_all_sync_btn">
-                                <property name="label">Clear Points</property>
-                                <property name="sensitive">false</property>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkButton" id="apply_sync_btn">
-                                <property name="label">Apply Points</property>
-                                <property name="sensitive">false</property>
-                                <style><class name="suggested-action" /><class name="soft" /></style>
                               </object>
                             </child>
                           </object>
@@ -1484,13 +1462,10 @@
                                 <property name="valign">center</property>
                                 <property name="homogeneous">true</property>
                                 <child>
-                                  <object class="AdwToggle"><property name="label">S</property><property name="tooltip">Low waveform</property></object>
+                                  <object class="AdwToggle"><property name="label">N</property><property name="tooltip">Normal waveform</property></object>
                                 </child>
                                 <child>
-                                  <object class="AdwToggle"><property name="label">M</property><property name="tooltip">Medium waveform</property></object>
-                                </child>
-                                <child>
-                                  <object class="AdwToggle"><property name="label">L</property><property name="tooltip">High waveform</property></object>
+                                  <object class="AdwToggle"><property name="label">L</property><property name="tooltip">Large waveform</property></object>
                                 </child>
                               </object>
                             </child>
@@ -1827,18 +1802,6 @@
                         <property name="label">No subtitles</property>
                         <property name="hexpand">true</property>
                         <property name="xalign">0</property>
-                        <property name="valign">center</property>
-                        <style>
-                          <class name="dim-label" />
-                          <class name="caption" />
-                        </style>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="GtkLabel" id="sync_count_label">
-                        <property name="label" />
-                        <property name="hexpand">true</property>
-                        <property name="halign">center</property>
                         <property name="valign">center</property>
                         <style>
                           <class name="dim-label" />

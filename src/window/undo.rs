@@ -34,6 +34,7 @@ impl GSubtitlerWindow {
         self.dismiss_undo_toast();
         self.update_undo_ui();
         self.update_line_fit();
+        self.reset_manual_sync();
         self.reset_auto_sync();
         self.update_check_spots();
         self.update_shift_ui();
@@ -46,11 +47,13 @@ impl GSubtitlerWindow {
         imp.history
             .borrow_mut()
             .record(label, &imp.subtitle_entries.borrow(), imp.char_fix_applied.get());
-        self.after_lines_changed();
+        self.after_lines_changed(label != super::auto_sync::LABEL);
     }
 
-    fn after_lines_changed(&self) {
+    /// `edit`: not by undo or auto sync, which put whole lists in place.
+    fn after_lines_changed(&self, edit: bool) {
         let imp = self.imp();
+        self.manual_sync_lines_changed(edit);
         let modified = imp.history.borrow().is_modified();
         imp.subtitle_modified.set(modified);
         if let Some(ref btn) = *imp.save_subtitle_btn.borrow() {
@@ -94,7 +97,7 @@ impl GSubtitlerWindow {
             self.select_subtitle_row(selected.clamp(0, r.entries.len().max(1) as i32 - 1));
         }
         self.write_temp_and_reload_mpv();
-        self.after_lines_changed();
+        self.after_lines_changed(false);
         self.run_qc_checks();
         self.show_toast(&format!("{}: {}", if redo { "Done again" } else { "Undone" }, r.label));
     }
@@ -136,23 +139,24 @@ impl GSubtitlerWindow {
 
     /// Puts the selected line in the middle once the list has its new layout.
     pub(super) fn scroll_to_selected(&self) {
+        /// The layout of a frame comes after its ticks, and a list with other widths can
+        /// need a few frames until every row has its height.
+        const FRAMES: std::ops::RangeInclusive<u32> = 3..=10;
         let Some(list) = self.imp().subtitle_list_box.borrow().clone() else { return };
         let weak = self.downgrade();
-        let frames = std::cell::Cell::new(0);
+        let frame = std::cell::Cell::new(0);
         list.add_tick_callback(move |list, _| {
-            // The layout of a frame comes after its ticks
-            frames.set(frames.get() + 1);
-            if frames.get() < 3 {
-                return gtk::glib::ControlFlow::Continue;
+            frame.set(frame.get() + 1);
+            if frame.get() >= *FRAMES.start() {
+                let scrolled = weak.upgrade().and_then(|w| w.imp().subtitle_scrolled.borrow().clone());
+                // Not a row the QC filter hides
+                let row = list.selected_row().filter(|r| r.is_child_visible());
+                if let (Some(scrolled), Some((top, height))) = (scrolled, row.and_then(|r| Self::subtitle_row_place(&r))) {
+                    let adj = scrolled.vadjustment();
+                    adj.set_value(top + height / 2.0 - adj.page_size() / 2.0);
+                }
             }
-            let scrolled = weak.upgrade().and_then(|w| w.imp().subtitle_scrolled.borrow().clone());
-            // Not a row the QC filter hides
-            let row = list.selected_row().filter(|r| r.is_child_visible());
-            if let (Some(scrolled), Some((top, height))) = (scrolled, row.and_then(|r| Self::subtitle_row_place(&r))) {
-                let adj = scrolled.vadjustment();
-                adj.set_value(top + height / 2.0 - adj.page_size() / 2.0);
-            }
-            gtk::glib::ControlFlow::Break
+            if frame.get() < *FRAMES.end() { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
         });
     }
 

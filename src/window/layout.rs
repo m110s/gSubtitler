@@ -7,7 +7,7 @@
 //! ```text
 //! header:  Logs Rename | Open (Video, Subtitle) | Undo Redo    title    QC, Find, Save, menu
 //! center:  the lines, or the search for subtitles     | video + controls + panel (Sync, QC)
-//! bottom:  map of the film, waveform, one row with the zoom, shift, sync points and height
+//! bottom:  map of the film, waveform, one row with the zoom, shift and height
 //! footer:  lines, line ending, encoding       codec, decoder, audio analysis
 //! ```
 
@@ -606,7 +606,7 @@ fn wide_controls(b: &gtk::Builder) -> (gtk::Box, gtk::Button) {
     (controls, enlarge)
 }
 
-/// Map of the film, waveform and one row of tools: zoom | shift | sync points | height.
+/// Map of the film, waveform and one row of tools: zoom | shift | next mismatch | height.
 fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
     let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wide-bottom"]).build();
     let map = get::<gtk::DrawingArea>(b, "film_map").parent().and_downcast::<gtk::Frame>().unwrap();
@@ -619,7 +619,7 @@ fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
     let next = take(get::<gtk::Button>(b, "next_mismatch_btn"));
     next.set_hexpand(false);
 
-    // "All lines" of the Manual sync card
+    // "Shift all lines" of the sidebar
     let shift = take(get::<gtk::Button>(b, "shift_back_1s").parent().and_downcast::<gtk::Box>().unwrap());
     margins(&shift, 0, 0, 0);
     shift.set_spacing(0);
@@ -628,31 +628,11 @@ fn wide_bottom(b: &gtk::Builder) -> (gtk::Box, gtk::Label) {
     shift.add_css_class("linked");
     let shift_label = gtk::Label::new(Some("Shift all"));
 
-    // Title and explanation of the Manual sync card
-    let points_row = get::<adw::ActionRow>(b, "manual_sync_row");
-    // Takes the free width of the row, so its text moves nothing
-    let points = gtk::Label::builder()
-        .width_chars(14)
-        .hexpand(true)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .xalign(1.0)
-        .build();
-    points_row.bind_property("title", &points, "label").sync_create().build();
-    points_row.bind_property("subtitle", &points, "tooltip-text").sync_create().build();
-    let clear = take(get::<gtk::Button>(b, "remove_all_sync_btn"));
-    let apply = take(get::<gtk::Button>(b, "apply_sync_btn"));
-
     let middle = row(8);
     middle.set_hexpand(true);
     middle.set_margin_start(12);
     middle.append(&shift_label);
     middle.append(&shift);
-    middle.append(&points);
-    for btn in [&clear, &apply] {
-        btn.set_hexpand(false);
-        btn.set_valign(gtk::Align::Center);
-        middle.append(btn);
-    }
     let zoom_label = get::<gtk::Label>(b, "waveform_zoom_label");
     tools.insert_child_after(&middle, Some(&zoom_label));
     tools.insert_child_after(&next, Some(&middle));

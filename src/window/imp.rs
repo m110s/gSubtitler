@@ -125,11 +125,10 @@ pub struct GSubtitlerWindow {
     pub current_video_path_thumb: Rc<RefCell<Option<String>>>,
 
     // Sync controls (inline in subtitle rows)
-    pub sync_points: RefCell<Vec<crate::utils::SyncPoint>>,
+    pub manual_sync: RefCell<gsubtitler_core::manual_sync::ManualSync>,
+    /// The choice of the Sync card that is on.
+    pub sync_pick: Cell<super::auto_sync::Pick>,
     pub double_clicked_row: Cell<Option<usize>>,
-    pub remove_all_sync_btn: RefCell<Option<gtk::Button>>,
-    pub apply_sync_btn: RefCell<Option<gtk::Button>>,
-    pub sync_count_label: RefCell<Option<gtk::Label>>,
     pub sidebar_status_label: RefCell<Option<gtk::Label>>,
     pub sidebar_duration_label: RefCell<Option<gtk::Label>>,
     pub save_subtitle_btn: RefCell<Option<gtk::Button>>,
@@ -179,7 +178,7 @@ pub struct GSubtitlerWindow {
     pub auto_sync_status_icon: RefCell<Option<gtk::Image>>,
     pub auto_sync_spinner: RefCell<Option<adw::Spinner>>,
     /// Rows of "Other results": (result, row, radio, value).
-    pub auto_sync_rows: RefCell<Vec<(crate::autosync::Choice, adw::ActionRow, gtk::CheckButton, gtk::Label)>>,
+    pub auto_sync_rows: RefCell<Vec<(super::auto_sync::Pick, adw::ActionRow, gtk::CheckButton, gtk::Label)>>,
     /// true while the radio buttons are set by the code.
     pub auto_sync_updating: Cell<bool>,
     pub auto_sync_stage: Cell<super::auto_sync::AutoSyncStage>,
@@ -200,7 +199,6 @@ pub struct GSubtitlerWindow {
     pub check_spots: RefCell<Vec<super::check::Spot>>,
     pub check_playing: Cell<Option<super::check::Playing>>,
     pub check_run: Cell<u32>,
-    pub manual_sync_row: RefCell<Option<adw::ActionRow>>,
 
     // Subtitle search tab — source selector + shared UI
     pub sub_source_group: RefCell<Option<adw::ToggleGroup>>,
@@ -336,11 +334,9 @@ impl Default for GSubtitlerWindow {
             audio_tracks: Rc::new(RefCell::new(Vec::new())),
             selected_audio_stream: Cell::new(0),
             current_video_path_thumb: Rc::new(RefCell::new(None)),
-            sync_points: RefCell::new(Vec::new()),
+            manual_sync: RefCell::default(),
+            sync_pick: Cell::default(),
             double_clicked_row: Cell::new(None),
-            remove_all_sync_btn: RefCell::new(None),
-            apply_sync_btn: RefCell::new(None),
-            sync_count_label: RefCell::new(None),
             sidebar_status_label: RefCell::new(None),
             sidebar_duration_label: RefCell::new(None),
             save_subtitle_btn: RefCell::new(None),
@@ -390,7 +386,6 @@ impl Default for GSubtitlerWindow {
             check_spots: RefCell::default(),
             check_playing: Cell::new(None),
             check_run: Cell::new(0),
-            manual_sync_row: RefCell::new(None),
             sub_source_group: RefCell::new(None),
             sub_source: Cell::new(1), // default: Titlovi.com
             osub_search_label: RefCell::new(None),
@@ -1667,7 +1662,6 @@ impl ObjectImpl for GSubtitlerWindow {
         obj.setup_auto_sync(&builder);
         obj.setup_shift(&builder);
         obj.setup_film_map(&builder);
-        self.manual_sync_row.replace(builder.object("manual_sync_row"));
 
         // --- Waveform drawing area ---
         if let Some(da) = builder.object::<gtk::DrawingArea>("waveform_drawing_area") {
@@ -1875,31 +1869,6 @@ impl ObjectImpl for GSubtitlerWindow {
             });
         }
 
-        // --- Sync controls (in subtitle header) ---
-
-        if let Some(btn) = builder.object::<gtk::Button>("remove_all_sync_btn") {
-            let window_weak = obj.downgrade();
-            btn.connect_clicked(move |_| {
-                if let Some(window) = window_weak.upgrade() {
-                    window.remove_all_sync_points();
-                }
-            });
-            self.remove_all_sync_btn.replace(Some(btn));
-        }
-
-        if let Some(btn) = builder.object::<gtk::Button>("apply_sync_btn") {
-            let window_weak = obj.downgrade();
-            btn.connect_clicked(move |_| {
-                if let Some(window) = window_weak.upgrade() {
-                    window.apply_sync();
-                }
-            });
-            self.apply_sync_btn.replace(Some(btn));
-        }
-
-        if let Some(label) = builder.object::<gtk::Label>("sync_count_label") {
-            self.sync_count_label.replace(Some(label));
-        }
         if let Some(label) = builder.object::<gtk::Label>("sidebar_status_label") {
             label.set_text("No data.");
             self.sidebar_status_label.replace(Some(label));

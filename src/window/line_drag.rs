@@ -1,7 +1,7 @@
 //! Lines on the waveform: each one is drawn where its time is, also while the video
 //! plays, so a wrong subtitle looks wrong. Only a line that is being synced is drawn
-//! elsewhere: where the user drags it, where its sync point puts it, or at the playhead
-//! of a paused video while its + button waits.
+//! elsewhere: where the user drags it (the others show where they would go), or at the
+//! playhead of a paused video while its + button waits.
 
 use adw::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
@@ -69,10 +69,15 @@ impl GSubtitlerWindow {
         if let Some(d) = imp.line_drag.get().filter(|d| d.line == line && d.moved) {
             return Some(d.by);
         }
-        if let Some(p) = imp.sync_points.borrow().iter().find(|p| p.subtitle_index == line) {
-            return Some(p.target_ms as f64 - start_ms as f64);
-        }
         (paused && imp.double_clicked_row.get() == Some(line)).then_some(position_ms - start_ms as f64)
+    }
+
+    /// Where the lines would be if the dragged one was dropped now.
+    pub(super) fn drag_preview(&self) -> Option<Vec<(u64, u64)>> {
+        let d = self.imp().line_drag.get().filter(|d| d.moved)?;
+        let entries = self.imp().subtitle_entries.borrow();
+        let target = entries.get(d.line)?.start_ms as f64 + d.by;
+        self.imp().manual_sync.borrow().preview(&entries, d.line, target.round().max(0.0) as u64)
     }
 
     /// Position (ms) of the player and whether it is paused.
@@ -128,14 +133,14 @@ impl GSubtitlerWindow {
         self.queue_waveform_draw();
     }
 
-    /// Dropped: a sync point there. Only clicked: the line is selected in the list.
+    /// Dropped: spoken there, the other lines follow. Only clicked: the line is selected in the list.
     pub(super) fn line_drag_end(&self) {
         let imp = self.imp();
         let Some(d) = imp.line_drag.take() else { return };
         self.select_subtitle_row(d.line as i32);
         let start = imp.subtitle_entries.borrow().get(d.line).map(|e| e.start_ms as f64);
         if let Some(start) = start.filter(|_| d.moved) {
-            self.set_sync_point(d.line, (start + d.by).round().max(0.0) as u64);
+            self.place_line(d.line, (start + d.by).round().max(0.0) as u64);
         }
         self.wake_waveform();
     }

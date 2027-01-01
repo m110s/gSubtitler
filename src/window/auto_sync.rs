@@ -1,6 +1,7 @@
 //! Auto sync: the shift of the subtitle is searched (`crate::autosync`) as soon as the
 //! sound of the video is analyzed, and again for every other subtitle. The lines change
-//! only with the button below the three results ("Apply Sync").
+//! only with the button below the results ("Apply Sync"). The fourth choice, Manual, needs
+//! no button: lines placed by hand (manual_sync.rs) change the subtitle at once.
 //!
 //! The button has one place and one job at a time: Apply Sync / Applied for the chosen
 //! result, Find Again after the lines were changed by hand, and Sync to Audio (analyze,
@@ -39,6 +40,22 @@ pub enum AutoSyncStage {
     Searching,
 }
 
+/// The choices of the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Auto(Choice),
+    Manual,
+}
+
+impl Default for Pick {
+    fn default() -> Self {
+        Self::Auto(Choice::Offset)
+    }
+}
+
+/// Name of the undo step.
+pub(super) const LABEL: &str = "Auto Sync";
+
 #[derive(Debug)]
 pub struct AutoSyncResults {
     /// The lines the results were found for.
@@ -47,10 +64,8 @@ pub struct AutoSyncResults {
     fps: Option<GlobalSync>,
     piecewise: Option<PiecewiseFound>,
     recommended: Choice,
-    /// The radio button that is on.
-    chosen: Choice,
     /// The results applied so far, and the lines they gave.
-    applied: Vec<(Choice, Vec<SubtitleEntry>)>,
+    applied: Vec<(Pick, Vec<SubtitleEntry>)>,
     /// What the current lines are, see `follow`.
     lines: Lines,
 }
@@ -61,9 +76,9 @@ enum Lines {
     /// The lines it searched: nothing applied yet, or undone.
     Original,
     /// Exactly what a result gave.
-    Synced(Choice),
+    Synced(Pick),
     /// Edited after the sync.
-    Changed(Choice),
+    Changed(Pick),
     /// Edited without a sync.
     Other,
 }
@@ -73,6 +88,16 @@ pub(super) fn seconds(ms: i64) -> String {
         return "0.0 s".into();
     }
     format!("{}{:.1} s", if ms >= 0 { "+" } else { "−" }, ms.abs() as f64 / 1000.0)
+}
+
+/// "+1.5 / +2.1 s", or the range when there are many.
+pub(super) fn shifts_text(shifts: &[i64]) -> String {
+    if shifts.len() <= 3 {
+        shifts.iter().map(|&ms| seconds(ms)).collect::<Vec<_>>().join(" / ").replacen(" s /", " /", 2)
+    } else {
+        let (min, max) = (shifts.iter().min().copied().unwrap_or(0), shifts.iter().max().copied().unwrap_or(0));
+        format!("{} to {}", seconds(min), seconds(max))
+    }
 }
 
 fn percent(ratio: f64) -> u32 {
@@ -96,9 +121,6 @@ impl AutoSyncResults {
                 Lines::Original | Lines::Other => Lines::Other,
             }
         };
-        if let Lines::Synced(c) = self.lines {
-            self.chosen = c;
-        }
     }
 
     /// The best result is a shift smaller than `ms`.
@@ -106,11 +128,13 @@ impl AutoSyncResults {
         self.recommended == Choice::Offset && self.offset.offset_ms.abs() < ms
     }
 
-    /// Would the chosen result change the lines?
-    fn can_apply(&self) -> bool {
+    /// Would this result change the lines?
+    fn can_apply(&self, pick: Pick) -> bool {
         match self.lines {
-            Lines::Original => self.chosen != Choice::Offset || self.offset.offset_ms.abs() >= ALREADY_IN_SYNC_MS,
-            Lines::Synced(c) => c != self.chosen,
+            // Nothing waits for the button there
+            _ if pick == Pick::Manual => false,
+            Lines::Original => pick != Pick::Auto(Choice::Offset) || self.offset.offset_ms.abs() >= ALREADY_IN_SYNC_MS,
+            Lines::Synced(c) => c != pick,
             Lines::Changed(_) | Lines::Other => false,
         }
     }
@@ -137,20 +161,15 @@ impl AutoSyncResults {
     }
 
     /// Title and subtitle of the card for `choice`.
-    fn summary(&self, choice: Choice) -> (String, String) {
+    fn summary(&self, pick: Pick) -> (String, String) {
+        let Pick::Auto(choice) = pick else { return ("Synced by hand".into(), "With lines on the waveform".into()) };
         match (choice, &self.fps, &self.piecewise) {
             (Choice::Piecewise, _, Some(p)) => {
                 let segments = &p.result.segments;
                 let shifts: Vec<i64> = segments.iter().map(|s| s.offset_ms).collect();
-                let shifts = if shifts.len() <= 3 {
-                    shifts.iter().map(|&ms| seconds(ms)).collect::<Vec<_>>().join(" / ").replacen(" s /", " /", 2)
-                } else {
-                    let (min, max) = (shifts.iter().min().copied().unwrap_or(0), shifts.iter().max().copied().unwrap_or(0));
-                    format!("{} to {}", seconds(min), seconds(max))
-                };
                 (
                     format!("Synced in {} parts", segments.len()),
-                    format!("{shifts} · {}% match", percent(p.result.match_ratio)),
+                    format!("{} · {}% match", shifts_text(&shifts), percent(p.result.match_ratio)),
                 )
             }
             (Choice::Fps, Some(f), _) => (
@@ -180,10 +199,11 @@ impl GSubtitlerWindow {
         imp.auto_sync_status_row.replace(builder.object("auto_sync_status_row"));
         imp.auto_sync_status_icon.replace(builder.object("auto_sync_status_icon"));
         imp.auto_sync_spinner.replace(builder.object("auto_sync_spinner"));
-        for (choice, row, radio, value, slot) in [
-            (Choice::Offset, "auto_sync_offset_row", "auto_sync_offset_radio", "auto_sync_offset_value", 0),
-            (Choice::Fps, "auto_sync_fps_row", "auto_sync_fps_radio", "auto_sync_fps_value", 1),
-            (Choice::Piecewise, "auto_sync_piecewise_row", "auto_sync_piecewise_radio", "auto_sync_piecewise_value", 2),
+        for (pick, row, radio, value, slot) in [
+            (Pick::Auto(Choice::Offset), "auto_sync_offset_row", "auto_sync_offset_radio", "auto_sync_offset_value", 0),
+            (Pick::Auto(Choice::Fps), "auto_sync_fps_row", "auto_sync_fps_radio", "auto_sync_fps_value", 1),
+            (Pick::Auto(Choice::Piecewise), "auto_sync_piecewise_row", "auto_sync_piecewise_radio", "auto_sync_piecewise_value", 2),
+            (Pick::Manual, "manual_sync_row", "manual_sync_radio", "manual_sync_value", 3),
         ] {
             let (Some(row), Some(radio), Some(value)) = (
                 builder.object::<adw::ActionRow>(row),
@@ -196,13 +216,11 @@ impl GSubtitlerWindow {
             radio.connect_toggled(move |r| {
                 let Some(win) = weak.upgrade() else { return };
                 if r.is_active() && !win.imp().auto_sync_updating.get() {
-                    if let Some(results) = win.imp().auto_sync_results.borrow_mut().as_mut() {
-                        results.chosen = choice;
-                    }
+                    win.imp().sync_pick.set(pick);
                     win.update_auto_sync_ui();
                 }
             });
-            imp.auto_sync_rows.borrow_mut().insert(slot, (choice, row, radio, value));
+            imp.auto_sync_rows.borrow_mut().insert(slot, (pick, row, radio, value));
         }
         imp.analysis_row.replace(builder.object("analysis_row"));
         if let Some(btn) = builder.object::<gtk::Button>("analyze_btn") {
@@ -250,10 +268,12 @@ impl GSubtitlerWindow {
             }
             return;
         }
-        let apply = imp.auto_sync_results.borrow().as_ref().filter(|r| r.can_apply()).map(|r| r.chosen);
-        if let Some(choice) = apply {
+        let pick = imp.sync_pick.get();
+        let apply = imp.auto_sync_results.borrow().as_ref().is_some_and(|r| r.can_apply(pick));
+        if let (true, Pick::Auto(choice)) = (apply, pick) {
             self.choose_sync_result(choice);
         } else if imp.vad_segments.lock().unwrap().is_some() {
+            self.release_all_lines();
             self.find_sync(false);
         } else if imp.has_video.get() && !imp.subtitle_entries.borrow().is_empty() {
             if !crate::settings::SETTINGS.lock().unwrap().analyze_on_open {
@@ -361,12 +381,15 @@ impl GSubtitlerWindow {
                 fps,
                 piecewise,
                 recommended,
-                chosen: recommended,
                 applied: Vec::new(),
                 lines: Lines::Original,
             }));
+            // Not while the user syncs by hand
+            if imp.manual_sync.borrow().placed().is_empty() {
+                imp.sync_pick.set(Pick::Auto(recommended));
+            }
             win.update_auto_sync_ui();
-            if apply && imp.auto_sync_results.borrow().as_ref().is_some_and(|r| r.can_apply()) {
+            if apply && imp.auto_sync_results.borrow().as_ref().is_some_and(|r| r.can_apply(Pick::Auto(recommended))) {
                 win.choose_sync_result(recommended);
             }
         });
@@ -419,14 +442,11 @@ impl GSubtitlerWindow {
                 // The radio buttons of missing results are not sensitive
                 _ => return,
             }
-            (lines, removed, r.summary(choice).0)
+            (lines, removed, r.summary(Pick::Auto(choice)).0)
         };
         if let Some(r) = imp.auto_sync_results.borrow_mut().as_mut() {
-            r.applied.push((choice, lines.clone()));
+            r.applied.push((Pick::Auto(choice), lines.clone()));
         }
-
-        // Sync points belong to the old times
-        imp.sync_points.borrow_mut().clear();
         imp.double_clicked_row.set(None);
         let selected = imp.waveform_selected_idx.get();
         let old_len = imp.subtitle_entries.replace(lines).len();
@@ -436,8 +456,7 @@ impl GSubtitlerWindow {
             self.select_subtitle_row(selected.clamp(0, new_len.max(1) as i32 - 1));
         }
         self.write_temp_and_reload_mpv();
-        self.update_sync_ui();
-        self.mark_subtitle_modified("Auto Sync");
+        self.mark_subtitle_modified(LABEL);
         // Redraws every row and runs the quality checks
         self.refresh_all_lines();
         self.show_undo_toast(&if removed > 0 {
@@ -462,10 +481,23 @@ impl GSubtitlerWindow {
         self.update_auto_sync_ui();
     }
 
+    /// The current lines come from the manual sync. Right after a result, or from the lines
+    /// that were searched, the results can still replace them.
+    pub(super) fn remember_manual_lines(&self) {
+        if let Some(r) = self.imp().auto_sync_results.borrow_mut().as_mut() {
+            if matches!(r.lines, Lines::Original | Lines::Synced(_)) {
+                r.applied.push((Pick::Manual, self.imp().subtitle_entries.borrow().clone()));
+            }
+        }
+    }
+
     /// The lines changed (any reason): a running search would answer for the old ones.
     pub(super) fn auto_sync_lines_changed(&self) {
         if let Some(r) = self.imp().auto_sync_results.borrow_mut().as_mut() {
             r.follow(&self.imp().subtitle_entries.borrow());
+            if let Lines::Synced(pick) = r.lines {
+                self.imp().sync_pick.set(pick);
+            }
         }
         if self.imp().auto_sync_stage.get() == AutoSyncStage::Searching {
             self.find_sync(false);
@@ -481,7 +513,7 @@ impl GSubtitlerWindow {
         let results = imp.auto_sync_results.borrow();
         let Some(r) = results.as_ref() else { return Vec::new() };
         match (r.lines, &r.piecewise) {
-            (Lines::Synced(Choice::Piecewise) | Lines::Changed(Choice::Piecewise), Some(p)) => {
+            (Lines::Synced(Pick::Auto(Choice::Piecewise)) | Lines::Changed(Pick::Auto(Choice::Piecewise)), Some(p)) => {
                 crate::autosync::part_starts(&r.base, &p.result)
             }
             _ => Vec::new(),
@@ -495,6 +527,8 @@ impl GSubtitlerWindow {
         let has_files = imp.has_video.get() && !imp.subtitle_entries.borrow().is_empty();
         let results = imp.auto_sync_results.borrow();
         let lines = results.as_ref().map(|r| r.lines);
+        let pick = imp.sync_pick.get();
+        let manual = self.manual_summary();
 
         // Runs or is about to run on its own: when a video is opened
         let on_open = crate::settings::SETTINGS.lock().unwrap().analyze_on_open;
@@ -508,8 +542,8 @@ impl GSubtitlerWindow {
             _ if stage == AutoSyncStage::Analyzing => ("Cancel", true),
             _ if busy || analyzing => ("Apply Sync", false),
             Some(r) if matches!(r.lines, Lines::Changed(_) | Lines::Other) => ("Find Again", true),
-            Some(r) if matches!(r.lines, Lines::Synced(c) if c == r.chosen) => ("Applied", false),
-            Some(r) => ("Apply Sync", r.can_apply()),
+            Some(r) if matches!(r.lines, Lines::Synced(c) if c == pick) => ("Applied", false),
+            Some(r) => ("Apply Sync", r.can_apply(pick)),
             None if has_files && failed.is_some() => ("Try Again", true),
             None if has_files && imp.auto_sync_failed.get() => ("Find Again", true),
             // Not analyzed on its own, or stopped
@@ -525,6 +559,7 @@ impl GSubtitlerWindow {
                 "Try Again" => "Analyzes the sound of the video again",
                 "Analyze Audio" => "Analyzes the sound and finds the shift of the subtitle",
                 "Sync to Audio" => "Analyzes the sound, finds the shift of the subtitle and applies it (undo with Ctrl+Z)",
+                _ if pick == Pick::Manual => "Not needed for Manual: the lines move as soon as you drop one",
                 _ => "Applies the chosen result to all lines (undo with Ctrl+Z)",
             }));
             // Always blue when it can be pressed: a grey one next to pale blue ones looks
@@ -550,6 +585,7 @@ impl GSubtitlerWindow {
                 .into(),
             ),
             (AutoSyncStage::Searching, ..) => ("Finding the best shift…".into(), "Compares the lines with the speech".into()),
+            _ if manual.is_some() => manual.clone().unwrap_or_default(),
             (_, Some(r), Some(Lines::Synced(c))) => r.summary(c),
             (_, Some(r), Some(Lines::Original)) => r.finding(),
             (_, Some(r), Some(Lines::Changed(c))) => (r.summary(c).0, "Lines were changed after that".into()),
@@ -564,7 +600,7 @@ impl GSubtitlerWindow {
         if let Some(ref row) = *imp.auto_sync_status_row.borrow() {
             row.set_title(&title);
             row.set_subtitle(&subtitle);
-            let has_match = !busy && !analyzing && lines.is_some_and(|l| l != Lines::Other);
+            let has_match = !busy && !analyzing && manual.is_none() && lines.is_some_and(|l| l != Lines::Other);
             // Errors can be longer than the row
             let error = failed.as_deref().filter(|_| results.is_none() && !busy && !analyzing);
             row.set_tooltip_text(if has_match { Some(MATCH_TIP) } else { error });
@@ -574,6 +610,7 @@ impl GSubtitlerWindow {
         }
         if let Some(ref icon) = *imp.auto_sync_status_icon.borrow() {
             let fits = match (&*results, lines) {
+                _ if manual.is_some() => true,
                 (_, Some(Lines::Synced(_) | Lines::Changed(_))) => true,
                 (Some(r), Some(Lines::Original)) => r.off_by_less_than(NEARLY_IN_SYNC_MS),
                 _ => false,
@@ -587,6 +624,14 @@ impl GSubtitlerWindow {
         let choosable = !busy && matches!(lines, Some(Lines::Original | Lines::Synced(_)));
         imp.auto_sync_updating.set(true);
         for (choice, row, radio, value) in imp.auto_sync_rows.borrow().iter() {
+            let Pick::Auto(choice) = choice else {
+                let (text, subtitle) = self.manual_row_text();
+                row.set_sensitive(has_files);
+                row.set_subtitle(subtitle);
+                value.set_label(&text);
+                radio.set_active(has_files && pick == Pick::Manual);
+                continue;
+            };
             let (found, text, subtitle) = match (choice, &*results) {
                 (Choice::Offset, None) => (false, None, "One shift for all lines".into()),
                 (Choice::Fps, None) => (false, None, "Made for another frame rate".into()),
@@ -619,7 +664,7 @@ impl GSubtitlerWindow {
             row.set_sensitive(found && choosable);
             row.set_subtitle(&subtitle);
             value.set_label(text.as_deref().unwrap_or("–"));
-            radio.set_active(choosable && results.as_ref().is_some_and(|r| r.chosen == *choice));
+            radio.set_active(choosable && pick == Pick::Auto(*choice));
         }
         imp.auto_sync_updating.set(false);
     }
@@ -795,6 +840,8 @@ mod tests {
         vec![SubtitleEntry { index: 1, start_ms: 1000 + shift, end_ms: 2000 + shift, text: "x".into() }]
     }
 
+    const OFFSET: Pick = Pick::Auto(Choice::Offset);
+
     #[test]
     fn card_follows_sync_undo_and_edits() {
         let offset = GlobalSync { offset_ms: 500, scale: 1.0, fps_label: String::new(), score: 1.0, match_ratio: 0.5 };
@@ -804,23 +851,25 @@ mod tests {
             fps: None,
             piecewise: None,
             recommended: Choice::Offset,
-            chosen: Choice::Offset,
-            applied: vec![(Choice::Offset, lines(500)), (Choice::Fps, lines(600))],
+            applied: vec![(OFFSET, lines(500)), (Pick::Manual, lines(600))],
             lines: Lines::Original,
         };
         let mut now = |shift: u64| {
             r.follow(&lines(shift));
             r.lines
         };
-        assert_eq!(now(500), Lines::Synced(Choice::Offset));
-        assert_eq!(now(600), Lines::Synced(Choice::Fps));
+        assert_eq!(now(500), Lines::Synced(OFFSET));
+        assert_eq!(now(600), Lines::Synced(Pick::Manual));
         // Undo of the second result
-        assert_eq!(now(500), Lines::Synced(Choice::Offset));
-        assert_eq!(now(510), Lines::Changed(Choice::Offset));
-        assert_eq!(now(520), Lines::Changed(Choice::Offset));
+        assert_eq!(now(500), Lines::Synced(OFFSET));
+        assert_eq!(now(510), Lines::Changed(OFFSET));
+        assert_eq!(now(520), Lines::Changed(OFFSET));
         // Back to the start, then an edit: not synced any more
         assert_eq!(now(0), Lines::Original);
         assert_eq!(now(1), Lines::Other);
         assert_eq!(now(2), Lines::Other);
+        // Manual has nothing for the button; a result can replace it
+        now(600);
+        assert!(!r.can_apply(Pick::Manual) && r.can_apply(OFFSET));
     }
 }

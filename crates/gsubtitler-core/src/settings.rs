@@ -39,8 +39,8 @@ pub struct AppSettings {
     pub use_rnnoise: bool,
     /// Analyze the audio as soon as a video is open (otherwise on "Sync to Audio").
     pub analyze_on_open: bool,
-    /// Height of the waveform: 0 = small, 1 = medium, 2 = large.
-    pub waveform_height: u8,
+    /// The large waveform (toggle L) instead of the normal one.
+    pub waveform_large: bool,
     /// Position of the waveform's zoom slider (0 = 5 s … 7 = 1 h).
     pub waveform_zoom: u8,
     /// 0 = auto (use detected CPU thread count), >0 = manual override
@@ -158,7 +158,7 @@ impl Default for AppSettings {
             window_height: 900,
             use_rnnoise: false,
             analyze_on_open: true,
-            waveform_height: 1,
+            waveform_large: false,
             waveform_zoom: 1,
             vad_threads: 0,
             opensubtitles_api_key: String::new(),

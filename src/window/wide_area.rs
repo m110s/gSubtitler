@@ -25,7 +25,7 @@ const PANEL_WIDEST: i32 = 480;
 /// Its top is in line with the top of the video.
 const PANEL_TOP: i32 = 10;
 /// Height that shows the whole panel, and what it keeps in a low window.
-const PANEL_FULL: i32 = 326;
+const PANEL_FULL: i32 = 381;
 const PANEL_MIN: i32 = 180;
 /// Margin and border of the video (`.video-drop-area`), both sides together.
 const VIDEO_FRAME: i32 = 30;

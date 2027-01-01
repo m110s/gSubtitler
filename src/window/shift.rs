@@ -1,4 +1,4 @@
-//! Manual sync › "Shift all lines": small steps earlier or later, heard and seen at once.
+//! "Shift all lines": small steps earlier or later, heard and seen at once.
 
 use adw::prelude::*;
 use glib::subclass::prelude::ObjectSubclassIsExt;
@@ -31,8 +31,13 @@ impl GSubtitlerWindow {
 
     pub(super) fn shift_all_lines(&self, ms: i64) {
         let imp = self.imp();
-        if utils::shift_all(&mut imp.subtitle_entries.borrow_mut(), ms) == 0 {
+        let moved = utils::shift_all(&mut imp.subtitle_entries.borrow_mut(), ms);
+        if moved == 0 {
             return;
+        }
+        if !imp.manual_sync.borrow().placed().is_empty() {
+            imp.manual_sync.borrow_mut().shift(&imp.subtitle_entries.borrow(), moved);
+            self.remember_manual_lines();
         }
         self.write_temp_and_reload_mpv();
         // Redraws every row and runs the quality checks

@@ -101,17 +101,17 @@ headerbar button image {
 }
 
 /* ========== Subtitle File Name Drop Area ========== */
-/* ========== Sync Point Row ========== */
-.sync-point-row {
-    border: 3px solid @accent_color;
-    border-radius: 8px;
-    margin: 3px;
+/* ========== Line Placed by Hand ========== */
+/* A line placed by hand; takes no room, so the list does not move */
+.placed-row {
+    box-shadow: inset 0 0 0 2px @accent_color;
     background-color: alpha(@accent_color, 0.08);
 }
 
-.sync-target-time {
-    font-weight: bold;
-    color: @accent_color;
+button.place-button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
 }
 
 /* ========== Seek Preview Popover ========== */

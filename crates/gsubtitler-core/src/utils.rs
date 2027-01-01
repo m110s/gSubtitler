@@ -752,7 +752,8 @@ pub fn apply_piecewise_sync(entries: &mut Vec<SubtitleEntry>, points: &[SyncPoin
     }
 }
 
-fn remap_time(original: u64, points: &[SyncPoint]) -> u64 {
+/// New time of `original`; `points` sorted by `original_ms`, at least one.
+pub fn remap_time(original: u64, points: &[SyncPoint]) -> u64 {
     let first = &points[0];
     let last = &points[points.len() - 1];
 

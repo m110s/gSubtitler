@@ -17,6 +17,7 @@ mod catalog_iso639_3;
 pub mod history;
 pub mod http;
 pub mod log;
+pub mod manual_sync;
 pub mod media;
 pub mod opensubtitles;
 pub mod qc;

@@ -5,6 +5,7 @@ mod files;
 mod film_map;
 mod imp;
 mod line_drag;
+mod manual_sync;
 mod online;
 mod open_menu;
 mod qc_actions;
@@ -298,7 +299,6 @@ impl GSubtitlerWindow {
             self.reset_history();
             imp.subtitle_path.replace(None);
             imp.subtitle_modified.set(false);
-            imp.sync_points.borrow_mut().clear();
             imp.ext_sub_track_id.set(None);
             if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
                 while let Some(child) = content_box.first_child() {
@@ -556,7 +556,6 @@ impl GSubtitlerWindow {
         self.reset_history();
         imp.subtitle_path.replace(None);
         imp.subtitle_modified.set(false);
-        imp.sync_points.borrow_mut().clear();
 
         // Clear subtitle content box and restore empty state widget
         if let Some(ref content_box) = *imp.subtitle_content_box.borrow() {
@@ -621,7 +620,6 @@ impl GSubtitlerWindow {
             label.set_text("");
         }
         self.update_encoding_button("");
-        self.update_sync_ui();
     }
 
     pub(crate) fn reset_waveform(&self) {
@@ -902,7 +900,7 @@ impl GSubtitlerWindow {
 
             for entry in entries.iter() {
                 // Coloured once the list is complete
-                list_box.append(&self.line_box(entry, None, None, None));
+                list_box.append(&self.line_box(entry, None, None));
             }
 
             content_box.append(&list_box);
@@ -972,10 +970,7 @@ impl GSubtitlerWindow {
         if let Some(ref a) = *imp.save_action.borrow() { a.set_enabled(true); }
         if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(true); }
 
-        // Clear stale sync state from previous subtitle
-        imp.sync_points.borrow_mut().clear();
-        imp.double_clicked_row.set(None);
-        self.update_sync_ui();
+        // The results are for the previous subtitle
         self.reset_auto_sync();
 
         // If a *different* video is about to be auto-loaded, the existing VAD analysis
@@ -1209,25 +1204,11 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Clear sync points and the [+] row BEFORE refreshing rows — indices are
-        // invalidated by the deletion. (Previously they were cleared after the
-        // refresh, so marked rows kept their blue highlight / [−] button.)
-        let mut stale_rows: Vec<usize> = imp.sync_points.borrow().iter()
-            .map(|p| p.subtitle_index)
-            .chain(imp.double_clicked_row.get())
-            .filter(|&i| i < idx)
-            .collect();
-        stale_rows.dedup();
-        let had_points = !imp.sync_points.borrow().is_empty();
-        imp.sync_points.borrow_mut().clear();
-        imp.double_clicked_row.set(None);
-
-        // Refresh remaining rows to update indices (+ earlier rows that were marked)
-        for i in stale_rows.into_iter().chain(idx..remaining) {
+        // The [+] row and the numbers after the deleted line (the rows of placed lines:
+        // manual_sync_lines_changed)
+        let plus = imp.double_clicked_row.take().filter(|&i| i < idx);
+        for i in plus.into_iter().chain(idx..remaining) {
             self.refresh_subtitle_row(i);
-        }
-        if had_points {
-            self.update_sync_ui();
         }
 
         // Update footer count
@@ -1334,23 +1315,26 @@ impl GSubtitlerWindow {
         }
     }
 
-    /// "+" for the double-clicked line, "−" for a line with a sync point.
-    fn sync_point_button(&self, idx: usize, has_sync: bool) -> gtk::Button {
-        let (icon, tip) =
-            if has_sync { ("list-remove-symbolic", "Remove sync point") } else { ("list-add-symbolic", "Add sync point") };
+    /// "+" for the double-clicked line, "−" for a line placed by hand.
+    fn place_button(&self, idx: usize, placed: bool) -> gtk::Button {
+        let (icon, tip) = if placed {
+            ("list-remove-symbolic", "Let go of this line: the manual sync no longer holds it here")
+        } else {
+            ("list-add-symbolic", "Spoken here: moves this line to the playhead, and the others with it")
+        };
         let btn = gtk::Button::builder()
             .icon_name(icon)
             .tooltip_text(tip)
             .valign(gtk::Align::Center)
-            .css_classes(["flat", "circular"])
+            .css_classes(["flat", "circular", "place-button"])
             .build();
         let window_weak = self.downgrade();
         btn.connect_clicked(move |_| {
             let Some(window) = window_weak.upgrade() else { return };
-            if has_sync {
-                window.remove_sync_point_at(idx);
+            if placed {
+                window.release_line(idx);
             } else {
-                window.add_sync_point_at(idx);
+                window.place_line_at_playhead(idx);
             }
         });
         btn
@@ -1362,7 +1346,6 @@ impl GSubtitlerWindow {
         &self,
         entry: &utils::SubtitleEntry,
         fit: Option<crate::autosync::Fit>,
-        sync_point: Option<&utils::SyncPoint>,
         button: Option<&gtk::Button>,
     ) -> gtk::Box {
         let wide = self.wide().is_some();
@@ -1402,15 +1385,6 @@ impl GSubtitlerWindow {
             .wrap_mode(gtk::pango::WrapMode::WordChar)
             .xalign(0.0)
             .build();
-        // The new time of a line with a sync point (bold)
-        let sync_label = sync_point.map(|sp| {
-            gtk::Label::builder()
-                .label(format!("{} → {}", utils::format_srt_time(sp.original_ms), utils::format_srt_time(sp.target_ms)))
-                .xalign(0.0)
-                .css_classes(["sync-target-time", "body"])
-                .build()
-        });
-
         let content_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(2)
@@ -1445,9 +1419,6 @@ impl GSubtitlerWindow {
                 .xalign(0.0)
                 .build();
             content_box.append(&time_label);
-        }
-        if let Some(label) = sync_label {
-            content_box.append(&label);
         }
         row_box.append(&content_box);
         if wide {
@@ -1485,23 +1456,17 @@ impl GSubtitlerWindow {
             None => return,
         };
 
-        // Check if this row has a sync point
-        let sync_point = imp.sync_points.borrow().iter()
-            .find(|p| p.subtitle_index == idx)
-            .cloned();
-        let is_double_clicked = imp.double_clicked_row.get() == Some(idx);
-        let has_sync = sync_point.is_some();
+        let placed = imp.manual_sync.borrow().find(idx).is_some();
+        let plus = imp.double_clicked_row.get() == Some(idx);
 
         let show = crate::settings::SETTINGS.lock().unwrap().show_subtitle_colors;
         let fit = imp.line_fit.borrow().get(idx).copied().filter(|_| show);
-        let button = (has_sync || is_double_clicked).then(|| self.sync_point_button(idx, has_sync));
-        let row_box = self.line_box(&entry, fit, sync_point.as_ref(), button.as_ref());
-
-        // Apply sync point styling to the row
-        if has_sync {
-            row.add_css_class("sync-point-row");
+        let button = (placed || plus).then(|| self.place_button(idx, placed));
+        let row_box = self.line_box(&entry, fit, button.as_ref());
+        if placed {
+            row.add_css_class("placed-row");
         } else {
-            row.remove_css_class("sync-point-row");
+            row.remove_css_class("placed-row");
         }
 
         // Replace row child
@@ -1524,24 +1489,14 @@ impl GSubtitlerWindow {
         };
 
         // Remove all existing rows
-        let mut old_len = 0usize;
         while let Some(row) = list_box.row_at_index(0) {
             list_box.remove(&row);
-            old_len += 1;
         }
 
         // Add empty rows for each entry
         let entries_len = imp.subtitle_entries.borrow().len();
 
-        // Split/merge changed the number of entries → sync point indices (and the
-        // [+] row) now point at different subtitles. Drop them instead of letting
-        // Apply Sync anchor the wrong lines.
         imp.double_clicked_row.set(None);
-        if old_len != entries_len && !imp.sync_points.borrow().is_empty() {
-            imp.sync_points.borrow_mut().clear();
-            self.update_sync_ui();
-            self.show_toast("Sync points cleared — subtitle lines were split or merged");
-        }
         for _ in 0..entries_len {
             let placeholder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             list_box.append(&placeholder);
@@ -1676,204 +1631,11 @@ impl GSubtitlerWindow {
 
     // --- Sync controls ---
 
-    fn add_sync_point_at(&self, idx: usize) {
-        let imp = self.imp();
-
-        if !imp.has_video.get() {
-            self.show_toast("Load a video first");
-            return;
-        }
-
-        // Target = the video position, i.e. the frame the user is looking at.
-        let target_ms = match imp.player.try_borrow() {
-            Ok(p) => (p.get_time_pos() * 1000.0).round().max(0.0) as u64,
-            Err(_) => { self.show_toast("Cannot read video position"); return; }
-        };
-        self.set_sync_point(idx, target_ms);
-    }
-
-    /// "This line is spoken at `target_ms`": from the + button or dropped on the waveform.
-    fn set_sync_point(&self, idx: usize, target_ms: u64) {
-        let imp = self.imp();
-        let Some(original_ms) = imp.subtitle_entries.borrow().get(idx).map(|e| e.start_ms) else { return };
-        app_log!("[sync] point set: row {} {} → {}", idx + 1,
-            utils::format_srt_time(original_ms), utils::format_srt_time(target_ms));
-
-        // Remove existing sync point for this index if any
-        imp.sync_points.borrow_mut().retain(|p| p.subtitle_index != idx);
-
-        let point = utils::SyncPoint {
-            subtitle_index: idx,
-            original_ms,
-            target_ms,
-        };
-
-        imp.sync_points.borrow_mut().push(point);
-
-        // The line has its point: − instead of +
-        self.clear_add_button();
-        self.refresh_subtitle_row(idx);
-        self.update_sync_ui();
-    }
-
     /// Removes the + of the double-clicked line.
     pub(super) fn clear_add_button(&self) {
         if let Some(old) = self.imp().double_clicked_row.take() {
             self.refresh_subtitle_row(old);
         }
-    }
-
-    fn remove_sync_point_at(&self, idx: usize) {
-        let imp = self.imp();
-        imp.sync_points.borrow_mut().retain(|p| p.subtitle_index != idx);
-        self.refresh_subtitle_row(idx);
-        self.update_sync_ui();
-    }
-
-    fn remove_all_sync_points(&self) {
-        let imp = self.imp();
-        let indices: Vec<usize> = imp.sync_points.borrow().iter()
-            .map(|p| p.subtitle_index)
-            .collect();
-        imp.sync_points.borrow_mut().clear();
-        imp.double_clicked_row.set(None);
-        for idx in indices {
-            self.refresh_subtitle_row(idx);
-        }
-        self.update_sync_ui();
-    }
-
-    fn update_sync_ui(&self) {
-        let imp = self.imp();
-        let count = imp.sync_points.borrow().len();
-
-        // Update header buttons
-        if let Some(ref btn) = *imp.remove_all_sync_btn.borrow() {
-            btn.set_sensitive(count > 0);
-        }
-        if let Some(ref btn) = *imp.apply_sync_btn.borrow() {
-            btn.set_sensitive(count > 0);
-        }
-
-        if let Some(ref row) = *imp.manual_sync_row.borrow() {
-            row.set_title(&match count {
-                0 => "No sync points".to_string(),
-                // One point is a plain shift
-                1 => {
-                    let by = self.current_sync_points().first().map_or(0, |p| p.target_ms as i64 - p.original_ms as i64);
-                    format!("1 sync point: all lines {}", waveform_view::offset_label(by as f64))
-                }
-                n => format!("{n} sync points"),
-            });
-        }
-
-        // Update footer sync count label
-        if let Some(ref label) = *imp.sync_count_label.borrow() {
-            if count > 0 {
-                label.set_text(&format!("{} sync pt{}", count, if count == 1 { "" } else { "s" }));
-            } else {
-                label.set_text("");
-            }
-        }
-    }
-
-    /// Sync points with `original_ms` re-read from the current entries: if a line was
-    /// edited (Edit dialog, QC fix) after its point was set, the point must still
-    /// anchor that line's *current* start, not the stale one.
-    fn current_sync_points(&self) -> Vec<utils::SyncPoint> {
-        let imp = self.imp();
-        let entries = imp.subtitle_entries.borrow();
-        imp.sync_points.borrow().iter()
-            .filter_map(|p| entries.get(p.subtitle_index).map(|e| utils::SyncPoint {
-                subtitle_index: p.subtitle_index,
-                original_ms: e.start_ms,
-                target_ms: p.target_ms,
-            }))
-            .collect()
-    }
-
-    fn apply_sync(&self) {
-        let imp = self.imp();
-        let mut points = self.current_sync_points();
-
-        if points.is_empty() {
-            return;
-        }
-
-        // Points must keep their order: later line → later video time. Otherwise
-        // the interpolation between them runs backwards (or divides by ~0 when two
-        // lines start at the same time) and scrambles everything in between.
-        points.sort_by_key(|p| p.original_ms);
-        for w in points.windows(2) {
-            let (a, b) = (&w[0], &w[1]);
-            if b.original_ms == a.original_ms || b.target_ms <= a.target_ms {
-                app_log!("[sync] rejected: row {} ({} → {}) vs row {} ({} → {})",
-                    a.subtitle_index + 1, utils::format_srt_time(a.original_ms), utils::format_srt_time(a.target_ms),
-                    b.subtitle_index + 1, utils::format_srt_time(b.original_ms), utils::format_srt_time(b.target_ms));
-                self.show_toast(&format!(
-                    "Sync points on lines {} and {} are out of order — set them again",
-                    a.subtitle_index + 1, b.subtitle_index + 1));
-                return;
-            }
-        }
-
-        // Debug: print sync points
-        for (i, pt) in points.iter().enumerate() {
-            app_log!("[sync] point {}: idx={}, original={}ms, target={}ms (delta={}ms)",
-                i, pt.subtitle_index, pt.original_ms, pt.target_ms,
-                pt.target_ms as i64 - pt.original_ms as i64);
-        }
-
-        // Debug: print sync point entries BEFORE
-        {
-            let entries = imp.subtitle_entries.borrow();
-            for pt in &points {
-                if let Some(e) = entries.get(pt.subtitle_index) {
-                    app_log!("[sync] BEFORE idx={}: start={}ms end={}ms",
-                        pt.subtitle_index, e.start_ms, e.end_ms);
-                }
-            }
-        }
-
-        // Apply piecewise sync to entries
-        {
-            let mut entries = imp.subtitle_entries.borrow_mut();
-            utils::apply_piecewise_sync(&mut entries, &points);
-        }
-
-        // Debug: print sync point entries AFTER
-        {
-            let entries = imp.subtitle_entries.borrow();
-            for pt in &points {
-                if let Some(e) = entries.get(pt.subtitle_index) {
-                    app_log!("[sync] AFTER  idx={}: start={}ms end={}ms (expected start={}ms)",
-                        pt.subtitle_index, e.start_ms, e.end_ms, pt.target_ms);
-                }
-            }
-        }
-
-        // Clear sync points before refreshing rows so indicators are removed
-        imp.sync_points.borrow_mut().clear();
-        imp.double_clicked_row.set(None);
-
-        // Refresh subtitle list UI (sync points already cleared, no indicators drawn)
-        let entries_len = imp.subtitle_entries.borrow().len();
-        for i in 0..entries_len {
-            self.refresh_subtitle_row(i);
-        }
-
-        // Write to temp file and reload in mpv (original untouched until Save)
-        self.write_temp_and_reload_mpv();
-
-        self.update_sync_ui();
-        self.refresh_all_lines();
-        self.mark_subtitle_modified("Manual Sync");
-
-        self.show_undo_toast(&if points.len() == 1 {
-            "All lines moved".to_string()
-        } else {
-            format!("Synced with {} points", points.len())
-        });
     }
 
     /// Write current subtitle entries to a temp file and reload in mpv.
@@ -2564,10 +2326,6 @@ impl GSubtitlerWindow {
         for &idx in indices.iter().rev() {
             imp.subtitle_entries.borrow_mut().remove(idx);
         }
-        // Reset sync points since indices are now invalid
-        imp.sync_points.borrow_mut().clear();
-        self.update_sync_ui();
-
         self.rebuild_subtitle_list();
         self.write_temp_and_reload_mpv();
         self.mark_subtitle_modified("Fix Invalid Timestamps");

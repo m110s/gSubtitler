@@ -21,8 +21,8 @@ const ZOOM_LEVELS: [(f64, &str); 8] = [
     (1_800_000.0, "30 min"),
     (3_600_000.0, "1 h"),
 ];
-/// Heights of the card for the toggles S, M and L.
-const HEIGHTS: [i32; 3] = [120, 180, 280];
+/// Heights of the card for the toggles N and L.
+const HEIGHTS: [i32; 2] = [120, 180];
 
 /// Colour of a line by how the subtitle fits around it (`.fit-*` in style.css for the list).
 pub(super) fn fit_color(fit: Option<Fit>) -> (f64, f64, f64) {
@@ -54,9 +54,9 @@ pub(super) fn offset_label(ms: f64) -> String {
 
 impl GSubtitlerWindow {
     pub(super) fn setup_waveform_tools(&self, builder: &gtk::Builder) {
-        let (zoom, height) = {
+        let (zoom, large) = {
             let s = crate::settings::SETTINGS.lock().unwrap();
-            (s.waveform_zoom, s.waveform_height)
+            (s.waveform_zoom, s.waveform_large)
         };
         let scale = builder.object::<gtk::Scale>("waveform_zoom_scale").unwrap();
         let label = builder.object::<gtk::Label>("waveform_zoom_label").unwrap();
@@ -95,13 +95,13 @@ impl GSubtitlerWindow {
 
         let card = builder.object::<gtk::Frame>("waveform_area").unwrap();
         let group = builder.object::<adw::ToggleGroup>("waveform_height_group").unwrap();
-        let level = (height as usize).min(HEIGHTS.len() - 1);
+        let level = usize::from(large);
         card.set_height_request(HEIGHTS[level]);
         group.set_active(level as u32);
         group.connect_active_notify(move |g| {
             let level = (g.active() as usize).min(HEIGHTS.len() - 1);
             card.set_height_request(HEIGHTS[level]);
-            crate::settings::SETTINGS.lock().unwrap().waveform_height = level as u8;
+            crate::settings::SETTINGS.lock().unwrap().waveform_large = level == 1;
         });
     }
 
@@ -205,13 +205,18 @@ impl GSubtitlerWindow {
         let mut labels = Vec::new();
         let entries = imp.subtitle_entries.borrow();
         let fit = imp.line_fit.borrow();
+        let preview = self.drag_preview();
+        let manual = imp.manual_sync.borrow();
         set_font(cr, 11.0);
         let shifted = entries.iter().enumerate().map(|(i, e)| (i, e, self.line_shift(i, e.start_ms, position, paused)));
         // Those being synced on top
         let (synced, others): (Vec<_>, Vec<_>) = shifted.partition(|(_, _, shift)| shift.is_some());
         for (i, e, shift) in others.into_iter().chain(synced) {
             let by = shift.unwrap_or(0.0);
-            let (x0, x1) = (x_of(e.start_ms as f64 + by), x_of(e.end_ms as f64 + by));
+            let (x0, x1) = match preview.as_ref().filter(|_| shift.is_none()) {
+                Some(p) => (x_of(p[i].0 as f64), x_of(p[i].1 as f64)),
+                None => (x_of(e.start_ms as f64 + by), x_of(e.end_ms as f64 + by)),
+            };
             if x1 < 0.0 || x0 > w {
                 continue;
             }
@@ -223,7 +228,9 @@ impl GSubtitlerWindow {
                 let (r, g, b) = fit_color(fit.get(i).copied());
                 cr.set_source_rgba(r, g, b, 0.90);
             }
-            if let Some(by) = shift.filter(|by| by.abs() > 1.0) {
+            // A line being moved, and those placed before with how far they went
+            let placed = manual.find(i);
+            if let Some(by) = shift.filter(|by| by.abs() > 1.0).or(placed.map(|p| p.shift_ms() as f64)) {
                 labels.push((x0, by));
             }
             // A hairline between lines that touch
@@ -240,6 +247,12 @@ impl GSubtitlerWindow {
             } else {
                 let _ = cr.fill();
             }
+            if placed.is_some() {
+                // Its pin
+                cr.set_source_rgb(accent.red() as f64, accent.green() as f64, accent.blue() as f64);
+                cr.rectangle(x0 - 1.0, 36.0, 2.0, h - 37.0);
+                let _ = cr.fill();
+            }
         }
 
         // Playhead: in the middle, except while a line is dragged
@@ -254,7 +267,7 @@ impl GSubtitlerWindow {
         cr.move_to(x, 12.0);
         cr.line_to(x, h);
         let _ = cr.stroke();
-        // How far the lines being synced are from their own time
+        // How far the lines synced by hand are from their old time
         set_font(cr, 12.0);
         for (x, by) in labels {
             let label = offset_label(by);
