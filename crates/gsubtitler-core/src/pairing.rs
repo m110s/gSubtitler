@@ -184,7 +184,7 @@ mod tests {
 
     fn names(dir: &Path, open: &str) -> Vec<String> {
         let found = nearby(&dir.join(open));
-        found.iter().map(|p| p.strip_prefix(dir).unwrap().to_string_lossy().into_owned()).collect()
+        found.iter().map(|p| p.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/")).collect()
     }
 
     #[test]

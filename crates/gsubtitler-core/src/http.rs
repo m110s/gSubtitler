@@ -43,8 +43,7 @@ pub fn pause(time: Duration) {
 /// Why no answer came, without the URL (it can hold a token or a password).
 pub fn transport_error(t: &ureq::Transport) -> String {
     use ureq::ErrorKind;
-    let detail = t.to_string();
-    if detail.contains("timed out") {
+    if timed_out(t) || t.to_string().contains("timed out") {
         return "the server did not answer in time".into();
     }
     match t.kind() {
@@ -55,6 +54,19 @@ pub fn transport_error(t: &ureq::Transport) -> String {
             None => kind.to_string(),
         },
     }
+}
+
+/// The text of a timeout differs between systems (Windows does not say "timed out"), its kind does not.
+fn timed_out(error: &ureq::Transport) -> bool {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    let mut cause = std::error::Error::source(error);
+    while let Some(e) = cause {
+        if e.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), TimedOut | WouldBlock)) {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
 }
 
 pub fn agent() -> &'static ureq::Agent {
@@ -89,6 +101,17 @@ mod tests {
         let Err(ureq::Error::Transport(e)) = res else { panic!("answered") };
         assert_eq!(transport_error(&e), "the server did not answer in time");
         assert!(t.elapsed() < Duration::from_secs(5), "took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_timeout_is_known_by_its_kind() {
+        let text = |kind| {
+            let error = ureq::Error::from(std::io::Error::new(kind, "the connected party did not properly respond"));
+            let ureq::Error::Transport(e) = error else { panic!("not a transport error") };
+            transport_error(&e)
+        };
+        assert_eq!(text(std::io::ErrorKind::TimedOut), "the server did not answer in time");
+        assert_ne!(text(std::io::ErrorKind::ConnectionReset), "the server did not answer in time");
     }
 
     #[test]
