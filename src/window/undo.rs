@@ -99,29 +99,60 @@ impl GSubtitlerWindow {
         self.show_toast(&format!("{}: {}", if redo { "Done again" } else { "Undone" }, r.label));
     }
 
-    /// Select a row of the list and scroll to it.
+    /// Select a row of the list; one that was out of sight comes to the middle.
     pub(super) fn select_subtitle_row(&self, idx: i32) {
         let list = self.imp().subtitle_list_box.borrow().clone();
         if let Some((list, row)) = list.and_then(|l| l.row_at_index(idx).map(|r| (l, r))) {
+            // Before the focus, which scrolls only until the row touches the edge
+            let in_sight = self.subtitle_row_in_sight(&row);
             list.select_row(Some(&row));
             row.grab_focus();
+            if !in_sight {
+                self.scroll_to_selected();
+            }
         }
+    }
+
+    /// Select a row the user is taken to (a check, the next mismatch): always in the middle,
+    /// with the lines before and after it.
+    pub(super) fn go_to_subtitle_row(&self, idx: i32) {
+        self.select_subtitle_row(idx);
+        self.scroll_to_selected();
+    }
+
+    /// Top and height of a row, counted from the start of the list: its place on the screen
+    /// is one frame late after a scroll.
+    fn subtitle_row_place(row: &gtk::ListBoxRow) -> Option<(f64, f64)> {
+        let b = row.compute_bounds(&row.parent()?.parent()?)?;
+        Some((f64::from(b.y()), f64::from(b.height())))
+    }
+
+    fn subtitle_row_in_sight(&self, row: &gtk::ListBoxRow) -> bool {
+        let Some(adj) = self.imp().subtitle_scrolled.borrow().as_ref().map(|s| s.vadjustment()) else { return false };
+        Self::subtitle_row_place(row).is_some_and(|(top, height)| {
+            height > 0.0 && top >= adj.value() && top + height <= adj.value() + adj.page_size()
+        })
     }
 
     /// Puts the selected line in the middle once the list has its new layout.
     pub(super) fn scroll_to_selected(&self) {
+        let Some(list) = self.imp().subtitle_list_box.borrow().clone() else { return };
         let weak = self.downgrade();
-        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
-            let Some(win) = weak.upgrade() else { return };
-            let imp = win.imp();
-            let (list, scrolled) = (imp.subtitle_list_box.borrow().clone(), imp.subtitle_scrolled.borrow().clone());
-            let (Some(list), Some(scrolled)) = (list, scrolled) else { return };
-            let Some(bounds) = list.selected_row().and_then(|r| r.compute_bounds(&list)) else { return };
-            let adj = scrolled.vadjustment();
-            let (top, height) = (f64::from(bounds.y()), f64::from(bounds.height()));
-            if top < adj.value() || top + height > adj.value() + adj.page_size() {
+        let frames = std::cell::Cell::new(0);
+        list.add_tick_callback(move |list, _| {
+            // The layout of a frame comes after its ticks
+            frames.set(frames.get() + 1);
+            if frames.get() < 3 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            let scrolled = weak.upgrade().and_then(|w| w.imp().subtitle_scrolled.borrow().clone());
+            // Not a row the QC filter hides
+            let row = list.selected_row().filter(|r| r.is_child_visible());
+            if let (Some(scrolled), Some((top, height))) = (scrolled, row.and_then(|r| Self::subtitle_row_place(&r))) {
+                let adj = scrolled.vadjustment();
                 adj.set_value(top + height / 2.0 - adj.page_size() / 2.0);
             }
+            gtk::glib::ControlFlow::Break
         });
     }
 

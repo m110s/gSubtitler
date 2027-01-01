@@ -87,7 +87,7 @@ impl GSubtitlerWindow {
         self.set_large_video(true);
         // Heard where it is, not at the playhead
         self.clear_add_button();
-        self.select_subtitle_row(spot.line as i32);
+        self.go_to_subtitle_row(spot.line as i32);
         let start = spot.start_ms as f64 / 1000.0;
         let from = (start - LEAD_IN).max(0.0);
         let until = (spot.end_ms as f64 / 1000.0 + LEAD_OUT).max(start + MIN_PLAY);

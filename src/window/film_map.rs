@@ -248,7 +248,7 @@ impl GSubtitlerWindow {
         };
         if let Some((line, start)) = next {
             self.stop_check(false);
-            self.select_subtitle_row(line as i32);
+            self.go_to_subtitle_row(line as i32);
             self.request_seek(start as f64 / 1000.0 + 0.05);
         }
     }
