@@ -20,6 +20,7 @@ pub mod log;
 pub mod manual_sync;
 pub mod media;
 pub mod opensubtitles;
+pub mod pairing;
 pub mod qc;
 pub mod recent_files;
 pub mod rename;

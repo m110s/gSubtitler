@@ -14,12 +14,43 @@ use std::rc::Rc;
 use super::GSubtitlerWindow;
 
 impl GSubtitlerWindow {
+    /// A subtitle without a video keeps its place, whatever the name of the video is.
     pub fn open_video(&self, path: PathBuf) {
-        self.after_unsaved_changes(move |win| win.load_video(&path));
+        if self.imp().subtitle_path.borrow().is_some() && self.imp().current_video_path_thumb.borrow().is_none() {
+            self.load_alone(|win| win.load_video(&path));
+        } else {
+            self.after_unsaved_changes(move |win| win.load_video(&path));
+        }
     }
 
+    /// A video without a subtitle stays, also when the subtitle has a video of its own.
     pub fn open_subtitle(&self, path: PathBuf) {
-        self.after_unsaved_changes(move |win| win.load_subtitle(&path));
+        if self.imp().subtitle_path.borrow().is_none() && self.imp().current_video_path_thumb.borrow().is_some() {
+            self.load_alone(|win| win.load_subtitle(&path));
+        } else {
+            self.after_unsaved_changes(move |win| win.load_subtitle(&path));
+        }
+    }
+
+    /// Both are new, whatever their names are.
+    pub(super) fn open_pair(&self, video: PathBuf, subtitle: PathBuf) {
+        self.after_unsaved_changes(move |win| {
+            win.load_alone(|win| win.load_subtitle(&subtitle));
+            if *win.imp().subtitle_path.borrow() == Some(subtitle) {
+                win.load_alone(|win| win.load_video(&video));
+            } else {
+                // It cannot be read, the message is on the screen
+                win.load_video(&video);
+            }
+        });
+    }
+
+    /// Loads one file and leaves the other one as it is: no search for a file with the
+    /// same name, and the open lines stay.
+    fn load_alone(&self, load: impl FnOnce(&Self)) {
+        self.imp().auto_loading.set(true);
+        load(self);
+        self.imp().auto_loading.set(false);
     }
 
     /// Runs `then` at once, or after the user saved or gave up the changes.
@@ -86,10 +117,10 @@ impl GSubtitlerWindow {
         dialog.present(Some(parent));
     }
 
-    /// What to open again after a restart: the subtitle finds its video, a video alone itself.
-    pub(crate) fn open_file(&self) -> Option<PathBuf> {
-        let subtitle = self.imp().subtitle_path.borrow().clone();
-        subtitle.or_else(|| self.imp().current_video_path_thumb.borrow().clone().map(PathBuf::from))
+    /// What to open again after a restart.
+    pub(crate) fn files_to_reopen(&self) -> Vec<PathBuf> {
+        let video = self.imp().current_video_path_thumb.borrow().clone().map(PathBuf::from);
+        video.into_iter().chain(self.imp().subtitle_path.borrow().clone()).collect()
     }
 
     /// Before the app quits: what a normal close of the window does.

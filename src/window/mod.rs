@@ -10,6 +10,7 @@ mod online;
 mod open_menu;
 mod qc_actions;
 mod shift;
+mod start_page;
 mod undo;
 mod layout;
 mod wide_area;
@@ -155,7 +156,7 @@ impl GSubtitlerWindow {
         });
         self.add_action(&play_action);
 
-        // Close Video action
+        // Closes the video and the subtitle
         let close_video_action = gio::SimpleAction::new("close-video", None);
         close_video_action.set_enabled(false);
         let window_weak = self.downgrade();
@@ -361,7 +362,7 @@ impl GSubtitlerWindow {
                 imp.auto_loading.set(false);
             }
         }
-
+        self.files_changed();
     }
 
     /// Video status bar, right side: "MKV · HEVC 10-bit HDR · 2160p" + decoder badge
@@ -431,9 +432,6 @@ impl GSubtitlerWindow {
         }
         imp.has_video.set(true);
         crate::recent_files::add(&path_str);
-        if let Some(ref a) = *imp.close_video_action.borrow() {
-            a.set_enabled(true);
-        }
         self.update_auto_sync_ui();
         self.update_check_spots();
         app_log!("[video] loadfile (paused): {}", path_str);
@@ -584,9 +582,6 @@ impl GSubtitlerWindow {
         if let Some(ref a) = *imp.save_as_action.borrow() { a.set_enabled(false); }
         if let Some(ref btn) = *imp.save_subtitle_btn.borrow() { btn.set_sensitive(false); }
 
-        // Disable close-video action
-        if let Some(ref a) = *imp.close_video_action.borrow() { a.set_enabled(false); }
-
         // Reset waveform
         self.reset_waveform();
 
@@ -594,6 +589,7 @@ impl GSubtitlerWindow {
         self.clear_subtitle_footer();
         self.reset_auto_sync();
         self.update_sidebar_stats();
+        self.files_changed();
 
         // Force two GLArea re-renders to clear both double-buffer surfaces to black.
         // A single queue_render() only clears one buffer; DnD hover before the second
@@ -1004,6 +1000,7 @@ impl GSubtitlerWindow {
                 }
             }
         }
+        self.files_changed();
         // The video was analyzed before: the results for this subtitle take a second
         self.find_sync(false);
     }
@@ -2770,15 +2767,6 @@ impl GSubtitlerWindow {
         }
 
         imp.audio_tracks.replace(tracks);
-    }
-
-    fn show_toast(&self, message: &str) {
-        let imp = self.imp();
-        if let Some(ref overlay) = *imp.toast_overlay.borrow() {
-            let toast = adw::Toast::new(message);
-            toast.set_timeout(3);
-            overlay.add_toast(toast);
-        }
     }
 
     pub fn load_subtitle_file(&self, path: PathBuf) {

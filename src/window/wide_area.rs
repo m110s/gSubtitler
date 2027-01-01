@@ -1,4 +1,4 @@
-//! Upper part of the "Subtitles in the center" layout: the list, the panel (Sync, QC)
+//! Upper part of the "Compact" layout: the list, the panel (Sync, QC)
 //! and the video with its controls.
 //!
 //! One widget places them all, so "Enlarge Video" only changes sizes: the video never

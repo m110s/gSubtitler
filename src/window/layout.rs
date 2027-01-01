@@ -1,4 +1,4 @@
-//! "Subtitles in the center" (Preferences › General › Window layout).
+//! Layout "Compact" (Preferences › General › Window layout).
 //!
 //! `window.ui` describes the classic window. Here its parts are taken out and put
 //! together differently before the window is shown, so every button, card and list is
@@ -37,8 +37,8 @@ pub struct Wide {
 /// Smallest window for a layout (the content can ask for a little more).
 pub(super) fn min_size(layout: crate::settings::WindowLayout) -> (i32, i32) {
     match layout {
-        crate::settings::WindowLayout::VideoCenter => (1500, 900),
-        crate::settings::WindowLayout::SubtitlesCenter => (1000, 860),
+        crate::settings::WindowLayout::Classic => (1500, 900),
+        crate::settings::WindowLayout::Compact => (1000, 860),
     }
 }
 
@@ -73,7 +73,7 @@ fn separator() -> gtk::Separator {
 }
 
 /// Short line between two groups of buttons in the header.
-fn short_separator() -> gtk::Separator {
+pub(super) fn short_separator() -> gtk::Separator {
     let line = separator();
     line.set_valign(gtk::Align::Center);
     line.set_height_request(20);

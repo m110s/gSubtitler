@@ -91,13 +91,63 @@ headerbar button image {
     background-color: #000000;
 }
 
-/* DnD hover: change border color and suppress Adwaita's inner outline */
-.video-drop-area.drop-active,
-.video-drop-area:drop(active) {
-    border: 3px dashed @accent_color;
-    outline-style: none;
-    outline-width: 0;
-    outline-offset: 0;
+.video-drop-area.drop-active {
+    border-color: @accent_color;
+}
+
+/* A subtitle dragged over the open one */
+.card.drop-active {
+    outline: 3px dashed @accent_color;
+    outline-offset: -3px;
+}
+
+/* ========== Files: start page and missing video (src/window/start_page.rs) ========== */
+.dnd-area {
+    border: 3px dashed alpha(currentColor, 0.3);
+    border-radius: 12px;
+    padding: 36px 24px;
+    transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+.dnd-area:hover {
+    border-color: @accent_bg_color;
+    background-color: alpha(@accent_bg_color, 0.08);
+}
+
+.dnd-area.drop-active {
+    border-color: @accent_bg_color;
+    background-color: alpha(@accent_bg_color, 0.15);
+    animation: drop-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes drop-pulse {
+    0%, 100% { background-color: alpha(@accent_bg_color, 0.15); }
+    50% { background-color: alpha(@accent_bg_color, 0.25); }
+}
+
+/* The marked place is enough, no frame around the window */
+window:drop(active) {
+    box-shadow: none;
+}
+
+/* Covers the black of the empty player */
+.subtitle-drop-area.no-video {
+    margin: 12px;
+    background-color: var(--window-bg-color);
+}
+
+.subtitle-drop-area.no-video:hover {
+    background-image: image(alpha(@accent_color, 0.05));
+}
+
+.subtitle-drop-area.no-video.drop-active {
+    background-image: image(alpha(@accent_color, 0.12));
+}
+
+.nearby-file {
+    font-weight: normal;
+    min-height: 24px;
+    padding: 2px 12px;
 }
 
 /* ========== Subtitle File Name Drop Area ========== */
@@ -407,7 +457,7 @@ button.soft.suggested-action:disabled {
     min-width: 24px;
 }
 
-/* ========== "Subtitles in the center" layout (src/window/layout.rs) ========== */
+/* ========== "Compact" layout (src/window/layout.rs) ========== */
 /* Column with the video and the panel: the tone of a sidebar */
 .wide-column {
     background-color: var(--sidebar-bg-color);

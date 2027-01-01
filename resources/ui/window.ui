@@ -1878,7 +1878,7 @@ Or double-click a line in the list, find the place in the video where it is spok
     </section>
     <section>
       <item>
-        <attribute name="label">_Close Video</attribute>
+        <attribute name="label">_Close Files</attribute>
         <attribute name="action">win.close-video</attribute>
       </item>
     </section>

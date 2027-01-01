@@ -55,20 +55,7 @@ mod imp {
         fn open(&self, files: &[gio::File], _hint: &str) {
             self.ensure_window();
             if let Some(window) = self.window.borrow().as_ref() {
-                for file in files {
-                    if let Some(path) = file.path() {
-                        let ext = path.extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("")
-                            .to_lowercase();
-                        if ["srt", "sub", "ass", "ssa", "vtt"].contains(&ext.as_str()) {
-                            window.load_subtitle_file(path);
-                        } else {
-                            window.open_video(path);
-                        }
-                        break; // open first file only
-                    }
-                }
+                window.open_files(files.iter().filter_map(|f| f.path()).collect());
             }
         }
 
@@ -156,7 +143,7 @@ impl GSubtitlerApplication {
                 let Some(window) = app.imp().window.borrow().clone() else { return };
                 let app = app.clone();
                 window.after_unsaved_changes(move |win| {
-                    app.imp().restart.replace(Some(win.open_file().into_iter().collect()));
+                    app.imp().restart.replace(Some(win.files_to_reopen()));
                     win.clean_up();
                     app.quit();
                 });
@@ -225,7 +212,7 @@ impl GSubtitlerApplication {
             ("Open Subtitle", "<Shift><Control>o"),
             ("Save Subtitle", "<Control>s"),
             ("Save Subtitle As", "<Shift><Control>s"),
-            ("Close Video", "<Control>w"),
+            ("Close Files", "<Control>w"),
         ]));
         // Tasteri plejera se obrađuju u window/imp.rs (EventControllerKey, capture faza)
         dialog.add(section("Player", &[

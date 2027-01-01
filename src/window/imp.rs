@@ -26,7 +26,8 @@ pub struct GSubtitlerWindow {
     pub rename_split_view: RefCell<Option<adw::OverlaySplitView>>,
     pub rename_panel: RefCell<Option<crate::rename_panel::RenamePanel>>,
     pub log_text_view: RefCell<Option<gtk::TextView>>,
-    /// The "Subtitles in the center" layout, `None` in the classic one
+    pub start_page: std::cell::OnceCell<super::start_page::StartPage>,
+    /// The "Compact" layout, `None` in the classic one
     pub wide: std::cell::OnceCell<super::layout::Wide>,
     pub overlay_split_view: RefCell<Option<adw::OverlaySplitView>>,
     pub inner_split_view: RefCell<Option<adw::NavigationSplitView>>,
@@ -272,6 +273,7 @@ impl Default for GSubtitlerWindow {
             rename_split_view: RefCell::new(None),
             rename_panel: RefCell::new(None),
             log_text_view: RefCell::new(None),
+            start_page: Default::default(),
             wide: std::cell::OnceCell::new(),
             overlay_split_view: RefCell::new(None),
             inner_split_view: RefCell::new(None),
@@ -447,7 +449,7 @@ impl ObjectImpl for GSubtitlerWindow {
         let builder = gtk::Builder::from_resource("/io/github/m110s/gSubtitler/ui/window.ui");
 
         let wide = crate::settings::SETTINGS.lock().unwrap().window_layout
-            == crate::settings::WindowLayout::SubtitlesCenter;
+            == crate::settings::WindowLayout::Compact;
 
         // Build log panel
         let (log_panel, log_tv) = crate::log_window::build_log_panel();
@@ -457,6 +459,7 @@ impl ObjectImpl for GSubtitlerWindow {
         // Wrap existing UI in OverlaySplitViews: log + rename panels
         if let Some(split) = builder.object::<adw::OverlaySplitView>("overlay_split_view") {
             let content: gtk::Widget = if wide { obj.build_wide_layout(&builder) } else { split.clone().upcast() };
+            let content = obj.build_start_page(&builder, &content);
             // Over the lines in both layouts
             let side = if wide { gtk::PackType::Start } else { gtk::PackType::End };
             let log_split = adw::OverlaySplitView::builder()
@@ -968,41 +971,9 @@ impl ObjectImpl for GSubtitlerWindow {
             self.subtitle_scrolled.replace(Some(scrolled));
         }
 
-        // --- Subtitle file bar (shown after subtitle loaded, also DnD target) ---
+        // --- Subtitle file bar (shown after subtitle loaded) ---
 
         if let Some(bar) = builder.object::<gtk::Box>("subtitle_file_bar") {
-            let drop_target =
-                gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
-
-            let bar_clone = bar.clone();
-            drop_target.connect_enter(move |_, _, _| {
-                bar_clone.add_css_class("drop-active");
-                gtk::gdk::DragAction::COPY
-            });
-
-            let bar_clone = bar.clone();
-            drop_target.connect_leave(move |_| {
-                bar_clone.remove_css_class("drop-active");
-            });
-
-            let window_weak = obj.downgrade();
-            let bar_clone = bar.clone();
-            drop_target.connect_drop(move |_, value, _, _| {
-                bar_clone.remove_css_class("drop-active");
-                if let Ok(file) = value.get::<gio::File>() {
-                    if let Some(path) = file.path() {
-                        if crate::utils::is_subtitle_file(&path) {
-                            if let Some(window) = window_weak.upgrade() {
-                                window.open_subtitle(path);
-                                return true;
-                            }
-                        }
-                    }
-                }
-                false
-            });
-
-            bar.add_controller(drop_target);
             self.subtitle_file_bar.replace(Some(bar));
         }
 
@@ -1011,42 +982,6 @@ impl ObjectImpl for GSubtitlerWindow {
         }
 
         if let Some(content_box) = builder.object::<gtk::Box>("subtitle_content_box") {
-            // Setup DnD on subtitle area — CSS classes go on Frame (border stays visible)
-            let drop_target =
-                gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
-
-            let frame_ref = self.subtitle_frame.borrow().clone();
-            if let Some(ref frame) = frame_ref {
-                let f = frame.clone();
-                drop_target.connect_enter(move |_, _, _| {
-                    f.add_css_class("drop-active");
-                    gtk::gdk::DragAction::COPY
-                });
-
-                let f = frame.clone();
-                drop_target.connect_leave(move |_| {
-                    f.remove_css_class("drop-active");
-                });
-
-                let window_weak = obj.downgrade();
-                let f = frame.clone();
-                drop_target.connect_drop(move |_, value, _, _| {
-                    f.remove_css_class("drop-active");
-                    if let Ok(file) = value.get::<gio::File>() {
-                        if let Some(path) = file.path() {
-                            if crate::utils::is_subtitle_file(&path) {
-                                if let Some(window) = window_weak.upgrade() {
-                                    window.open_subtitle(path);
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-                    false
-                });
-            }
-
-            content_box.add_controller(drop_target);
             self.subtitle_content_box.replace(Some(content_box));
         }
 
@@ -1240,6 +1175,10 @@ impl ObjectImpl for GSubtitlerWindow {
                     }
                 }
 
+                // Nothing to play; Space presses the button in focus
+                if win.is_at_start() {
+                    return glib::Propagation::Proceed;
+                }
                 let none = mods.is_empty();
                 let shift = mods == ModifierType::SHIFT_MASK;
                 let ctrl = mods == ModifierType::CONTROL_MASK;
@@ -1316,39 +1255,6 @@ impl ObjectImpl for GSubtitlerWindow {
         // --- GLArea (mpv video rendering) ---
 
         if let Some(gl_area) = builder.object::<gtk::GLArea>("gl_area") {
-            // Setup DnD for video files
-            let drop_target =
-                gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
-
-            let gl_clone = gl_area.clone();
-            drop_target.connect_enter(move |_, _, _| {
-                gl_clone.add_css_class("drop-active");
-                gtk::gdk::DragAction::COPY
-            });
-
-            let gl_clone = gl_area.clone();
-            drop_target.connect_leave(move |_| {
-                gl_clone.remove_css_class("drop-active");
-            });
-
-            let window_weak = obj.downgrade();
-            let gl_clone = gl_area.clone();
-            drop_target.connect_drop(move |_, value, _, _| {
-                gl_clone.remove_css_class("drop-active");
-                if let Ok(file) = value.get::<gio::File>() {
-                    if let Some(path) = file.path() {
-                        if crate::utils::is_video_file(&path) {
-                            if let Some(window) = window_weak.upgrade() {
-                                window.open_video(path);
-                                return true;
-                            }
-                        }
-                    }
-                }
-                false
-            });
-            gl_area.add_controller(drop_target);
-
             // --- GLArea realize: initialize mpv + GL render context ---
             let player = self.player.clone();
             let realize_called = Rc::new(Cell::new(false));

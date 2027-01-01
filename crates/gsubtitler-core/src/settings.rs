@@ -15,9 +15,13 @@ pub enum ColorScheme {
 /// Preferences › General › Window layout (Linux); used from the next start of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum WindowLayout {
+    /// Tools on the left, video in the middle, subtitles on the right
     #[default]
-    VideoCenter,
-    SubtitlesCenter,
+    #[serde(alias = "VideoCenter")]
+    Classic,
+    /// The list next to the video and the tools (src/window/layout.rs)
+    #[serde(alias = "SubtitlesCenter")]
+    Compact,
 }
 
 /// Missing fields (older settings.json) get the value from `Default` — see also
@@ -149,7 +153,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             color_scheme: ColorScheme::Auto,
-            window_layout: WindowLayout::VideoCenter,
+            window_layout: WindowLayout::Classic,
             video_area_draggable: false,
             show_subtitle_colors: true,
             stats_font_size: 20,
