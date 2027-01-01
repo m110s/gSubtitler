@@ -5,7 +5,7 @@
 //! the same object with the same behaviour in both layouts; only the containers differ.
 //!
 //! ```text
-//! header:  Logs Rename | Open (Video, Subtitle) | Undo Redo    title    QC, Find, Save, menu
+//! header:  Logs Rename | Open (Video, Subtitle) | Undo Redo    title    Find, Save, menu
 //! center:  the lines, or the search for subtitles     | video + controls + panel (Sync, QC)
 //! bottom:  map of the film, waveform, one row with the zoom, shift and height
 //! footer:  lines, line ending, encoding       codec, decoder, audio analysis
@@ -29,6 +29,8 @@ pub struct Wide {
     enlarge_btn: gtk::Button,
     /// "Shift all"; its tooltip tells how far the lines are
     pub(super) shift_label: gtk::Label,
+    /// On the QC tab: the number of errors or a check mark
+    qc_mark: (gtk::Label, gtk::Image),
 }
 
 /// Smallest window for a layout (the content can ask for a little more).
@@ -91,7 +93,7 @@ impl GSubtitlerWindow {
         let toasts = get::<adw::ToastOverlay>(b, "toast_overlay");
         let header = self.wide_header(b);
         let center = wide_center(b);
-        let (panel, panel_box) = wide_panel(b);
+        let (panel, panel_box, qc_mark) = wide_panel(b);
         let (controls, enlarge_btn) = wide_controls(b);
         let video = take(get::<gtk::Overlay>(b, "video_overlay"));
         let area = WideArea::new(&center, &video, &controls, &panel_box);
@@ -139,7 +141,7 @@ impl GSubtitlerWindow {
         area.connect_panel_hidden(glib::clone!(#[weak] panel, move || panel.set_visible_child_name("sync")));
         self.connect_find_action(b, &center);
 
-        let _ = self.imp().wide.set(Wide { area, center, panel, enlarge_btn, shift_label });
+        let _ = self.imp().wide.set(Wide { area, center, panel, enlarge_btn, shift_label, qc_mark });
         toasts.upcast()
     }
 
@@ -203,15 +205,12 @@ impl GSubtitlerWindow {
             .action_name("win.find-subtitles")
             .build();
         header.pack_end(&find);
-        let badge = get::<gtk::Label>(b, "qc_badge_label");
-        subs.remove(&badge);
-        header.pack_end(&badge);
         header
     }
 
     /// The QC tab and "only lines with errors" in the list are one thing. The filter
     /// panel of the classic layout stays outside the window and carries the state, so
-    /// the badge and the filter work as they do there.
+    /// the filter works as it does there.
     fn connect_qc_tab(&self, b: &gtk::Builder, panel: &adw::ViewStack) {
         let filter = get::<gtk::Revealer>(b, "qc_filter_revealer");
         let list = panel
@@ -232,16 +231,9 @@ impl GSubtitlerWindow {
                 list.select_row(list.row_at_index(0).as_ref());
             }
         ));
-        let weak = self.downgrade();
         filter.connect_reveal_child_notify(glib::clone!(
             #[weak] panel,
-            move |f| {
-                panel.set_visible_child_name(if f.reveals_child() { "qc" } else { "sync" });
-                // The badge was clicked while the panel was hidden
-                if let Some(win) = weak.upgrade().filter(|w| f.reveals_child() && w.wide().is_some_and(|w| !w.area.shows_panel())) {
-                    win.set_large_video(false);
-                }
-            }
+            move |f| panel.set_visible_child_name(if f.reveals_child() { "qc" } else { "sync" })
         ));
 
         let weak = self.downgrade();
@@ -259,6 +251,14 @@ impl GSubtitlerWindow {
                 self.imp().qc_filter_count_labels.borrow_mut().push((mode, count));
             }
         }
+    }
+
+    /// Result of the checks, on the tab. `None`: no subtitle.
+    pub(super) fn show_qc_mark(&self, errors: Option<usize>) {
+        let Some(Wide { qc_mark: (number, ok), .. }) = self.wide() else { return };
+        number.set_label(&errors.unwrap_or(0).to_string());
+        number.set_visible(errors.is_some_and(|n| n > 0));
+        ok.set_visible(errors == Some(0));
     }
 
     fn connect_find_action(&self, b: &gtk::Builder, center: &gtk::Stack) {
@@ -498,7 +498,7 @@ fn wide_center(b: &gtk::Builder) -> gtk::Stack {
 }
 
 /// Sync and QC under the video.
-fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box) {
+fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box, (gtk::Label, gtk::Image)) {
     let page = |children: &[&gtk::Widget]| {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
         margins(&content, 6, 12, 10);
@@ -562,14 +562,25 @@ fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box) {
     stack.add_titled_with_icon(&qc, Some("qc"), "QC", "gsubtitler-qc-symbolic");
     same_height(&checks, &qc, &results, &scrolled, &apply);
 
-    // The switcher of the classic sidebar with its red dot (added in imp.rs)
+    // The switcher of the classic sidebar; a number in place of its red dot
     let switcher = take(get::<gtk::Overlay>(b, "sidebar_switcher_overlay"));
     get::<adw::InlineViewSwitcher>(b, "sidebar_view_switcher").set_stack(Some(&stack));
+    let number = gtk::Label::builder().css_classes(["qc-mark", "error", "numeric"]).build();
+    let ok = gtk::Image::builder().icon_name("gsubtitler-check-symbolic").css_classes(["qc-mark", "success"]).build();
+    for mark in [number.upcast_ref::<gtk::Widget>(), ok.upcast_ref()] {
+        mark.set_halign(gtk::Align::End);
+        mark.set_valign(gtk::Align::Center);
+        mark.set_margin_end(16);
+        mark.set_visible(false);
+        // The click goes to the tab
+        mark.set_can_target(false);
+        switcher.add_overlay(mark);
+    }
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
     margins(&switcher, 2, 12, 4);
     panel.append(&switcher);
     panel.append(&stack);
-    (stack, panel)
+    (stack, panel, (number, ok))
 }
 
 /// The card of the checks ends where the button of the Sync tab does: its rows share that

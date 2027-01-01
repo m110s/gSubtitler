@@ -2303,10 +2303,11 @@ impl GSubtitlerWindow {
             }
         }
 
-        // Update QC tab red dot indicator (left sidebar tab)
+        // The QC tab: a red dot, or the number itself where there is no badge
         if let Some(ref dot) = *imp.qc_tab_dot.borrow() {
-            dot.set_visible(total > 0);
+            dot.set_visible(total > 0 && self.wide().is_none());
         }
+        self.show_qc_mark((!entries.is_empty()).then_some(total as usize));
     }
 
     pub(crate) fn fix_invalid_timestamps(&self) {
