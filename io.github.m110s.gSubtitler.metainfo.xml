@@ -18,9 +18,12 @@
       <li>Video playback with mpv and hardware decoding (VA-API, NVIDIA)</li>
       <li>SRT, ASS, SSA, VTT and MicroDVD (SUB) subtitles, with encoding detection among the encodings you choose</li>
       <li>Audio waveform and speech detection (Silero VAD)</li>
-      <li>Automatic sync: a single offset, frame rate conversion, or piecewise for subtitles cut around ad breaks</li>
-      <li>Manual sync from two or more points matched to the video</li>
-      <li>Quality checks with one-click fixes: overlaps and gaps, characters per line, line count, minimum and maximum duration</li>
+      <li>Automatic sync, found as soon as a video and a subtitle are open: a single offset, frame rate conversion, or piecewise for subtitles cut around ad breaks</li>
+      <li>A map of the whole film that shows where the text fits the speech, with six spots to check</li>
+      <li>Manual sync: drag a line on the waveform to where it is spoken</li>
+      <li>Undo and redo for every change</li>
+      <li>Two window layouts: Classic, with the video in the center, and Compact, with the subtitles in the center</li>
+      <li>Quality checks with one-click fixes, one by one or all at once: overlaps and gaps, characters per line, line count, minimum and maximum duration</li>
       <li>Subtitle search and download from Titlovi.com and OpenSubtitles, including season packs</li>
       <li>Your own ordered lists of subtitle languages and encodings</li>
       <li>Batch renaming of subtitles to match the episode video files</li>
@@ -30,19 +33,27 @@
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/main.png</image>
-      <caption>A movie with its subtitles after automatic sync</caption>
+      <caption>A movie with its subtitles after automatic sync, in the Classic layout</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/auto-sync.png</image>
-      <caption>Automatic sync from the speech in the audio</caption>
+      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/compact.png</image>
+      <caption>The Compact layout: subtitles in the center, video at the side</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/compact-video.png</image>
+      <caption>The video enlarged in the Compact layout</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/quality-check.png</image>
       <caption>Quality check with one-click fixes</caption>
     </screenshot>
     <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/start.png</image>
+      <caption>The start page: drop a video, a subtitle or both</caption>
+    </screenshot>
+    <screenshot>
       <image>https://raw.githubusercontent.com/m110s/gSubtitler/master/data/screenshots/preferences.png</image>
-      <caption>Preferences: subtitle languages and encodings</caption>
+      <caption>Preferences: the window layouts</caption>
     </screenshot>
   </screenshots>
 
@@ -68,6 +79,23 @@
   </supports>
 
   <releases>
+    <release version="1.2.0" date="2027-01-01">
+      <description>
+        <ul>
+          <li>Two window layouts, chosen in Preferences: Classic, and the new Compact with the subtitles in the center, the video at the side and room for narrower windows; the video can be enlarged and made small again</li>
+          <li>Start page: one place to drop a video, a subtitle or both; when one of them is missing, likely files from the same folder are one click away</li>
+          <li>Automatic sync is found on its own as soon as a video and a subtitle are open, and applied with one button; it also tells when no sync is needed</li>
+          <li>Film map under the player: green where the text fits the speech, red where it does not, with six spots to play and check</li>
+          <li>Manual sync: drag a line on the waveform to where it is spoken and the others follow, or shift all lines in small steps</li>
+          <li>Undo and redo for sync, quality fixes, edited and deleted lines</li>
+          <li>Fix All for the quality checks; a check shows only the lines that have its error</li>
+          <li>A video that was open before does not have to be analyzed again</li>
+          <li>Unsaved changes are asked about before another file is opened, downloaded or the window is closed; renaming subtitles keeps them</li>
+          <li>Subtitle search can be cancelled and ends after a minute; a double click on a result downloads and loads it</li>
+          <li>Windows: an analysis or a search that gets stuck ends with a message; the rest of this list is on Linux only for now</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.7" date="2026-12-30">
       <description>
         <ul>
