@@ -5,8 +5,9 @@
 //! the same object with the same behaviour in both layouts; only the containers differ.
 //!
 //! ```text
-//! header:  Logs Rename | Open (Video, Subtitle) | Undo Redo    title    Find, Save, menu
+//! header:  Open (Video, Subtitle) | Undo Redo | Find    title    Save, Logs Rename | menu
 //! center:  the lines, or the search for subtitles     | video + controls + panel (Sync, QC)
+//!          (Logs and Rename slide over them from the left)
 //! bottom:  map of the film, waveform, one row with the zoom, shift and height
 //! footer:  lines, line ending, encoding       codec, decoder, audio analysis
 //! ```
@@ -69,6 +70,14 @@ fn row(spacing: i32) -> gtk::Box {
 
 fn separator() -> gtk::Separator {
     gtk::Separator::builder().orientation(gtk::Orientation::Vertical).margin_start(8).margin_end(8).build()
+}
+
+/// Short line between two groups of buttons in the header.
+fn short_separator() -> gtk::Separator {
+    let line = separator();
+    line.set_valign(gtk::Align::Center);
+    line.set_height_request(20);
+    line
 }
 
 fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
@@ -150,24 +159,25 @@ impl GSubtitlerWindow {
             ["sidebar_header", "content_header", "subtitle_header"].map(|id| get::<adw::HeaderBar>(b, id));
         let header = adw::HeaderBar::builder().css_classes(["wide-header"]).build();
 
-        for id in ["log_button", "rename_button"] {
-            let btn = get::<gtk::Button>(b, id);
-            side.remove(&btn);
-            header.pack_start(&btn);
-        }
-        header.pack_start(&separator());
         // One menu for both kinds of files (open_menu.rs)
         let open = get::<gtk::MenuButton>(b, "video_recent_btn");
         video.remove(&open);
         subs.remove(&get::<gtk::MenuButton>(b, "subtitle_recent_btn"));
         open.set_tooltip_text(Some("Open a video (Ctrl+O) or a subtitle (Ctrl+Shift+O)"));
         header.pack_start(&open);
-        header.pack_start(&separator());
+        header.pack_start(&short_separator());
         for id in ["undo_button", "redo_button"] {
             let btn = get::<gtk::Button>(b, id);
             subs.remove(&btn);
             header.pack_start(&btn);
         }
+        header.pack_start(&short_separator());
+        let find = gtk::ToggleButton::builder()
+            .label("Find Subtitles")
+            .tooltip_text("Search Titlovi.com and OpenSubtitles (Ctrl+F)")
+            .action_name("win.find-subtitles")
+            .build();
+        header.pack_start(&find);
 
         // Name of the video, below it the name of the subtitle
         let title = get::<adw::WindowTitle>(b, "content_title");
@@ -192,6 +202,12 @@ impl GSubtitlerWindow {
         let menu = get::<gtk::MenuButton>(b, "menu_button");
         side.remove(&menu);
         header.pack_end(&menu);
+        header.pack_end(&short_separator());
+        for id in ["rename_button", "log_button"] {
+            let btn = get::<gtk::Button>(b, id);
+            side.remove(&btn);
+            header.pack_end(&btn);
+        }
         let save = take(get::<gtk::Button>(b, "save_subtitle_btn"));
         save.set_label("Save");
         margins(&save, 0, 0, 0);
@@ -199,12 +215,6 @@ impl GSubtitlerWindow {
         save.set_valign(gtk::Align::Center);
         save.set_width_request(84);
         header.pack_end(&save);
-        let find = gtk::ToggleButton::builder()
-            .label("Find Subtitles")
-            .tooltip_text("Search Titlovi.com and OpenSubtitles (Ctrl+F)")
-            .action_name("win.find-subtitles")
-            .build();
-        header.pack_end(&find);
         header
     }
 

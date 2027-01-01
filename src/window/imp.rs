@@ -457,8 +457,10 @@ impl ObjectImpl for GSubtitlerWindow {
         // Wrap existing UI in OverlaySplitViews: log + rename panels
         if let Some(split) = builder.object::<adw::OverlaySplitView>("overlay_split_view") {
             let content: gtk::Widget = if wide { obj.build_wide_layout(&builder) } else { split.clone().upcast() };
+            // Over the lines in both layouts
+            let side = if wide { gtk::PackType::Start } else { gtk::PackType::End };
             let log_split = adw::OverlaySplitView::builder()
-                .sidebar_position(gtk::PackType::End)
+                .sidebar_position(side)
                 .show_sidebar(false)
                 .collapsed(true)
                 .min_sidebar_width(400.0)
@@ -470,7 +472,7 @@ impl ObjectImpl for GSubtitlerWindow {
             // Build rename panel and wrap log_split in rename_split
             let rename_panel = crate::rename_panel::RenamePanel::build();
             let rename_split = adw::OverlaySplitView::builder()
-                .sidebar_position(gtk::PackType::End)
+                .sidebar_position(side)
                 .show_sidebar(false)
                 .collapsed(true)
                 .min_sidebar_width(500.0)
