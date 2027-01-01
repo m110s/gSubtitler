@@ -394,6 +394,14 @@ impl GSubtitlerWindow {
         large
     }
 
+    /// The user opens another file while the video is enlarged: its sync comes first.
+    pub(super) fn leave_large_video(&self) {
+        if let Some(wide) = self.wide().filter(|w| w.area.is_enlarged()) {
+            self.set_large_video(false);
+            wide.panel.set_visible_child_name("sync");
+        }
+    }
+
     pub(crate) fn set_large_video(&self, on: bool) {
         let Some(wide) = self.wide().filter(|w| w.area.is_enlarged() != on) else { return };
         wide.area.set_enlarged(on);

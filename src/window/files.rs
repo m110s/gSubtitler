@@ -17,24 +17,33 @@ impl GSubtitlerWindow {
     /// A subtitle without a video keeps its place, whatever the name of the video is.
     pub fn open_video(&self, path: PathBuf) {
         if self.imp().subtitle_path.borrow().is_some() && self.imp().current_video_path_thumb.borrow().is_none() {
+            self.leave_large_video();
             self.load_alone(|win| win.load_video(&path));
         } else {
-            self.after_unsaved_changes(move |win| win.load_video(&path));
+            self.after_unsaved_changes(move |win| {
+                win.leave_large_video();
+                win.load_video(&path);
+            });
         }
     }
 
     /// A video without a subtitle stays, also when the subtitle has a video of its own.
     pub fn open_subtitle(&self, path: PathBuf) {
         if self.imp().subtitle_path.borrow().is_none() && self.imp().current_video_path_thumb.borrow().is_some() {
+            self.leave_large_video();
             self.load_alone(|win| win.load_subtitle(&path));
         } else {
-            self.after_unsaved_changes(move |win| win.load_subtitle(&path));
+            self.after_unsaved_changes(move |win| {
+                win.leave_large_video();
+                win.load_subtitle(&path);
+            });
         }
     }
 
     /// Both are new, whatever their names are.
     pub(super) fn open_pair(&self, video: PathBuf, subtitle: PathBuf) {
         self.after_unsaved_changes(move |win| {
+            win.leave_large_video();
             win.load_alone(|win| win.load_subtitle(&subtitle));
             if *win.imp().subtitle_path.borrow() == Some(subtitle) {
                 win.load_alone(|win| win.load_video(&video));
