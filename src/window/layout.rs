@@ -532,6 +532,7 @@ fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box) {
         let row = adw::ActionRow::builder().title(title).build();
         let count = gtk::Label::builder().name("qc-count").css_classes(["error", "numeric"]).visible(false).build();
         fix.set_width_request(76);
+        count.set_margin_end(6);
         row.add_prefix(icon);
         row.add_suffix(&count);
         row.add_suffix(fix);
@@ -557,7 +558,9 @@ fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box) {
         // "All subs ≤ 6s": the limit from Preferences
         old.bind_property("title", &new, "tooltip-text").sync_create().build();
     }
-    stack.add_titled_with_icon(&page(&[checks.upcast_ref()]), Some("qc"), "QC", "gsubtitler-qc-symbolic");
+    let qc = page(&[checks.upcast_ref()]);
+    stack.add_titled_with_icon(&qc, Some("qc"), "QC", "gsubtitler-qc-symbolic");
+    same_height(&checks, &qc, &results, &scrolled, &apply);
 
     // The switcher of the classic sidebar with its red dot (added in imp.rs)
     let switcher = take(get::<gtk::Overlay>(b, "sidebar_switcher_overlay"));
@@ -567,6 +570,52 @@ fn wide_panel(b: &gtk::Builder) -> (adw::ViewStack, gtk::Box) {
     panel.append(&switcher);
     panel.append(&stack);
     (stack, panel)
+}
+
+/// The card of the checks ends where the button of the Sync tab does: its rows share that
+/// height, also when a low window leaves less of it.
+fn same_height(
+    checks: &gtk::ListBox,
+    qc_page: &gtk::ScrolledWindow,
+    results: &gtk::ListBox,
+    sync_page: &gtk::ScrolledWindow,
+    apply: &gtk::Button,
+) {
+    // Margins of the content of a page, see `wide_panel`
+    const TOP: i32 = 6;
+    const BOTTOM: i32 = 10;
+    let natural = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).1;
+    let set = glib::clone!(
+        #[weak] checks, #[weak] results, #[weak] apply,
+        move |height: i32| {
+            // `apply` is measured without its own margin below
+            let button = natural(apply.upcast_ref()) - BOTTOM;
+            let all = (natural(results.upcast_ref()) + BOTTOM + button).min(height);
+            let rows = CHECKS.len() as i32 + 1;
+            for i in 0..rows {
+                if let Some(row) = checks.row_at_index(i) {
+                    row.set_height_request(all / rows + i32::from(i < all % rows));
+                }
+            }
+        }
+    );
+    // After the layout that changed it
+    let later = move |height: i32| {
+        let set = set.clone();
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            set(height);
+            glib::ControlFlow::Break
+        });
+    };
+    // Only the page in front gets a size, so both are followed
+    qc_page.vadjustment().connect_page_size_notify(glib::clone!(
+        #[strong] later,
+        move |a| if a.page_size() > 0.0 { later(a.page_size() as i32 - TOP - BOTTOM) }
+    ));
+    sync_page.vadjustment().connect_page_size_notify(glib::clone!(
+        #[weak] apply,
+        move |a| if a.page_size() > 0.0 { later(a.page_size() as i32 - TOP + natural(apply.upcast_ref()) - BOTTOM) }
+    ));
 }
 
 /// Position with the times, below it the buttons.
