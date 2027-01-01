@@ -50,39 +50,39 @@ impl GSubtitlerWindow {
     pub(super) fn setup_error_filter(&self, list: &gtk::ListBox) {
         let weak = self.downgrade();
         list.set_filter_func(move |row| {
-            !weak.upgrade().is_some_and(|w| w.imp().qc_only_errors.get()) || row.has_css_class("qc-issue-row")
+            !weak.upgrade().is_some_and(|w| w.imp().qc_filtering.get()) || row.has_css_class("qc-issue-row")
         });
-        let empty = gtk::Label::builder()
-            .label("No lines with this error")
-            .margin_top(24)
-            .margin_bottom(24)
-            .css_classes(["dim-label"])
-            .build();
-        list.set_placeholder(Some(&empty));
     }
 
     /// The filter panel was opened or closed.
     pub(super) fn show_only_errors(&self, on: bool) {
         self.imp().qc_only_errors.set(on);
-        let list = self.imp().subtitle_list_box.borrow().clone();
-        if let Some(list) = list {
-            list.invalidate_filter();
-            // Closed: back to the selected line, which is somewhere else in the full list
-            if !on {
-                if let Some(row) = list.selected_row() {
-                    row.grab_focus();
-                }
-                self.scroll_to_selected();
+        let was = self.refresh_error_filter();
+        if was && !on {
+            let row = self.imp().subtitle_list_box.borrow().as_ref().and_then(|l| l.selected_row());
+            if let Some(row) = row {
+                row.grab_focus();
             }
         }
     }
 
-    /// The marks changed (every run of the checks).
-    pub(super) fn refresh_error_filter(&self) {
-        if self.imp().qc_only_errors.get() {
-            if let Some(ref list) = *self.imp().subtitle_list_box.borrow() {
+    /// The panel or the marks changed (every run of the checks). Without a single marked
+    /// line there is nothing to filter: the list stays whole, never empty. Returns whether
+    /// it was filtered before.
+    pub(super) fn refresh_error_filter(&self) -> bool {
+        let imp = self.imp();
+        let on = imp.qc_only_errors.get() && imp.qc_any_marked.get();
+        let was = imp.qc_filtering.replace(on);
+        if on || was {
+            let list = imp.subtitle_list_box.borrow().clone();
+            if let Some(list) = list {
                 list.invalidate_filter();
             }
         }
+        // Whole again: back to the selected line, which is somewhere else now
+        if was && !on {
+            self.scroll_to_selected();
+        }
+        was
     }
 }

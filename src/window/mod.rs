@@ -2231,6 +2231,7 @@ impl GSubtitlerWindow {
         }
 
         // Apply row CSS classes based on filter mode
+        let mut any_marked = false;
         if let Some(ref list_box) = *imp.subtitle_list_box.borrow() {
             for i in 0..len {
                 if let Some(row) = list_box.row_at_index(i as i32) {
@@ -2243,6 +2244,7 @@ impl GSubtitlerWindow {
                         6 => invalid_ts_flags[i],
                         _ => invalid_ts_flags[i] || overlap_flags[i] || line_flags[i] || char_flags[i] || min_dur_flags[i] || max_dur_flags[i],
                     };
+                    any_marked |= flagged;
                     if flagged {
                         row.add_css_class("qc-issue-row");
                     } else {
@@ -2252,6 +2254,7 @@ impl GSubtitlerWindow {
             }
         }
 
+        imp.qc_any_marked.set(any_marked);
         self.refresh_error_filter();
 
         // Count totals for badge (always show total, not filtered)

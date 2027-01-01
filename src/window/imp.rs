@@ -227,7 +227,12 @@ pub struct GSubtitlerWindow {
     // QC badge in subtitle header
     pub qc_badge_label: RefCell<Option<gtk::Label>>,
     pub qc_filter_revealer: RefCell<Option<gtk::Revealer>>,
+    /// The filter panel is open.
     pub qc_only_errors: Cell<bool>,
+    /// The last run of the checks marked at least one line.
+    pub qc_any_marked: Cell<bool>,
+    /// The list shows only marked lines now.
+    pub qc_filtering: Cell<bool>,
     pub qc_tab_dot: RefCell<Option<gtk::Box>>,
     /// Mali brojači grešaka u QC filter toggle-ima: (filter mode, label).
     pub qc_filter_count_labels: RefCell<Vec<(u8, gtk::Label)>>,
@@ -406,6 +411,8 @@ impl Default for GSubtitlerWindow {
             qc_badge_label: RefCell::new(None),
             qc_filter_revealer: RefCell::new(None),
             qc_only_errors: Cell::new(false),
+            qc_any_marked: Cell::new(false),
+            qc_filtering: Cell::new(false),
             qc_tab_dot: RefCell::new(None),
             qc_filter_count_labels: RefCell::new(Vec::new()),
             qc_filter_mode: Cell::new(0),
